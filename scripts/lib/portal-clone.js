@@ -1,0 +1,194 @@
+// openEuler-portal 仓持久缓存 clone
+//
+// 大仓 (实测 13471 文件 / 4 GB / 浅克隆需 ~3 min),CI 每次 fresh clone 太贵 →
+// self-hosted runner 上持久 cache 在 $HOME/.cache/portal-workflow/portal/<owner>-<repo>/
+//
+// 策略:
+// 1) cache 存在且 .git 完整 → fetch + reset --hard origin/<default>,然后切 feature 分支
+// 2) cache 损坏或不存在 → 整目录 rm -rf,fresh clone --depth 50
+// 3) feature 分支基于 origin/<default> 创建,避免合并冲突
+//
+// remote URL 用 https://oauth2:$ATOMGIT_TOKEN@atomgit.com/...,token 不进 git config (避免 git log 泄漏)
+//   — 用 `git -c http.extraHeader=...` 一次性注入,或者 env GIT_ASKPASS,或者干脆 URL 内联(本仓选 URL 内联,
+//     因为 push 走同一个 remote 多次,git config 会保留 token,需要 ON-disk 清理)
+//   实际选:URL 内联但每次操作完后把 remote 重置成无 token 形式(下面 stripTokenFromRemote)
+import { spawn } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+const DEFAULT_CACHE_ROOT = path.join(os.homedir(), '.cache', 'portal-workflow', 'portal');
+
+function log(msg) {
+  const ts = new Date().toISOString().slice(11, 19);
+  console.error(`[${ts}] portal-clone ${msg}`);
+}
+
+function runCmd(cmd, args, { cwd, env, timeout = 600000, captureStdout = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      cwd,
+      env: { ...process.env, ...(env || {}) },
+      stdio: captureStdout ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
+    });
+    let stdout = '';
+    if (captureStdout) {
+      child.stdout.on('data', (chunk) => (stdout += chunk.toString()));
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`${cmd} ${args.join(' ')} timeout after ${timeout}ms`));
+    }, timeout);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(`${cmd} ${args.join(' ')} exit ${code}`));
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+async function dirExists(p) {
+  try {
+    const s = await fs.stat(p);
+    return s.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function maskedUrl(url) {
+  return url.replace(/(https?:\/\/[^:@]+:)([^@]+)(@)/, '$1***$3');
+}
+
+function cloneUrl({ owner, repo, token }) {
+  if (token) {
+    return `https://oauth2:${token}@atomgit.com/${owner}/${repo}.git`;
+  }
+  return `https://atomgit.com/${owner}/${repo}.git`;
+}
+
+function publicRemoteUrl({ owner, repo }) {
+  return `https://atomgit.com/${owner}/${repo}.git`;
+}
+
+async function freshClone({ owner, repo, token, dir, depth = 50 }) {
+  const parent = path.dirname(dir);
+  await fs.mkdir(parent, { recursive: true });
+  await fs.rm(dir, { recursive: true, force: true });
+  const url = cloneUrl({ owner, repo, token });
+  log(`fresh clone --depth ${depth} ${maskedUrl(url)} → ${dir}`);
+  await runCmd('git', ['clone', `--depth=${depth}`, url, dir], { timeout: 900000 });
+  await stripTokenFromRemote(dir, { owner, repo });
+}
+
+// clone 完成后把 origin 切回无 token URL,后续每次操作前再临时打 token
+async function stripTokenFromRemote(dir, { owner, repo }) {
+  try {
+    await runCmd('git', ['remote', 'set-url', 'origin', publicRemoteUrl({ owner, repo })], { cwd: dir });
+  } catch (e) {
+    log(`(stripTokenFromRemote 失败,但已 clone 成功: ${e.message})`);
+  }
+}
+
+async function refreshCache({ owner, repo, token, dir, defaultBranch }) {
+  log(`refresh existing cache ${dir} (branch=${defaultBranch})`);
+  const url = cloneUrl({ owner, repo, token });
+  try {
+    await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+    await runCmd('git', ['fetch', '--depth=50', 'origin', defaultBranch], { cwd: dir, timeout: 300000 });
+    await runCmd('git', ['reset', '--hard', `origin/${defaultBranch}`], { cwd: dir });
+    await runCmd('git', ['clean', '-fdx', '-e', 'node_modules'], { cwd: dir });
+    await stripTokenFromRemote(dir, { owner, repo });
+    return true;
+  } catch (e) {
+    log(`refresh failed (${e.message}),退回 fresh clone`);
+    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+    return false;
+  }
+}
+
+/**
+ * 准备 portal 仓 working copy。完成时:
+ *   - cache 目录可写 + .git 健康
+ *   - HEAD 在 feature/issue-N 分支上 (若 featureBranch 提供)
+ *   - origin URL 是无 token 公网形式 (push 时用 pushToRemote 临时打 token)
+ * 返回 working dir 绝对路径。
+ */
+export async function prepareWorkingCopy({
+  owner,
+  repo,
+  defaultBranch = 'master',
+  featureBranch,
+  cacheRoot = process.env.PORTAL_CACHE_DIR || DEFAULT_CACHE_ROOT,
+} = {}) {
+  if (!owner || !repo) throw new Error('prepareWorkingCopy: owner/repo required');
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+
+  const dir = path.join(cacheRoot, `${owner}-${repo}`);
+  const gitDir = path.join(dir, '.git');
+
+  if (await dirExists(gitDir)) {
+    const ok = await refreshCache({ owner, repo, token, dir, defaultBranch });
+    if (!ok) await freshClone({ owner, repo, token, dir });
+  } else {
+    await freshClone({ owner, repo, token, dir });
+  }
+
+  if (featureBranch) {
+    // -B = create or reset; 起点 origin/<default>
+    await runCmd('git', ['checkout', '-B', featureBranch, `origin/${defaultBranch}`], { cwd: dir });
+  }
+  return dir;
+}
+
+/**
+ * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
+ */
+export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const url = cloneUrl({ owner, repo, token });
+  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  try {
+    const args = ['push', force ? '--force-with-lease' : '', 'origin', `${branch}:${branch}`].filter(Boolean);
+    await runCmd('git', args, { cwd: dir, timeout: 300000 });
+  } finally {
+    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+  }
+}
+
+export async function commitAll({ dir, message, author = 'portal-workflow-bot <bot@portal-workflow.local>' }) {
+  const [name, ...rest] = author.split('<');
+  const email = (rest.join('<').match(/<([^>]+)>/) || [null, 'bot@portal-workflow.local'])[1];
+  const cleanName = name.trim();
+  await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
+    'add', '-A'], { cwd: dir });
+  // 没改动则跳过 (porcelain 输出空)
+  const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, captureStdout: true });
+  if (!status.trim()) {
+    log('no changes to commit');
+    return false;
+  }
+  await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
+    'commit', '-m', message], { cwd: dir });
+  return true;
+}
+
+export async function diffAgainstDefault({ dir, defaultBranch = 'master' }) {
+  return runCmd('git', ['diff', '--stat', `origin/${defaultBranch}...HEAD`], {
+    cwd: dir,
+    captureStdout: true,
+  });
+}
+
+export async function fullDiff({ dir, defaultBranch = 'master' }) {
+  return runCmd('git', ['diff', `origin/${defaultBranch}...HEAD`], {
+    cwd: dir,
+    captureStdout: true,
+  });
+}

@@ -1,0 +1,27 @@
+{
+  "name": "portal-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "openEuler-portal 运营自动化工作流协调仓",
+  "scripts": {
+    "stage:requirement": "node scripts/stages/01-analyze-requirement.js",
+    "stage:design": "node scripts/stages/02-design-architecture.js",
+    "stage:implement": "node scripts/stages/03-implement-feature.js",
+    "stage:test": "node scripts/stages/04-test.js",
+    "stage:build": "node scripts/stages/05-build-smoke.js",
+    "stage:push-pr": "node scripts/stages/06-push-pr.js",
+    "poll": "node scripts/poll-pr-status.js",
+    "preview:deploy": "node scripts/preview-deploy.js deploy",
+    "preview:cleanup": "node scripts/preview-deploy.js cleanup",
+    "preview:status": "node scripts/preview-deploy.js status"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5",
+    "js-yaml": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

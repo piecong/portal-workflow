@@ -1,0 +1,243 @@
+// AtomGit / gitcode.com REST API (v5) 客户端
+// 复用 geo-develop scripts/lib/atomgit-api.js,本仓增加 closeIssue / addLabels / removeLabels
+//
+// 实测 api.atomgit.com 与 api.gitcode.com 同源 (返回 url 字段会切换域名,数据一致),
+// 本仓默认走 api.atomgit.com,可通过 ATOMGIT_API_BASE 覆盖。
+import axios from 'axios';
+
+const BASE = process.env.ATOMGIT_API_BASE || 'https://api.atomgit.com';
+const API_PREFIX = '/api/v5';
+
+function log(msg) {
+  const ts = new Date().toISOString().slice(11, 19);
+  console.error(`[${ts}] atomgit-api ${msg}`);
+}
+
+function client() {
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  return axios.create({
+    baseURL: BASE,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'portal-workflow',
+    },
+    timeout: 30000,
+    validateStatus: (s) => s < 500,
+  });
+}
+
+async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
+  let lastErr;
+  for (let i = 0; i < max; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (err.nonRetryable) {
+        log(`⏹ ${label} nonRetryable: ${err.message}`);
+        throw err;
+      }
+      const status = err.response?.status;
+      const retryable = !status || status >= 500 || status === 429;
+      if (!retryable || i === max - 1) {
+        log(`❌ ${label} failed (attempt ${i + 1}/${max}, status=${status || 'network'}): ${err.message}`);
+        throw err;
+      }
+      const delay = baseDelayMs * Math.pow(2, i);
+      log(`⚠ ${label} attempt ${i + 1}/${max} failed (${status || 'network'}), retry in ${delay}ms`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
+}
+
+function rejectOn4xx(res, label) {
+  if (res.status >= 300) {
+    const e = new Error(`${label} failed: ${res.status} ${JSON.stringify(res.data).slice(0, 500)}`);
+    e.response = res;
+    throw e;
+  }
+}
+
+export async function getRepo({ owner, repo }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}`);
+      rejectOn4xx(res, 'getRepo');
+      return res.data;
+    },
+    { label: `getRepo(${owner}/${repo})` }
+  );
+}
+
+export async function createIssue({ owner, repo, title, body, labels }) {
+  const payload = { repo, title, body };
+  if (labels && labels.length) payload.labels = Array.isArray(labels) ? labels.join(',') : labels;
+  return retry(
+    async () => {
+      const res = await client().post(`${API_PREFIX}/repos/${owner}/issues`, payload);
+      rejectOn4xx(res, 'createIssue');
+      return res.data;
+    },
+    { label: `createIssue(${owner}/${repo})` }
+  );
+}
+
+export async function updateIssue({ owner, repo, issue_number, title, body, labels, state }) {
+  const payload = {};
+  if (title !== undefined) payload.title = title;
+  if (body !== undefined) payload.body = body;
+  if (labels !== undefined) payload.labels = Array.isArray(labels) ? labels.join(',') : labels;
+  if (state !== undefined) payload.state = state;
+  if (Object.keys(payload).length === 0) throw new Error('updateIssue: nothing to update');
+  return retry(
+    async () => {
+      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}`, payload);
+      rejectOn4xx(res, 'updateIssue');
+      return res.data;
+    },
+    { label: `updateIssue(${owner}/${repo}#${issue_number})` }
+  );
+}
+
+export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all' }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/issues`, {
+        params: { state, per_page: 100 },
+      });
+      rejectOn4xx(res, 'listIssues');
+      const list = Array.isArray(res.data) ? res.data : [];
+      return list.find((i) => typeof i.title === 'string' && i.title.startsWith(prefix)) || null;
+    },
+    { label: `findIssueByTitlePrefix(${owner}/${repo})` }
+  );
+}
+
+export async function addIssueComment({ owner, repo, issue_number, body }) {
+  return retry(
+    async () => {
+      const res = await client().post(
+        `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
+        { body }
+      );
+      rejectOn4xx(res, 'addIssueComment');
+      return res.data;
+    },
+    { label: `addIssueComment(${owner}/${repo}#${issue_number})` }
+  );
+}
+
+export class PullRequestAlreadyExistsError extends Error {
+  constructor(existingNumber, raw) {
+    super(`Another open PR already exists: #${existingNumber}`);
+    this.name = 'PullRequestAlreadyExistsError';
+    this.existingNumber = existingNumber;
+    this.raw = raw;
+    this.nonRetryable = true;
+  }
+}
+
+export async function createPullRequest({ owner, repo, title, body, head, base }) {
+  return retry(
+    async () => {
+      const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, {
+        title,
+        body,
+        head,
+        base,
+      });
+      if (res.status >= 300) {
+        const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
+        const m = raw.match(/already exists[^!]*!(\d+)/);
+        if (m) throw new PullRequestAlreadyExistsError(Number(m[1]), raw);
+        rejectOn4xx(res, 'createPullRequest');
+      }
+      return res.data;
+    },
+    { label: `createPullRequest(${owner}/${repo})` }
+  );
+}
+
+export async function updatePullRequest({ owner, repo, number, title, body }) {
+  const payload = {};
+  if (title !== undefined) payload.title = title;
+  if (body !== undefined) payload.body = body;
+  if (Object.keys(payload).length === 0) return null;
+  return retry(
+    async () => {
+      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);
+      rejectOn4xx(res, 'updatePullRequest');
+      return res.data;
+    },
+    { label: `updatePullRequest(${owner}/${repo}#${number})` }
+  );
+}
+
+export async function closePullRequest({ owner, repo, number }) {
+  return retry(
+    async () => {
+      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, {
+        state: 'closed',
+      });
+      rejectOn4xx(res, 'closePullRequest');
+      return res.data;
+    },
+    { label: `closePullRequest(${owner}/${repo}#${number})` }
+  );
+}
+
+export async function getPullRequest({ owner, repo, number }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`);
+      rejectOn4xx(res, 'getPullRequest');
+      return res.data;
+    },
+    { label: `getPullRequest(${owner}/${repo}#${number})` }
+  );
+}
+
+// AtomGit head 过滤偶发失灵,客户端再筛一遍。`owner:branch` 风格只取 branch 部分。
+export async function listPullRequests({ owner, repo, head, state = 'open' }) {
+  const params = { state, per_page: 100 };
+  const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
+  if (branch) params.head = branch;
+  const list = await retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, { params });
+      rejectOn4xx(res, 'listPullRequests');
+      return Array.isArray(res.data) ? res.data : [];
+    },
+    { label: `listPullRequests(${owner}/${repo})` }
+  );
+  if (!branch) return list;
+  return list.filter((pr) => (pr.head && pr.head.ref) === branch);
+}
+
+export async function getRef({ owner, repo, ref }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/git/refs/${ref}`);
+      if (res.status === 404) return null;
+      rejectOn4xx(res, 'getRef');
+      return res.data;
+    },
+    { label: `getRef(${owner}/${repo}@${ref})` }
+  );
+}
+
+export async function getBranch({ owner, repo, branch }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/branches/${branch}`);
+      if (res.status === 404) return null;
+      rejectOn4xx(res, 'getBranch');
+      return res.data;
+    },
+    { label: `getBranch(${owner}/${repo}@${branch})` }
+  );
+}
