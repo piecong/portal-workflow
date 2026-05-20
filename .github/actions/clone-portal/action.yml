@@ -1,0 +1,67 @@
+name: 'Clone openEuler-portal with cache'
+description: '持久缓存 clone portal 仓,checkout feature branch'
+
+inputs:
+  owner:
+    description: 'AtomGit owner'
+    required: false
+    default: 'gzbang'
+  repo:
+    description: 'AtomGit repo'
+    required: false
+    default: 'openEuler-portal'
+  default_branch:
+    description: 'portal 默认分支(实测是 master)'
+    required: false
+    default: 'master'
+  feature_branch:
+    description: '要 checkout 的 feature 分支名(如 feature/issue-42)'
+    required: true
+  cache_dir:
+    description: '缓存根目录,留空走 $HOME/.cache/portal-workflow/portal'
+    required: false
+    default: ''
+
+outputs:
+  portal_dir:
+    description: 'working copy 绝对路径'
+    value: ${{ steps.run.outputs.portal_dir }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Prepare portal working copy
+      id: run
+      shell: bash
+      env:
+        ATOMGIT_TOKEN: ${{ env.ATOMGIT_TOKEN }}
+        IN_OWNER: ${{ inputs.owner }}
+        IN_REPO: ${{ inputs.repo }}
+        IN_DEFAULT_BRANCH: ${{ inputs.default_branch }}
+        IN_FEATURE_BRANCH: ${{ inputs.feature_branch }}
+        PORTAL_CACHE_DIR: ${{ inputs.cache_dir }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ATOMGIT_TOKEN:-}" ]; then
+          echo "❌ env.ATOMGIT_TOKEN 未注入,在 workflow 的 env 里配 ATOMGIT_TOKEN=secrets.ATOMGIT_TOKEN"
+          exit 1
+        fi
+        OUT=$(node --input-type=module -e "
+          import { prepareWorkingCopy } from '${{ github.workspace }}/scripts/lib/portal-clone.js';
+          const dir = await prepareWorkingCopy({
+            owner: process.env.IN_OWNER,
+            repo: process.env.IN_REPO,
+            defaultBranch: process.env.IN_DEFAULT_BRANCH,
+            featureBranch: process.env.IN_FEATURE_BRANCH,
+          });
+          process.stdout.write(dir);
+        ")
+        if [ -z "$OUT" ]; then
+          echo "❌ prepareWorkingCopy 未返回路径"
+          exit 1
+        fi
+        echo "portal_dir=$OUT" >> $GITHUB_OUTPUT
+        echo "✅ portal 工作目录:$OUT"
+        cd "$OUT"
+        git log -1 --oneline
+        echo "当前分支:$(git branch --show-current)"

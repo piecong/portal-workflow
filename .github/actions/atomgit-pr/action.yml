@@ -1,0 +1,66 @@
+name: 'Push branch and create AtomGit PR'
+description: '把 portal 仓本地 feature 分支 push 到 AtomGit + 创建/更新 PR'
+
+inputs:
+  portal_dir:
+    description: 'portal 本地 working copy 绝对路径'
+    required: true
+  owner:
+    description: 'AtomGit owner'
+    required: false
+    default: 'gzbang'
+  repo:
+    description: 'AtomGit repo'
+    required: false
+    default: 'openEuler-portal'
+  branch:
+    description: 'feature 分支名(必须和 portal_dir 当前 HEAD 一致)'
+    required: true
+  base:
+    description: '目标分支(默认 master)'
+    required: false
+    default: 'master'
+  pr_title:
+    description: 'PR 标题'
+    required: true
+  pr_body:
+    description: 'PR 正文 (Markdown)'
+    required: true
+
+outputs:
+  pr_number:
+    description: '创建/更新的 PR 编号'
+    value: ${{ steps.run.outputs.pr_number }}
+  pr_url:
+    description: 'AtomGit PR URL (https://atomgit.com/.../pulls/N)'
+    value: ${{ steps.run.outputs.pr_url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Push branch and create/update PR
+      id: run
+      shell: bash
+      env:
+        ATOMGIT_TOKEN: ${{ env.ATOMGIT_TOKEN }}
+        IN_DIR: ${{ inputs.portal_dir }}
+        IN_OWNER: ${{ inputs.owner }}
+        IN_REPO: ${{ inputs.repo }}
+        IN_BRANCH: ${{ inputs.branch }}
+        IN_BASE: ${{ inputs.base }}
+        IN_TITLE: ${{ inputs.pr_title }}
+        IN_BODY: ${{ inputs.pr_body }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ATOMGIT_TOKEN:-}" ]; then
+          echo "❌ env.ATOMGIT_TOKEN 未注入"; exit 1
+        fi
+        node "${{ github.workspace }}/scripts/lib/atomgit-pr-cli.mjs" \
+          --dir="$IN_DIR" \
+          --owner="$IN_OWNER" \
+          --repo="$IN_REPO" \
+          --branch="$IN_BRANCH" \
+          --base="$IN_BASE" \
+          --title="$IN_TITLE" \
+          --body-env=IN_BODY \
+          --output=$GITHUB_OUTPUT

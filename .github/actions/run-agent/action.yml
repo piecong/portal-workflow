@@ -1,0 +1,81 @@
+name: 'Run AI Agent via OpenCode'
+description: '调 opencode + glm-5 跑指定 prompt,产出文件 + 落 issue 评论'
+
+inputs:
+  agent_file:
+    description: 'Agent prompt 文件路径 (相对仓根)'
+    required: true
+  issue_number:
+    description: '目标 Issue 编号 (本仓 GitHub issue)'
+    required: true
+  context_json:
+    description: '上下文 JSON 字符串(会被 agent 读到)'
+    required: true
+  instruction:
+    description: '任务指令(具体让 agent 做什么)'
+    required: true
+  output_filename:
+    description: 'agent 必须写入的文件名 (相对 work dir)'
+    required: false
+    default: 'output.md'
+  post_comment:
+    description: '是否把 output 文件作为 issue 评论 (true/false)'
+    required: false
+    default: 'true'
+
+outputs:
+  output_file:
+    description: 'output 文件绝对路径'
+    value: ${{ steps.run.outputs.output_file }}
+  work_dir:
+    description: '工作目录 /tmp/portal-workflow/<issue>'
+    value: ${{ steps.run.outputs.work_dir }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Prepare work dir
+      id: prepare
+      shell: bash
+      run: |
+        WORK_DIR="/tmp/portal-workflow/${{ inputs.issue_number }}"
+        mkdir -p "$WORK_DIR"
+        echo "work_dir=$WORK_DIR" >> $GITHUB_OUTPUT
+
+    - name: Run opencode
+      id: run
+      shell: bash
+      env:
+        AI_MODEL: ${{ env.AI_MODEL || 'alibaba-cn/glm-5' }}
+        AI_AGENT: ${{ env.AI_AGENT || 'build' }}
+        AI_EXTRA_ARGS: ${{ env.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
+      run: |
+        WORK_DIR="${{ steps.prepare.outputs.work_dir }}"
+        OUTPUT_FILE="$WORK_DIR/${{ inputs.output_filename }}"
+        CTX_FILE="$WORK_DIR/.opencode-ctx.json"
+        printf '%s' '${{ inputs.context_json }}' > "$CTX_FILE"
+
+        node "${{ github.action_path }}/../../../scripts/lib/run-agent-cli.mjs" \
+          --prompt="${{ github.workspace }}/${{ inputs.agent_file }}" \
+          --context-file="$CTX_FILE" \
+          --instruction="${{ inputs.instruction }}" \
+          --work-dir="$WORK_DIR" \
+          --output="$OUTPUT_FILE"
+
+        echo "output_file=$OUTPUT_FILE" >> $GITHUB_OUTPUT
+        echo "work_dir=$WORK_DIR" >> $GITHUB_OUTPUT
+
+    - name: Post output as issue comment
+      if: inputs.post_comment == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ env.GITHUB_TOKEN }}
+      run: |
+        OUTPUT_FILE="${{ steps.run.outputs.output_file }}"
+        if [ ! -s "$OUTPUT_FILE" ]; then
+          echo "⚠️ output 文件为空,跳过评论"
+          exit 0
+        fi
+        gh issue comment ${{ inputs.issue_number }} \
+          --repo ${{ github.repository }} \
+          --body-file "$OUTPUT_FILE"

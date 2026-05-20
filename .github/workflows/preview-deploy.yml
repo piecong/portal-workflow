@@ -1,0 +1,116 @@
+name: PR 预览部署 (AtomGit)
+
+# 触发:
+#   - portal-self-service workflow 通过 repository_dispatch 触发 (类型 preview-deploy / preview-cleanup)
+#   - 也支持 workflow_dispatch 手工触发(给 reviewer 自己重部署用)
+#   - 注意:AtomGit 上的 PR 状态本仓无法直接通过 webhook 监听,merged → cleanup 由 poll-pr-status.yml 兜底
+on:
+  repository_dispatch:
+    types: [preview-deploy, preview-cleanup]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'deploy / cleanup / status'
+        required: true
+        default: deploy
+        type: choice
+        options: [deploy, cleanup, status]
+      pr:
+        description: 'AtomGit PR 编号 (在 gzbang/openEuler-portal)'
+        required: true
+      issue:
+        description: '本仓 portal-workflow 协调 issue 编号(可选,用于回评)'
+        required: false
+        default: ''
+      portal_owner:
+        description: 'AtomGit owner'
+        required: false
+        default: gzbang
+      portal_repo:
+        description: 'AtomGit repo'
+        required: false
+        default: openEuler-portal
+
+concurrency:
+  group: preview-deploy-${{ github.event.client_payload.pr_number || github.event.inputs.pr }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  preview:
+    runs-on: portal-x86
+    timeout-minutes: 20
+    env:
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_TOKEN }}
+      PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'ai.test.osinfra.cn' }}
+      PREVIEW_NAMESPACE: ${{ vars.PREVIEW_NAMESPACE || 'portal-preview' }}
+      PREVIEW_INGRESS_CLASS: ${{ vars.PREVIEW_INGRESS_CLASS || 'nginx' }}
+      PREVIEW_TLS_SECRET: ${{ vars.PREVIEW_TLS_SECRET || '' }}
+      PREVIEW_SLUG: ${{ vars.PREVIEW_SLUG || 'portal' }}
+      PREVIEW_IMAGE: ${{ vars.PREVIEW_IMAGE || 'ghcr.io/opensourceways-test/opencode-dev:latest' }}
+      PORTAL_OWNER: ${{ github.event.client_payload.portal_owner || github.event.inputs.portal_owner || 'gzbang' }}
+      PORTAL_REPO_NAME: ${{ github.event.client_payload.portal_repo || github.event.inputs.portal_repo || 'openEuler-portal' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install deps
+        shell: bash
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Decide action
+        id: act
+        shell: bash
+        run: |
+          set -euo pipefail
+          # repository_dispatch.types == preview-cleanup 时,action = cleanup;其他默认 deploy
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            if [ "${{ github.event.action }}" = "preview-cleanup" ]; then
+              ACT=cleanup
+            else
+              ACT=deploy
+            fi
+            PR="${{ github.event.client_payload.pr_number }}"
+            ISSUE="${{ github.event.client_payload.issue_number }}"
+          else
+            ACT="${{ github.event.inputs.action }}"
+            PR="${{ github.event.inputs.pr }}"
+            ISSUE="${{ github.event.inputs.issue }}"
+          fi
+          echo "action=$ACT" >> $GITHUB_OUTPUT
+          echo "pr=$PR" >> $GITHUB_OUTPUT
+          echo "issue=$ISSUE" >> $GITHUB_OUTPUT
+
+      - name: Prepare kubeconfig
+        shell: bash
+        env:
+          KCFG_B64: ${{ secrets.PREVIEW_KUBECONFIG_B64 }}
+        run: |
+          if [ -z "$KCFG_B64" ]; then
+            echo "::error::缺少 secret PREVIEW_KUBECONFIG_B64"; exit 1
+          fi
+          echo "$KCFG_B64" | base64 -d > /tmp/kubeconfig
+          chmod 600 /tmp/kubeconfig
+
+      - name: Run preview deploy
+        shell: bash
+        env:
+          KUBECONFIG: /tmp/kubeconfig
+        run: |
+          ARGS="--pr=${{ steps.act.outputs.pr }} --portal-owner=$PORTAL_OWNER --portal-repo=$PORTAL_REPO_NAME --result-file=/tmp/dr.json"
+          if [ -n "${{ steps.act.outputs.issue }}" ]; then
+            ARGS="$ARGS --issue=${{ steps.act.outputs.issue }}"
+          fi
+          node scripts/preview-deploy.js ${{ steps.act.outputs.action }} $ARGS
+
+      - name: Cleanup kubeconfig
+        if: always()
+        shell: bash
+        run: rm -f /tmp/kubeconfig

@@ -1,0 +1,36 @@
+name: PR 状态轮询 (cron)
+
+# 4 小时一次,扫所有 stage:pr-created 的 open issue,查 AtomGit PR 状态:
+# - merged → 关 issue + dispatch preview-cleanup
+# - closed (未合并) → 关 issue + cleanup
+# - open → 跳过
+#
+# AtomGit 上的 PR 状态没有 webhook 推到 GitHub,只能轮询。
+on:
+  schedule:
+    # 选 :17 分,避开整点高峰
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  poll:
+    runs-on: portal-x86
+    timeout-minutes: 10
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
+      PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Install deps
+        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Poll PR status
+        run: node scripts/poll-pr-status.js

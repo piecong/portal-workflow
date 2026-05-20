@@ -1,0 +1,176 @@
+name: Portal Self-Service (运营自动化主链路)
+
+# 触发器:运营在 issue 下评论 /accept 或 /retry / /retry-<stage>
+# /accept    → 从 stage 1 开始,跑完全 6 个阶段
+# /retry     → 读 state.json,从上次失败的 stage 续跑
+# /retry-design     → 强制从 stage 2 重跑
+# /retry-develop    → 强制从 stage 3 重跑
+# /retry-pr         → 强制从 stage 6 重跑
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+env:
+  AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5' }}
+  AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+  # opencode 在 CI 无 TTY,任何读写都会触发交互确认 → 永久 hang
+  # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-develop 约定)
+  AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
+  PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
+  PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
+  PORTAL_DEFAULT_BRANCH: ${{ vars.PORTAL_DEFAULT_BRANCH || 'master' }}
+
+jobs:
+  self-service:
+    # 仅 issue 评论 + 不是 PR + 命令是 /accept|/retry
+    if: |
+      !github.event.issue.pull_request &&
+      (
+        startsWith(github.event.comment.body, '/accept') ||
+        startsWith(github.event.comment.body, '/retry')
+      )
+    runs-on: portal-x86
+    timeout-minutes: 60
+    concurrency:
+      # 同 issue 的多次评论串行,避免并发改 state
+      group: portal-self-service-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - name: Checkout coordinator repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install deps
+        shell: bash
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Parse command
+        id: parse
+        shell: bash
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          # 取首行,去前后空白
+          CMD=$(echo "$COMMENT_BODY" | head -1 | tr -d '\r' | awk '{$1=$1};1')
+          echo "command=$CMD" >> $GITHUB_OUTPUT
+
+          # 决定 start_stage:
+          #   /accept           → init
+          #   /retry            → 读 state.json 决定(默认 implement,即从 clone+develop 重跑)
+          #   /retry-design     → design
+          #   /retry-develop    → implement
+          #   /retry-test       → tested
+          #   /retry-pr         → push-pr
+          case "$CMD" in
+            /accept*)         START=init ;;
+            /retry-design*)   START=design ;;
+            /retry-develop*)  START=implement ;;
+            /retry-test*)     START=tested ;;
+            /retry-pr*)       START=push-pr ;;
+            /retry*)          START=auto ;;  # 跑时再决定
+            *)                START=init ;;
+          esac
+          echo "start_stage=$START" >> $GITHUB_OUTPUT
+
+      - name: Ack on issue
+        shell: bash
+        run: |
+          set -e
+          BODY=$'🚀 已接到 `${{ steps.parse.outputs.command }}`,启动自动化流程(start_stage=${{ steps.parse.outputs.start_stage }})。\n\n- 需求分析\n- 架构设计 + 评审\n- 代码开发 + 评审\n- 测试\n- Build smoke\n- 提 PR + 触发预览\n\nrun: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
+
+      - name: 'Stage 1: requirement-analyst'
+        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/stages/01-analyze-requirement.js
+
+      - name: 'Stage 2: architect + design-reviewer'
+        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/stages/02-design-architecture.js
+
+      - name: 'Stage 3 prep: clone portal'
+        id: clone
+        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        uses: ./.github/actions/clone-portal
+        with:
+          owner: ${{ env.PORTAL_OWNER }}
+          repo: ${{ env.PORTAL_REPO_NAME }}
+          default_branch: ${{ env.PORTAL_DEFAULT_BRANCH }}
+          feature_branch: feature/issue-${{ github.event.issue.number }}
+
+      - name: 'Stage 3: developer + code-reviewer'
+        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        env:
+          PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
+        run: node scripts/stages/03-implement-feature.js
+
+      - name: 'Stage 4: tester'
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        env:
+          PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
+        run: |
+          # /retry-test 重跑时 PORTAL_DIR 可能为空(clone 步骤被 if 跳过),自动 fallback
+          if [ -z "${PORTAL_DIR:-}" ]; then
+            export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
+            echo "(从默认缓存路径推断 PORTAL_DIR=$PORTAL_DIR)"
+          fi
+          node scripts/stages/04-test.js
+
+      - name: 'Stage 5: build smoke (best-effort)'
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        env:
+          PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
+        run: |
+          if [ -z "${PORTAL_DIR:-}" ]; then
+            export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
+          fi
+          node scripts/stages/05-build-smoke.js || echo "(build smoke 失败,继续)"
+
+      - name: 'Stage 6: push branch + create PR'
+        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        env:
+          PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
+        run: |
+          if [ -z "${PORTAL_DIR:-}" ]; then
+            export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
+          fi
+          node scripts/stages/06-push-pr.js
+
+      - name: Commit ADR updates (if any)
+        # 各 stage 可能往 docs/decisions.md 追加 ADR — 自动提一个 maintenance commit
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain docs/decisions.md)" ]; then
+            git config user.name "portal-workflow-bot"
+            git config user.email "bot@portal-workflow.local"
+            git add docs/decisions.md
+            git commit -m "chore(adr): auto-capture decisions from issue #${ISSUE_NUMBER}"
+            git push origin HEAD:${{ github.ref_name || 'main' }} || echo "(push ADR commit 失败,可忽略)"
+          fi
+
+      - name: Comment failure summary
+        if: failure()
+        shell: bash
+        run: |
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY=$'❌ 自动化流程失败。\n\n- 命令: `${{ steps.parse.outputs.command }}`\n- 起始阶段: `${{ steps.parse.outputs.start_stage }}`\n- run: '"$RUN_URL"$'\n\n请查看 run 日志定位失败 stage,修正后用对应 `/retry-<stage>` 续跑。'
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
+          gh issue edit $ISSUE_NUMBER --repo ${{ github.repository }} --add-label "failed" || true
