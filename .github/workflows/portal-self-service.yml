@@ -34,7 +34,7 @@ jobs:
         startsWith(github.event.comment.body, '/accept') ||
         startsWith(github.event.comment.body, '/retry')
       )
-    runs-on: portal-x86
+    runs-on: portal-ci-x86
     timeout-minutes: 60
     concurrency:
       # 同 issue 的多次评论串行,避免并发改 state

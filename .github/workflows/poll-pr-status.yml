@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   poll:
-    runs-on: portal-x86
+    runs-on: portal-ci-x86
     timeout-minutes: 10
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

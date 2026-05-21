@@ -47,7 +47,7 @@
 - 上下文: openEuler-portal 仓很大 — 实测浅克隆 (--depth 1) 也要 ~3 分钟,工作目录 ~4 GB,13471 文件。每次 /accept 都 fresh clone 不可接受。
 - 选项:
   - A. GitHub 托管 runner + actions/cache 缓存 node_modules (clone 本身无法被 actions/cache 加速,且 6 小时上限有压力)
-  - B. self-hosted runner (`portal-x86`) + `$HOME/.cache/portal-workflow/portal/` 持久缓存 + 浅克隆 (--depth 50) + `git fetch + reset --hard origin/<default>`
+  - B. self-hosted runner (`portal-ci-x86`) + `$HOME/.cache/portal-workflow/portal/` 持久缓存 + 浅克隆 (--depth 50) + `git fetch + reset --hard origin/<default>`
   - C. 用 git worktree (一个 bare repo 多个 worktree)
 - 决定: B
 - 后果:
@@ -150,3 +150,24 @@
   - 所有 agent prompt 都要求"若做了关键技术决策,在输出末尾追加 `**Decision**: <一句话决策>` 段"
   - workflow 各 stage 结束扫输出文件,extractDecisionsFromMarkdown 抽取并 appendAdr
   - ADR 编号在 decisions.md 内自动递增,issue 评论里也回链 ADR id
+
+## ADR-0009: 预览部署当前仅手动触发(过渡期)
+
+- 日期: 2026-05-20
+- 状态: 已采纳(过渡)
+- 关联: .github/workflows/preview-deploy.yml, scripts/stages/06-push-pr.js, scripts/poll-pr-status.js
+- 上下文: 主链路(需求 → 设计 → 评审 → 代码 → 评审 → 测试 → PR)是 LLM 串联,可靠性
+  还在验证阶段。第一版若同时把 preview 也接成自动 dispatch,主链路任何小错误都会触发
+  一次 k8s 部署,资源浪费 + 无人值守时 pod 占用难以收尾。
+- 选项:
+  - A. push-pr 完成立刻 dispatch preview-deploy,poll 检测到 merged 自动 dispatch cleanup
+  - B. push-pr / poll 不 dispatch,在 issue 评论里贴一条带参数的 workflow_dispatch URL,
+    reviewer 自己跑 deploy / cleanup
+  - C. 完全删除 preview-deploy 相关代码,以后再加
+- 决定: B(过渡期)
+- 后果:
+  - 主链路 / poll 跑通后,reviewer 点链接跑 workflow_dispatch 即可,体验损失小
+  - preview-deploy.yml 的 repository_dispatch 触发段**保留注释**,后续恢复时取消注释即可
+  - scripts/stages/06-push-pr.js 和 scripts/poll-pr-status.js 不再 import dispatchEvent
+  - 等主链路连续 N 次跑通且 reviewer 对预览有信心后,再写新的 ADR 把本条标"已取代"
+  - 不影响主链路核心功能(需求 → PR 完整闭环仍自动)

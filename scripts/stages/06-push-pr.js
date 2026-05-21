@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// Stage 6: commit + push portal feature branch + 提 PR + dispatch 预览部署
+// Stage 6: commit + push portal feature branch + 提 PR
 //
 // 输入: portal_dir (有未 commit 的改动)
-// 输出: PR URL + 触发 preview-deploy
+// 输出: PR URL (评论里给运营贴一个 "手动跑预览" 的提示链接)
 // 副作用:
 //   - portal 仓本地 commit
 //   - 推到 AtomGit feature/issue-N
 //   - createPullRequest / updatePullRequest
-//   - GitHub repository_dispatch type=preview-deploy
 //   - state.json.stage = 'pr-created' + portal_pr_url
+//
+// NOTE: 预览部署当前是**手动触发**(ADR-0009 过渡期)。本 stage 不再自动 dispatch
+//       preview-deploy,改为在评论里提示运营自己跑 workflow_dispatch。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { commitAll, pushToRemote, diffAgainstDefault } from '../lib/portal-clone.js';
@@ -21,7 +23,6 @@ import {
 import {
   addIssueComment,
   setStageLabel,
-  dispatchEvent,
   getIssue,
 } from '../lib/github-api.js';
 import { parseEnv, logStage } from '../lib/stage-common.js';
@@ -84,7 +85,10 @@ const prBody = [
   `- 测试结果: ${/✅\s*全部通过/.test(testResults) ? '✅ 全部通过' : (/⚠️|❌/.test(testResults) ? '⚠️ 见 test-results.md' : 'N/A')}`,
   ``,
   `## 预览`,
-  `部署中,稍后会在本 PR 下评论预览 URL(域名级隔离)。`,
+  `预览部署当前是**手动触发**(过渡期,见 ADR-0009)。`,
+  `reviewer 可在 portal-workflow 仓 Actions 页面手动跑 \`PR 预览部署\` workflow:`,
+  `- action: \`deploy\``,
+  `- pr: \`${prNumber}\``,
   ``,
   `---`,
   `_本 PR 由 portal-workflow 自动化流程生成。reviewer 请先审 commit,然后访问预览验收。_`,
@@ -147,11 +151,24 @@ await writeState(env.issueNumber, {
   portal_pr_url: prUrl,
 });
 
+// 拼一条"手动跑预览"的快捷链接(workflow_dispatch URL)
+const previewDispatchUrl =
+  `${process.env.GITHUB_SERVER_URL || 'https://github.com'}` +
+  `/${env.owner}/${env.repo}/actions/workflows/preview-deploy.yml`;
+const previewHint =
+  `## 🚀 PR 已提交\n\n` +
+  `- AtomGit PR: ${prUrl}\n` +
+  `- 分支: \`${branch}\`\n\n` +
+  `### 🛠 预览部署(手动触发)\n` +
+  `预览当前为**手动跑**(ADR-0009 过渡期)。点这里跑 workflow_dispatch:\n\n` +
+  `→ ${previewDispatchUrl}\n\n` +
+  `参数: \`action=deploy\`, \`pr=${prNumber}\`, \`issue=${env.issueNumber}\``;
+
 await addIssueComment({
   owner: env.owner,
   repo: env.repo,
   issue_number: env.issueNumber,
-  body: `## 🚀 PR 已提交\n\n- AtomGit PR: ${prUrl}\n- 分支: \`${branch}\`\n- 已触发预览部署,稍后会评论预览 URL。`,
+  body: previewHint,
 });
 
 await setStageLabel({
@@ -160,31 +177,6 @@ await setStageLabel({
   issue_number: env.issueNumber,
   newStage: 'stage:pr-created',
 });
-
-// 触发 preview-deploy.yml
-logStage('push-pr', 'dispatch preview-deploy');
-try {
-  await dispatchEvent({
-    owner: env.owner,
-    repo: env.repo,
-    event_type: 'preview-deploy',
-    client_payload: {
-      issue_number: env.issueNumber,
-      portal_owner: env.portalOwner,
-      portal_repo: env.portalRepo,
-      pr_number: prNumber,
-      branch,
-    },
-  });
-} catch (e) {
-  // 不阻塞 — 预览部署失败可以手动 workflow_dispatch
-  await addIssueComment({
-    owner: env.owner,
-    repo: env.repo,
-    issue_number: env.issueNumber,
-    body: `⚠️ 预览部署 dispatch 失败:${e.message}。可手动到 Actions 页面跑 preview-deploy workflow_dispatch。`,
-  });
-}
 
 function excerpt(md, lines) {
   if (!md) return '_(空)_';

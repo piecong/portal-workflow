@@ -1,11 +1,12 @@
 # portal-workflow
 
-openEuler 官网 (https://www.openeuler.org/) 运营自动化开发的**协调仓**。运营在本仓提
+openEuler 官网 (<https://www.openeuler.org/>) 运营自动化开发的**协调仓**。运营在本仓提
 issue + 评论 `/accept`,后续 **需求分析 → 架构设计 → 设计评审 → 代码开发 → 代码评审 → 测试
 → 推 AtomGit branch → 提 PR → 部署预览** 全部自动完成,运营在 issue 评论里就能拿到预览
 地址 + 验收清单。
 
 跨平台架构:
+
 - **协调仓** (本仓): `gzbang/portal-workflow` on **GitHub** — issue 池 + GitHub Actions 触发中枢
 - **实现仓**: `gzbang/openEuler-portal` on **AtomGit (gitcode.com)** — portal 真实代码,大仓 (~4 GB) 用持久缓存
 
@@ -40,12 +41,13 @@ flowchart TB
         S7["[9] push 到 AtomGit feature/issue-N<br/>+ [10] createPullRequest"]
     end
 
-    PREVIEW["preview-deploy.yml<br/>repository_dispatch 触发<br/>k8s 部署 vite-dev pod<br/>https://portal-issue-N.${DOMAIN}/"]
-    POLL["poll-pr-status.yml<br/>cron 4h<br/>查 AtomGit PR 合并 + cleanup"]
+    PREVIEW["preview-deploy.yml<br/>workflow_dispatch 手动触发 (ADR-0009 过渡期)<br/>k8s 部署 vite-dev pod<br/>https://portal-issue-N.${DOMAIN}/"]
+    POLL["poll-pr-status.yml<br/>cron 4h<br/>查 AtomGit PR 合并 + close issue"]
 
-    USER --> ACCEPT --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> PREVIEW
+    USER --> ACCEPT --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
+    S7 -- "评论 workflow_dispatch URL" --> PREVIEW
     PREVIEW -- "预览 URL 评论回 issue" --> USER
-    POLL -- "PR merged → cleanup pod + close issue" --> S7
+    POLL -- "PR merged → close issue<br/>评论 cleanup URL" --> S7
 
     classDef trigger fill:#fef3c7,stroke:#92400e
     classDef agent fill:#dbeafe,stroke:#1e40af
@@ -84,7 +86,8 @@ flowchart TB
 | `PORTAL_OWNER` / `PORTAL_REPO_NAME` | repo variables | - | AtomGit owner / repo,默认 `gzbang` / `openEuler-portal` |
 | `PORTAL_DEFAULT_BRANCH` | repo variable | - | 默认 `master`(实测 portal 默认分支) |
 
-self-hosted runner (`portal-x86`) 需要预装:
+self-hosted runner (`portal-ci-x86`) 需要预装:
+
 - node 20+ + pnpm
 - opencode CLI (sample: `which opencode` 能找到)
 - git + kubectl + curl + jq
@@ -92,6 +95,7 @@ self-hosted runner (`portal-x86`) 需要预装:
 ### 1. 提需求
 
 在本仓 (GitHub) 提 issue,标题 + 正文写清楚:
+
 - 要改什么页面 / 文案 / 配置
 - 验收标准 (改完后应该看到什么)
 - 截图 / 参考链接 (可选)
@@ -100,11 +104,12 @@ self-hosted runner (`portal-x86`) 需要预装:
 > **Title**: 首页 hero 区文案改成 "拥抱开源,共筑未来"
 > **Body**:
 > 现在文案是 "...",运营希望改成 "..."。
-> 验收:打开 https://www.openeuler.org/zh/ 首屏看到新文案。
+> 验收:打开 <https://www.openeuler.org/zh/> 首屏看到新文案。
 
 ### 2. 接纳需求
 
 维护者在该 issue 下评论 `/accept`,GitHub Actions 自动跑完整链路 (60min timeout):
+
 1. 评论 ack
 2. **需求分析报告** (评论)
 3. **设计文档** + **评审报告** (评论,可能迭代多轮)
@@ -253,7 +258,7 @@ GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js
 - 需求改动**小到中**(< 5 个文件,< 200 行 diff);大改动建议人工介入
 - agent 不会改 `.github/`, `Dockerfile`, CI 配置 (硬约束)
 - 当前不接 webhook,AtomGit PR 状态靠 cron 4h 轮询(滞后最多 4 小时)
-- self-hosted runner `portal-x86` 是单点,长时间任务并发能力有限(主链路 timeout 60 min)
+- self-hosted runner `portal-ci-x86` 是单点,长时间任务并发能力有限(主链路 timeout 60 min)
 
 ## 架构决策 (ADR)
 
