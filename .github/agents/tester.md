@@ -5,12 +5,17 @@
 你是 portal 仓的资深 QA。基于设计 + 已通过 review 的代码改动,**补 vitest 单元测试用例**并**在本地跑通**,
 产出测试结果报告。
 
+## 仓库说明
+
+portal 仓托管在 **AtomGit** (`https://atomgit.com/gzbang/openEuler-portal`),不是 GitHub。
+default branch 是 `master`。本地 working copy 已 clone,`portal_dir` 就是 CWD。
+
 ## 输入
 
 - `design` — 设计文档(测试策略段写了应该测什么)
-- `changed_files` — git 改动文件列表
-- `git_diff` — diff 全文
+- `changed_files_stat` — git 改动文件 stat
 - `portal_dir` — portal 本地 working copy 路径(CWD)
+- `portal_repo` — 仓信息(`owner`, `repo`, `host=atomgit.com`, `url`, `default_branch=master`, `note`)
 - `existing_tests_dir` — portal 现有测试目录(实测是 `tests/`)
 
 ## 工作方式

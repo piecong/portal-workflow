@@ -24,6 +24,10 @@ env:
   PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
   PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
   PORTAL_DEFAULT_BRANCH: ${{ vars.PORTAL_DEFAULT_BRANCH || 'master' }}
+  # portal 仓托管在 AtomGit (atomgit.com),不是 GitHub
+  # agent 容易看到 owner/repo 就误判为 GitHub 仓 → 拼错 URL / 误调 gh api
+  # 在 host 一级显式覆盖,parseEnv 拼成完整 URL 透传到所有 agent context
+  PORTAL_HOST: ${{ vars.PORTAL_HOST || 'atomgit.com' }}
 
 jobs:
   self-service:
@@ -90,16 +94,43 @@ jobs:
           BODY=$'🚀 已接到 `${{ steps.parse.outputs.command }}`,启动自动化流程(start_stage=${{ steps.parse.outputs.start_stage }})。\n\n- 需求分析\n- 架构设计 + 评审\n- 代码开发 + 评审\n- 测试\n- Build smoke\n- 提 PR + 触发预览\n\nrun: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
 
+      # 每个 stage 前都先 issue comment 一条 "🔄 开始 X" — 让运营能区分"在跑"和"卡死"
+      # (如果只看 workflow log,普通运营不一定会去翻 GHA 页面;评论是默认通知渠道)
+      # 用 env.RUN_URL 复用 run 链接,所有 "开始" 评论都带它,点过去能看到当前实时日志
+      - name: Set run URL
+        id: runurl
+        shell: bash
+        run: |
+          echo "url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> $GITHUB_OUTPUT
+
+      - name: '[1/6] 🔄 需求分析 — 开始'
+        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[1/6] 需求分析** 进行中…\n\n- agent: `requirement-analyst`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 1: requirement-analyst'
         if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: node scripts/stages/01-analyze-requirement.js
 
+      - name: '[2/6] 🔄 架构设计 + 评审 — 开始'
+        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤3 轮)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 2: architect + design-reviewer'
         if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: node scripts/stages/02-design-architecture.js
 
+      - name: '[3/6] 🔄 拉取 portal 仓 — 开始'
+        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[3/6] 拉取 portal 仓** 进行中…\n\n- 首次约 3 分钟(浅克隆 ~4GB),缓存命中 ~10s\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3 prep: clone portal'
         id: clone
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
@@ -110,6 +141,12 @@ jobs:
           default_branch: ${{ env.PORTAL_DEFAULT_BRANCH }}
           feature_branch: feature/issue-${{ github.event.issue.number }}
 
+      - name: '[4/6] 🔄 代码开发 + 评审 — 开始'
+        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[4/6] 代码开发 + 评审** 进行中…\n\n- agent: `developer` → `code-reviewer`(循环 ≤3 轮)\n- 大仓 grep + LLM 思考可能耗时 5–15 分钟,无回响请看实时日志\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3: developer + code-reviewer'
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
         shell: bash
@@ -117,6 +154,12 @@ jobs:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: node scripts/stages/03-implement-feature.js
 
+      - name: '[5/6] 🔄 测试 — 开始'
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[5/6] 测试** 进行中…\n\n- agent: `tester`(补 vitest 用例 + 跑 `pnpm test:unit`)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 4: tester'
         if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
         shell: bash
@@ -130,6 +173,12 @@ jobs:
           fi
           node scripts/stages/04-test.js
 
+      - name: '🔄 Build smoke — 开始(best-effort,不阻塞)'
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **Build smoke** 进行中(best-effort,失败不阻塞)…\n\n- `pnpm install` + `pnpm build`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 5: build smoke (best-effort)'
         if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
         shell: bash
@@ -141,6 +190,12 @@ jobs:
           fi
           node scripts/stages/05-build-smoke.js || echo "(build smoke 失败,继续)"
 
+      - name: '[6/6] 🔄 push 分支 + 提 PR — 开始'
+        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$ISSUE_NUMBER"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 6: push branch + create PR'
         if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
         shell: bash

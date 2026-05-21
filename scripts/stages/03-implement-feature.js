@@ -43,6 +43,14 @@ async function produceImplementation() {
       requirements,
       design,
       portal_dir: portalDir,
+      portal_repo: {
+        owner: env.portalOwner,
+        repo: env.portalRepo,
+        host: env.portalHost,
+        url: env.portalUrl,
+        default_branch: env.portalDefaultBranch,
+        note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
+      },
       branch_exists: branchExists,
     },
     instruction: `请在 portal 仓 working copy (${portalDir}) 里**直接修改代码**,然后把改动说明写入 ${implFile}。所有代码改动用 Edit / Write 工具完成,不要 git commit / push。`,
@@ -61,6 +69,14 @@ async function reproduceImplementation(reviewMd) {
       requirements,
       design,
       portal_dir: portalDir,
+      portal_repo: {
+        owner: env.portalOwner,
+        repo: env.portalRepo,
+        host: env.portalHost,
+        url: env.portalUrl,
+        default_branch: env.portalDefaultBranch,
+        note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
+      },
       branch_exists: true,
       previous_review_feedback: reviewMd,
     },
@@ -81,6 +97,14 @@ async function reviewCode(implMd, iteration) {
     context: {
       design,
       developer_summary: implMd,
+      portal_repo: {
+        owner: env.portalOwner,
+        repo: env.portalRepo,
+        host: env.portalHost,
+        url: env.portalUrl,
+        default_branch: env.portalDefaultBranch,
+        note: 'portal 仓托管在 AtomGit。引用文件用 atomgit URL,不是 github URL。',
+      },
       git_stat: stat,
       git_diff: diff,
       iteration,
@@ -105,12 +129,29 @@ async function onIteration(i, { productMd, reviewMd, verdict }) {
   });
 }
 
+// 子阶段(produce / review / reproduce)开始时各发一条短评论 — 大仓 grep + LLM 思考
+// 单次 5–15 分钟,没有"进行中"提示运营会以为卡死
+async function onPhaseStart(phase, i) {
+  const labelMap = {
+    produce: `🔧 第 ${i} 轮代码开发 — \`developer\` 改 portal 代码中…`,
+    review: `🔍 第 ${i} 轮代码评审 — \`code-reviewer\` 审 git diff 中…`,
+    reproduce: `🔧 第 ${i} 轮代码开发 — \`developer\` 根据反馈修正中…`,
+  };
+  await addIssueComment({
+    owner: env.owner,
+    repo: env.repo,
+    issue_number: env.issueNumber,
+    body: labelMap[phase] || `🔄 ${phase} (iter=${i})`,
+  });
+}
+
 const result = await reviewLoop({
   produce: produceImplementation,
   reproduce: reproduceImplementation,
   review: reviewCode,
   maxIter: 3,
   onIteration,
+  onPhaseStart,
 });
 
 logStage('implement', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);

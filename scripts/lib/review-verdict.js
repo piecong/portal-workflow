@@ -28,10 +28,15 @@ export async function reviewLoop({
   review,         // (productMd, iteration) => Promise<{ reviewPath, reviewMd }>
   maxIter = 3,
   onIteration,    // (i, {productMd, reviewMd, verdict}) => Promise<void>
+  onPhaseStart,   // (phase, i) => Promise<void>  phase ∈ {'produce','review','reproduce'}
+                  //   给调用方机会在每个耗时子阶段开始前发"进行中"评论
+                  //   (一次 review loop 最多 3 轮 × 2 phase = 6 次回调)
 }) {
+  if (onPhaseStart) await onPhaseStart('produce', 1);
   let { productPath, productMd } = await produce();
   let verdict, reviewPath, reviewMd;
   for (let i = 1; i <= maxIter; i++) {
+    if (onPhaseStart) await onPhaseStart('review', i);
     ({ reviewPath, reviewMd } = await review(productMd, i));
     verdict = parseVerdict(reviewMd) || 'NEEDS_ADJUSTMENT';
     if (onIteration) await onIteration(i, { productMd, reviewMd, verdict, productPath, reviewPath });
@@ -45,6 +50,7 @@ export async function reviewLoop({
       // NEEDS_ADJUSTMENT 撞到上限 → 强制降级 FAILED
       return { passed: false, iterations: i, finalVerdict: 'FAILED_MAX_ITER', productPath, reviewPath };
     }
+    if (onPhaseStart) await onPhaseStart('reproduce', i + 1);
     ({ productPath, productMd } = await reproduce(reviewMd));
   }
   return { passed: false, iterations: maxIter, finalVerdict: 'FAILED', productPath, reviewPath };

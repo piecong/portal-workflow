@@ -33,7 +33,10 @@ const portalInfo = await getRepo({ owner: env.portalOwner, repo: env.portalRepo 
 const portalContext = {
   owner: env.portalOwner,
   repo: env.portalRepo,
+  host: env.portalHost,
+  url: env.portalUrl,
   default_branch: portalInfo.default_branch,
+  note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。所有 PR / issue / push 都走 AtomGit。',
 };
 
 async function produceDesign() {
@@ -100,12 +103,29 @@ async function onIteration(i, { productMd, reviewMd, verdict }) {
   });
 }
 
+// 子阶段(produce / review / reproduce)开始时各发一条短评论 — 一次 opencode 调用动辄 5–15 分钟,
+// 没有"进行中"提示运营会以为卡死
+async function onPhaseStart(phase, i) {
+  const labelMap = {
+    produce: `🔧 第 ${i} 轮设计 — \`architect\` 起草中…`,
+    review: `🔍 第 ${i} 轮设计评审 — \`design-reviewer\` 审查中…`,
+    reproduce: `🔧 第 ${i} 轮设计 — \`architect\` 根据反馈修正中…`,
+  };
+  await addIssueComment({
+    owner: env.owner,
+    repo: env.repo,
+    issue_number: env.issueNumber,
+    body: labelMap[phase] || `🔄 ${phase} (iter=${i})`,
+  });
+}
+
 const result = await reviewLoop({
   produce: produceDesign,
   reproduce: reproduceDesign,
   review: reviewDesign,
   maxIter: 3,
   onIteration,
+  onPhaseStart,
 });
 
 logStage('design', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);

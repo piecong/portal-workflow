@@ -23,13 +23,20 @@ export function parseEnv() {
   if (!issueNumber) throw new Error('env ISSUE_NUMBER required');
   const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/');
   if (!owner || !repo) throw new Error('env GITHUB_REPOSITORY required');
+  const portalOwner = process.env.PORTAL_OWNER || 'gzbang';
+  const portalRepo = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
+  const portalHost = process.env.PORTAL_HOST || 'atomgit.com';
   return {
     issueNumber,
     owner,
     repo,
-    portalOwner: process.env.PORTAL_OWNER || 'gzbang',
-    portalRepo: process.env.PORTAL_REPO_NAME || 'openEuler-portal',
+    portalOwner,
+    portalRepo,
     portalDefaultBranch: process.env.PORTAL_DEFAULT_BRANCH || 'master',
+    portalHost,
+    // 完整 URL — 务必在传给 agent 的 context 里带上,否则 agent 看到 owner/repo
+    // 会默认按 GitHub 仓处理(已踩坑:agent 误判为 GitHub → 误调用 gh api 等)
+    portalUrl: `https://${portalHost}/${portalOwner}/${portalRepo}`,
   };
 }
 
