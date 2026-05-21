@@ -217,9 +217,14 @@
   - A. 让 developer 每轮自己 commit,reviewer 用 3 点 diff
   - B. diff 函数改成 2 参数 `git diff origin/master`,拿 working tree 跟 ref 比,包含未 commit 改动
   - C. developer 改完后 stage 脚本里自动 `git add -A && git commit --amend`,保持 HEAD 跟改动同步
-- 决定: B
+- 决定: B,且 diff 前先 `git add --intent-to-add -A` 兜底 untracked 新建文件
 - 后果:
   - `diffAgainstDefault` / `fullDiff` 改用 2 参数形式,working tree 改动直接对 reviewer 可见
+  - issue #1 实际跑通后又发现一个延伸 bug:`git diff` 默认**不显示 untracked 文件**,而
+    developer 用 Write 工具新建的文件(如 SigListSkeleton.vue)既没 add 也没 commit →
+    reviewer 看不到这个文件 → "diff 里没有 X 文件,会编译失败" → 浪费 2 轮 NEEDS_ADJUSTMENT。
+    在两个 diff 函数内部先跑 `git add --intent-to-add -A`,这是 git 专为此场景设计的标记 —
+    只声明"准备 commit",不真的 stage 内容,后续 stage 6 commitAll 行为完全不变。
   - stage 3 "不要 commit" 的指令保留 (避免循环里污染 commit 历史 / 与 stage 6 commitAll 冲突)
   - stage 6 仍走"先 commitAll 再 push",2 参数 diff 在那一阶段同样工作(working tree 此时
     已 clean,等价于和 origin/master 比 HEAD)

@@ -188,7 +188,23 @@ export async function commitAll({ dir, message, author = 'portal-workflow-bot <b
 // developer agent 改完代码不 commit(见 stage 03 指令),HEAD 仍 = origin/master,
 // 3 点语法只比 commit 历史 → 永远是空 → reviewer 看不到任何改动 → NEEDS_ADJUSTMENT 死循环。
 // 2 参数版本拿 working tree 跟 ref 比,包含未 commit 的改动。
+//
+// 但 `git diff` 默认**不显示 untracked 文件**,而 developer 用 Write 工具新建的文件
+// (例如 SigListSkeleton.vue)既没 add 也没 commit。所以在 diff 前先 `git add --intent-to-add -A`:
+//   - --intent-to-add 只声明"这些 untracked 文件准备 commit",**不真的 stage 内容**
+//   - `git diff` 就能看到新文件的完整内容(以增量行形式)
+//   - 后续 stage 6 的 commitAll(`git add -A` + commit)行为完全不变
+async function markUntrackedForDiff(dir) {
+  try {
+    await runCmd('git', ['add', '--intent-to-add', '-A'], { cwd: dir });
+  } catch (e) {
+    // 空 working tree 时也安全;失败也别阻塞 diff,workflow log 会留痕
+    log(`(git add --intent-to-add 失败,继续算 diff: ${e.message})`);
+  }
+}
+
 export async function diffAgainstDefault({ dir, defaultBranch = 'master' }) {
+  await markUntrackedForDiff(dir);
   return runCmd('git', ['diff', '--stat', `origin/${defaultBranch}`], {
     cwd: dir,
     captureStdout: true,
@@ -196,6 +212,7 @@ export async function diffAgainstDefault({ dir, defaultBranch = 'master' }) {
 }
 
 export async function fullDiff({ dir, defaultBranch = 'master' }) {
+  await markUntrackedForDiff(dir);
   return runCmd('git', ['diff', `origin/${defaultBranch}`], {
     cwd: dir,
     captureStdout: true,
