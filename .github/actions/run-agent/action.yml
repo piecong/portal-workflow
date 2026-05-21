@@ -1,5 +1,5 @@
 name: 'Run AI Agent via OpenCode'
-description: '调 opencode + glm-5 跑指定 prompt,产出文件 + 落 issue 评论'
+description: '调 opencode + glm-5.1 跑指定 prompt,产出文件 + 落 issue 评论'
 
 inputs:
   agent_file:
@@ -46,7 +46,7 @@ runs:
       id: run
       shell: bash
       env:
-        AI_MODEL: ${{ env.AI_MODEL || 'alibaba-cn/glm-5' }}
+        AI_MODEL: ${{ env.AI_MODEL || 'alibaba-cn/glm-5.1' }}
         AI_AGENT: ${{ env.AI_AGENT || 'build' }}
         AI_EXTRA_ARGS: ${{ env.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
       run: |

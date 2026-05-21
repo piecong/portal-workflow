@@ -79,7 +79,7 @@ flowchart TB
 | `ATOMGIT_TOKEN` | repo secret | ✅ | AtomGit `gzbang/openEuler-portal` push / PR / 评论 |
 | `PREVIEW_KUBECONFIG_B64` | repo secret | ✅ | k8s 预览部署(base64 编码 kubeconfig) |
 | `PREVIEW_CLONE_TOKEN` | repo secret | - | pod 内 clone portal 用,留空则复用 ATOMGIT_TOKEN |
-| `AI_MODEL` | repo variable | - | opencode model,默认 `alibaba-cn/glm-5` |
+| `AI_MODEL` | repo variable | - | opencode model,默认 `alibaba-cn/glm-5.1` |
 | `AI_AGENT` | repo variable | - | opencode agent,默认 `build` |
 | `AI_EXTRA_ARGS` | repo variable | - | 默认 `--dangerously-skip-permissions`(CI 必需) |
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |

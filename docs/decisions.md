@@ -55,18 +55,18 @@
   - 缓存破损 (.git 不全 / fetch 失败) 自动 fallback fresh clone
   - 切 feature 分支用 `git checkout -B <branch> origin/<default>`,确保 base 干净
 
-## ADR-0003: AI 客户端用 opencode + glm-5
+## ADR-0003: AI 客户端用 opencode + glm-5.1
 
 - 日期: 2026-05-20
 - 状态: 已采纳
-- 上下文: 需要 LLM 完成需求分析、架构设计、代码开发、评审、测试用例编写等多角色任务。参考项目 `openEuler-portal-mirror` 和 `geo-develop` 已经标准化了 opencode + glm-5 的方案。
+- 上下文: 需要 LLM 完成需求分析、架构设计、代码开发、评审、测试用例编写等多角色任务。参考项目 `openEuler-portal-mirror` 和 `geo-develop` 已经标准化了 opencode + glm-5.1 的方案。
 - 选项:
-  - A. 沿用 opencode + glm-5 (复用 self-hosted runner 现有配置)
+  - A. 沿用 opencode + glm-5.1 (复用 self-hosted runner 现有配置)
   - B. 接 Claude API
   - C. 接 OpenAI API
 - 决定: A
 - 后果:
-  - workflow env 默认 `AI_MODEL=alibaba-cn/glm-5` `AI_AGENT=build` `AI_EXTRA_ARGS=--dangerously-skip-permissions`
+  - workflow env 默认 `AI_MODEL=alibaba-cn/glm-5.1` `AI_AGENT=build` `AI_EXTRA_ARGS=--dangerously-skip-permissions`
   - 通过 repo variable 可灵活切换 model id
   - CI 无 TTY → 必须 `--dangerously-skip-permissions`,否则 opencode 会因读写确认 hang 死 (`geo-develop` 实测)
 
@@ -180,7 +180,7 @@
 - 上下文: 首次跑 workflow (GitHub Actions run 26212911169) 阶段 1 后 hang 死,workflow log
   长时间无任何 opencode 输出。排查发现两个原因叠加:
   - opencode stdout/stderr 默认是 block buffer (4KB),长跑时 workflow log 几分钟不动 → 误判挂死
-  - 第一版用 node 自己 `child.stdin.write(prompt); end()` 喂 stdin,glm-5 后端在 node-pipe
+  - 第一版用 node 自己 `child.stdin.write(prompt); end()` 喂 stdin,glm-5.1 后端在 node-pipe
     形态下偶发不识别 EOF,opencode 进入"等输入"死等
   - 第一版 stdio: 'pipe' 把 stdout 重定向到 log 文件,workflow log 看不到任何东西,
     只能等跑完才知道发生了什么

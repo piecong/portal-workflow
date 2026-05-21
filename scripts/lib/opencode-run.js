@@ -3,7 +3,7 @@
 // 关键工程要点(对齐 geo-develop/scripts/execute-fix-runs.js 的 runOpencode):
 //
 //   1. 用 bash + 真实管道喂 prompt:`cat $promptFile | opencode run - ...`
-//      (不要用 node 的 child.stdin.write —— glm-5 后端在 node-pipe 形态下偶发不发送 EOF,
+//      (不要用 node 的 child.stdin.write —— glm-5.1 后端在 node-pipe 形态下偶发不发送 EOF,
 //       opencode 进入"等输入"死等,workflow 看到的现象是 hang。)
 //
 //   2. stdbuf -oL -eL:强制 opencode stdout/stderr 行缓冲,
@@ -35,7 +35,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const DEFAULT_MODEL = process.env.AI_MODEL || 'alibaba-cn/glm-5';
+const DEFAULT_MODEL = process.env.AI_MODEL || 'alibaba-cn/glm-5.1';
 const DEFAULT_AGENT = process.env.AI_AGENT || 'build';
 // 注意用 || 而非 ?? — workflow 把 vars.AI_EXTRA_ARGS 未设时常映射为 ''(空串),?? 不会触发 fallback
 const DEFAULT_EXTRA_RAW = process.env.AI_EXTRA_ARGS || '--dangerously-skip-permissions';

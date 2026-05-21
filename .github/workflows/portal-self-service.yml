@@ -16,7 +16,7 @@ permissions:
   pull-requests: write
 
 env:
-  AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5' }}
+  AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
   AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
   # opencode 在 CI 无 TTY,任何读写都会触发交互确认 → 永久 hang
   # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-develop 约定)
