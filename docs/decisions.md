@@ -201,3 +201,21 @@
     互斥逻辑,目前不值得)
   - 新增 captureStdoutToOutput 选项,给"只读 agent 只 print stdout 不写文件"(如 reviewer)
     场景兜底(对齐 geo-develop runCritic)
+
+## ADR-0011: Issue #1 - 需求分析阶段决策
+
+- 日期: 2026-05-21
+- 状态: 已采纳
+- 关联: opensourceways/portal-workflow#1
+- 上下文: Issue opensourceways/portal-workflow#1 自动化流程,agent 在 Issue #1 - 需求分析阶段决策 阶段产出的实施决策
+- 决定: 判断为前端交互优化，仅需增加 loading 状态管理，不涉及后端数据接口变更。
+- 后果: 由 portal-workflow 自动捕获,后续 review / 实施细节见对应 issue 评论。
+
+## ADR-0012: Issue #1 - 架构设计阶段决策
+
+- 日期: 2026-05-21
+- 状态: 已采纳
+- 关联: opensourceways/portal-workflow#1
+- 上下文: Issue opensourceways/portal-workflow#1 自动化流程,agent 在 Issue #1 - 架构设计阶段决策 阶段产出的实施决策
+- 决定: 使用 Vue 3 Composition API 的响应式状态管理 loading,复用项目已有 loading 组件或使用简单 CSS loading 动画,不引入新依赖。
+- 后果: 由 portal-workflow 自动捕获,后续 review / 实施细节见对应 issue 评论。
