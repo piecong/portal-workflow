@@ -184,15 +184,19 @@ export async function commitAll({ dir, message, author = 'portal-workflow-bot <b
   return true;
 }
 
+// 注意:用 2 参数 `git diff <ref>` 而非 3 点 `<ref>...HEAD`。
+// developer agent 改完代码不 commit(见 stage 03 指令),HEAD 仍 = origin/master,
+// 3 点语法只比 commit 历史 → 永远是空 → reviewer 看不到任何改动 → NEEDS_ADJUSTMENT 死循环。
+// 2 参数版本拿 working tree 跟 ref 比,包含未 commit 的改动。
 export async function diffAgainstDefault({ dir, defaultBranch = 'master' }) {
-  return runCmd('git', ['diff', '--stat', `origin/${defaultBranch}...HEAD`], {
+  return runCmd('git', ['diff', '--stat', `origin/${defaultBranch}`], {
     cwd: dir,
     captureStdout: true,
   });
 }
 
 export async function fullDiff({ dir, defaultBranch = 'master' }) {
-  return runCmd('git', ['diff', `origin/${defaultBranch}...HEAD`], {
+  return runCmd('git', ['diff', `origin/${defaultBranch}`], {
     cwd: dir,
     captureStdout: true,
   });

@@ -201,3 +201,28 @@
     互斥逻辑,目前不值得)
   - 新增 captureStdoutToOutput 选项,给"只读 agent 只 print stdout 不写文件"(如 reviewer)
     场景兜底(对齐 geo-develop runCritic)
+
+## ADR-0011: developer 不 commit,reviewer 的 diff 必须看 working tree
+
+- 日期: 2026-05-22
+- 状态: 已采纳
+- 关联: scripts/lib/portal-clone.js (diffAgainstDefault / fullDiff), scripts/stages/03-implement-feature.js
+- 上下文: issue #1 第一次完整跑通后,code-reviewer 每一轮都报"git_diff 与 git_stat
+  均为空,无法验证任何实际代码改动" → NEEDS_ADJUSTMENT,3 轮后 FAILED,死循环。
+  根因:stage 3 给 developer 的指令是"用 Edit/Write 改代码,**不要 git commit / push**"
+  (避免 developer 在循环中提多个无意义 commit,统一由 stage 6 commitAll),所以 developer
+  改完后 HEAD 仍 = origin/master,改动只在 working tree。原 diff 函数用 `git diff
+  origin/master...HEAD` (3 点) 只比 commit 历史 → 永远是空 → reviewer 看不到任何改动。
+- 选项:
+  - A. 让 developer 每轮自己 commit,reviewer 用 3 点 diff
+  - B. diff 函数改成 2 参数 `git diff origin/master`,拿 working tree 跟 ref 比,包含未 commit 改动
+  - C. developer 改完后 stage 脚本里自动 `git add -A && git commit --amend`,保持 HEAD 跟改动同步
+- 决定: B
+- 后果:
+  - `diffAgainstDefault` / `fullDiff` 改用 2 参数形式,working tree 改动直接对 reviewer 可见
+  - stage 3 "不要 commit" 的指令保留 (避免循环里污染 commit 历史 / 与 stage 6 commitAll 冲突)
+  - stage 6 仍走"先 commitAll 再 push",2 参数 diff 在那一阶段同样工作(working tree 此时
+    已 clean,等价于和 origin/master 比 HEAD)
+  - 这是个**配套设计**:未来谁想动 stage 3 让 developer commit,需要同步把 diff 切回 3 点;
+    谁想让 reviewer 看 commit 历史,必须先让 developer 在每轮内提 commit。两边任改一边都
+    会让 diff 失真,所以在这里明确记录约束。
