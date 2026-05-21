@@ -18,7 +18,7 @@ const { values } = parseArgs({
 });
 
 if (!values.prompt || !values['work-dir'] || !values.output) {
-  console.error('usage: run-agent-cli.mjs --prompt=<file> --work-dir=<dir> --output=<file> [--context-file=<file>] [--instruction=<str>] [--timeout-ms=<n>]');
+  console.error('usage: run-agent-cli.js --prompt=<file> --work-dir=<dir> --output=<file> [--context-file=<file>] [--instruction=<str>] [--timeout-ms=<n>]');
   process.exit(2);
 }
 

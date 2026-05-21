@@ -55,7 +55,7 @@ runs:
         CTX_FILE="$WORK_DIR/.opencode-ctx.json"
         printf '%s' '${{ inputs.context_json }}' > "$CTX_FILE"
 
-        node "${{ github.action_path }}/../../../scripts/lib/run-agent-cli.mjs" \
+        node "${{ github.action_path }}/../../../scripts/lib/run-agent-cli.js" \
           --prompt="${{ github.workspace }}/${{ inputs.agent_file }}" \
           --context-file="$CTX_FILE" \
           --instruction="${{ inputs.instruction }}" \

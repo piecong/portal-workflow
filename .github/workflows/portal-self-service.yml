@@ -87,12 +87,15 @@ jobs:
           esac
           echo "start_stage=$START" >> $GITHUB_OUTPUT
 
-      - name: Ack on issue
+      - name: Ack on issue (init progress board)
         shell: bash
         run: |
           set -e
-          BODY=$'🚀 已接到 `${{ steps.parse.outputs.command }}`,启动自动化流程(start_stage=${{ steps.parse.outputs.start_stage }})。\n\n- 需求分析\n- 架构设计 + 评审\n- 代码开发 + 评审\n- 测试\n- Build smoke\n- 提 PR + 触发预览\n\nrun: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
-          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
+          node scripts/lib/progress-board.js init \
+            --issue="$ISSUE_NUMBER" \
+            --command="${{ steps.parse.outputs.command }}" \
+            --start-stage="${{ steps.parse.outputs.start_stage }}" \
+            --run-url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       # 每个 stage 前都先 issue comment 一条 "🔄 开始 X" — 让运营能区分"在跑"和"卡死"
       # (如果只看 workflow log,普通运营不一定会去翻 GHA 页面;评论是默认通知渠道)
@@ -107,23 +110,33 @@ jobs:
         if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=1 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[1/6] 需求分析** 进行中…\n\n- agent: `requirement-analyst`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 1: requirement-analyst'
         if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: node scripts/stages/01-analyze-requirement.js
+      - name: '[1/6] ✅ 需求分析 — 完成'
+        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=1 --state=done
 
       - name: '[2/6] 🔄 架构设计 + 评审 — 开始'
         if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=2 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤3 轮)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 2: architect + design-reviewer'
         if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: node scripts/stages/02-design-architecture.js
+      - name: '[2/6] ✅ 架构设计 + 评审 — 完成'
+        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=2 --state=done
 
       - name: '[3/6] 🔄 拉取 portal 仓 — 开始'
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
@@ -145,6 +158,7 @@ jobs:
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=3 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[4/6] 代码开发 + 评审** 进行中…\n\n- agent: `developer` → `code-reviewer`(循环 ≤3 轮)\n- 大仓 grep + LLM 思考可能耗时 5–15 分钟,无回响请看实时日志\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3: developer + code-reviewer'
@@ -153,11 +167,16 @@ jobs:
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: node scripts/stages/03-implement-feature.js
+      - name: '[4/6] ✅ 代码开发 + 评审 — 完成'
+        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=3 --state=done
 
       - name: '[5/6] 🔄 测试 — 开始'
         if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=4 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[5/6] 测试** 进行中…\n\n- agent: `tester`(补 vitest 用例 + 跑 `pnpm test:unit`)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 4: tester'
@@ -172,11 +191,16 @@ jobs:
             echo "(从默认缓存路径推断 PORTAL_DIR=$PORTAL_DIR)"
           fi
           node scripts/stages/04-test.js
+      - name: '[5/6] ✅ 测试 — 完成'
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=4 --state=done
 
       - name: '🔄 Build smoke — 开始(best-effort,不阻塞)'
         if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=5 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **Build smoke** 进行中(best-effort,失败不阻塞)…\n\n- `pnpm install` + `pnpm build`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 5: build smoke (best-effort)'
@@ -189,11 +213,17 @@ jobs:
             export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
           fi
           node scripts/stages/05-build-smoke.js || echo "(build smoke 失败,继续)"
+      - name: '✅ Build smoke — 完成'
+        # build smoke 自身永远 success(失败已 || 兜底),done 标记直接落
+        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=5 --state=done
 
       - name: '[6/6] 🔄 push 分支 + 提 PR — 开始'
         if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
         shell: bash
         run: |
+          node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=6 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$ISSUE_NUMBER"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 6: push branch + create PR'
@@ -206,6 +236,10 @@ jobs:
             export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
           fi
           node scripts/stages/06-push-pr.js
+      - name: '[6/6] ✅ push 分支 + 提 PR — 完成'
+        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        shell: bash
+        run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=6 --state=done
 
       - name: Commit ADR updates (if any)
         # 各 stage 可能往 docs/decisions.md 追加 ADR — 自动提一个 maintenance commit

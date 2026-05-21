@@ -198,7 +198,7 @@ portal-workflow/
 │   │   ├── stage-common.js              stage 脚本通用工具
 │   │   ├── kubectl.js                   k8s 子进程 (移植自 openEuler-portal-mirror)
 │   │   ├── render.js                    ${...} 模板渲染
-│   │   ├── run-agent-cli.mjs            opencode CLI 包装 (给 action 用)
+│   │   ├── run-agent-cli.js             opencode CLI 包装 (给 action 用)
 │   │   └── atomgit-pr-cli.mjs           push + PR CLI 包装
 │   ├── stages/
 │   │   ├── 01-analyze-requirement.js
