@@ -13,7 +13,6 @@ import { setStageLabel, addIssueComment } from '../lib/github-api.js';
 import {
   parseEnv,
   agentPromptFile,
-  harvestDecisions,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile, readState } from '../lib/work-context.js';
@@ -156,12 +155,7 @@ const result = await reviewLoop({
 
 logStage('implement', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);
 
-const adrs = await harvestDecisions({
-  outputFile: implFile,
-  title: `Issue #${env.issueNumber} - 代码实现阶段决策`,
-  issueRef: `${env.owner}/${env.repo}#${env.issueNumber}`,
-});
-if (adrs.length) logStage('implement', `captured ${adrs.length} ADR(s)`);
+// 注:Decision 段只展示在 issue 评论,不自动入 ADR(见 ADR-0013)
 
 await writeState(env.issueNumber, {
   stage: result.passed ? 'implement' : 'implement-failed',

@@ -15,7 +15,6 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
-  harvestDecisions,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState } from '../lib/work-context.js';
@@ -60,14 +59,8 @@ await commentAgentOutput({
   outputFile,
 });
 
-const adrs = await harvestDecisions({
-  outputFile,
-  title: `Issue #${env.issueNumber} - 需求分析阶段决策`,
-  issueRef: `${env.owner}/${env.repo}#${env.issueNumber}`,
-});
-if (adrs.length) {
-  logStage('requirement', `captured ${adrs.length} ADR(s): ${adrs.map((a) => a.id).join(', ')}`);
-}
+// 注:agent 输出末尾的 **Decision** 段仅展示在 issue 评论里(供运营 / reviewer 阅读),
+// 不自动追加到 docs/decisions.md。ADR 只记跨需求长期生效的决策,见 ADR-0013。
 
 await writeState(env.issueNumber, {
   stage: 'requirement',

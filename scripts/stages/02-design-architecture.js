@@ -13,7 +13,6 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
-  harvestDecisions,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile } from '../lib/work-context.js';
@@ -130,12 +129,7 @@ const result = await reviewLoop({
 
 logStage('design', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);
 
-const adrs = await harvestDecisions({
-  outputFile: designFile,
-  title: `Issue #${env.issueNumber} - 架构设计阶段决策`,
-  issueRef: `${env.owner}/${env.repo}#${env.issueNumber}`,
-});
-if (adrs.length) logStage('design', `captured ${adrs.length} ADR(s)`);
+// 注:Decision 段只展示在 issue 评论,不自动入 ADR(见 ADR-0013)
 
 await writeState(env.issueNumber, {
   stage: result.passed ? 'design' : 'design-failed',

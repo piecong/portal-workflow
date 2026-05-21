@@ -26,10 +26,15 @@ function log(msg) {
 
 function runCmd(cmd, args, { cwd, env, timeout = 600000, captureStdout = false } = {}) {
   return new Promise((resolve, reject) => {
+    // 非捕获模式:git 的 stdout 路由到父 node 的 fd 2(stderr),而不是 fd 1。
+    // 否则当本模块被 `OUT=$(node -e "...")`(见 clone-portal action.yml)调用时,
+    // git checkout/clone/fetch 打到 stdout 的进度行(如 "branch 'X' set up to track 'origin/...'")
+    // 会被 bash command substitution 一并捕获,污染返回值 → GHA $GITHUB_OUTPUT 多行 → 整步骤 fail。
+    // workflow log 仍能看到 git 进度(只是分类是 stderr 而已)。
     const child = spawn(cmd, args, {
       cwd,
       env: { ...process.env, ...(env || {}) },
-      stdio: captureStdout ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
+      stdio: captureStdout ? ['ignore', 'pipe', 'inherit'] : ['ignore', 2, 'inherit'],
     });
     let stdout = '';
     if (captureStdout) {

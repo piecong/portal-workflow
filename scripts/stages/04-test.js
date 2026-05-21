@@ -14,7 +14,6 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
-  harvestDecisions,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile } from '../lib/work-context.js';
@@ -61,12 +60,7 @@ await commentAgentOutput({
   heading: '### 🧪 测试阶段',
 });
 
-const adrs = await harvestDecisions({
-  outputFile,
-  title: `Issue #${env.issueNumber} - 测试阶段决策`,
-  issueRef: `${env.owner}/${env.repo}#${env.issueNumber}`,
-});
-if (adrs.length) logStage('test', `captured ${adrs.length} ADR(s)`);
+// 注:Decision 段只展示在 issue 评论,不自动入 ADR(见 ADR-0013)
 
 // 看 tester 报告里有没有"阻断"关键字 — 简单启发式,真实失败仍允许继续到 PR(让 reviewer 看)
 const reportText = await fs.readFile(outputFile, 'utf8');
