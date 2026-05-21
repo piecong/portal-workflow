@@ -171,3 +171,33 @@
   - scripts/stages/06-push-pr.js 和 scripts/poll-pr-status.js 不再 import dispatchEvent
   - 等主链路连续 N 次跑通且 reviewer 对预览有信心后,再写新的 ADR 把本条标"已取代"
   - 不影响主链路核心功能(需求 → PR 完整闭环仍自动)
+
+## ADR-0010: opencode 子进程用 bash + 真实管道 + stdbuf + 进程组,stdio 直通 workflow log
+
+- 日期: 2026-05-21
+- 状态: 已采纳
+- 关联: scripts/lib/opencode-run.js
+- 上下文: 首次跑 workflow (GitHub Actions run 26212911169) 阶段 1 后 hang 死,workflow log
+  长时间无任何 opencode 输出。排查发现两个原因叠加:
+  - opencode stdout/stderr 默认是 block buffer (4KB),长跑时 workflow log 几分钟不动 → 误判挂死
+  - 第一版用 node 自己 `child.stdin.write(prompt); end()` 喂 stdin,glm-5 后端在 node-pipe
+    形态下偶发不识别 EOF,opencode 进入"等输入"死等
+  - 第一版 stdio: 'pipe' 把 stdout 重定向到 log 文件,workflow log 看不到任何东西,
+    只能等跑完才知道发生了什么
+- 选项:
+  - A. 保留 node 管道 + log 文件,加心跳日志兜底
+  - B. 切到 bash + 真实管道 + stdbuf -oL -eL,stdio: 'inherit' 直通 workflow log,
+    detached + 进程组 SIGKILL(与 geo-develop/scripts/execute-fix-runs.js 一致)
+  - C. 用 node 写 PTY (node-pty) 模拟终端
+- 决定: B(与 geo-develop 现役方案对齐)
+- 后果:
+  - `cat $promptFile | stdbuf -oL -eL opencode run - --model X --agent Y ... [ | tee $outputFile ]`
+  - reviewer 在 GHA Actions 页面**实时**能看到 agent 在干嘛,排查 hang vs 慢一目了然
+  - 进程组 SIGKILL 兜底:opencode fork 出来的 LLM 调用子进程也能被收尾
+  - prompt 文件落盘到 `$workDir/opencode-prompt-<label>-<ts>.txt`,SSH 到 runner 后
+    `cat prompt | opencode ...` 可一键 replay(故障复现极快)
+  - trade-off:本地 log 文件只记 header + replay 命令,完整输出靠 workflow log
+    (要 log 文件 + workflow log 双写,需要再 wrap 一层 tee,会侵入 captureStdoutToOutput
+    互斥逻辑,目前不值得)
+  - 新增 captureStdoutToOutput 选项,给"只读 agent 只 print stdout 不写文件"(如 reviewer)
+    场景兜底(对齐 geo-develop runCritic)
