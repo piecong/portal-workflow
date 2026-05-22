@@ -18,7 +18,7 @@ inputs:
     description: '要 checkout 的 feature 分支名(如 feature/issue-42)'
     required: true
   cache_dir:
-    description: '缓存根目录,留空走 $HOME/.cache/portal-workflow/portal'
+    description: '缓存根目录,留空走 $HOME/portal-workflow-data(work-context.PORTAL_CACHE_ROOT)'
     required: false
     default: ''
 

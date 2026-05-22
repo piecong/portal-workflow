@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Stage 2: 架构设计 + 评审循环
 //
-// 输入: /tmp/portal-workflow/<issue>/requirements.md
-// 输出: /tmp/portal-workflow/<issue>/architecture-design.md + review-design-N.md
+// 输入: $HOME/portal-workflow-data/work/<issue>/requirements.md
+// 输出: $HOME/portal-workflow-data/work/<issue>/architecture-design.md + review-design-N.md
 // 评审循环最多 3 轮, PASSED 才进下一步, FAILED 抛错
 import path from 'node:path';
 import { promises as fs } from 'node:fs';

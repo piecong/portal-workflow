@@ -28,7 +28,7 @@ outputs:
     description: 'output 文件绝对路径'
     value: ${{ steps.run.outputs.output_file }}
   work_dir:
-    description: '工作目录 /tmp/portal-workflow/<issue>'
+    description: '工作目录 $HOME/portal-workflow-data/work/<issue>'
     value: ${{ steps.run.outputs.work_dir }}
 
 runs:
@@ -38,7 +38,10 @@ runs:
       id: prepare
       shell: bash
       run: |
-        WORK_DIR="/tmp/portal-workflow/${{ inputs.issue_number }}"
+        # 与 scripts/lib/work-context.js 的 WORK_ROOT 保持一致(默认 $HOME/portal-workflow-data/work/)。
+        # 旧布局 /tmp/portal-workflow/<issue> 已弃用 — 新的 stage 脚本统一用 work-context.workDir()。
+        DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
+        WORK_DIR="${PORTAL_WORKFLOW_TMP:-$DATA_ROOT/work}/${{ inputs.issue_number }}"
         mkdir -p "$WORK_DIR"
         echo "work_dir=$WORK_DIR" >> $GITHUB_OUTPUT
 

@@ -2,7 +2,7 @@
 // Stage 1: 需求分析
 //
 // 输入: 本仓 GitHub issue (title + body)
-// 输出: /tmp/portal-workflow/<issue>/requirements.md
+// 输出: $HOME/portal-workflow-data/work/<issue>/requirements.md(work-context.workDir(N))
 // 副作用:
 //   - 评论 issue
 //   - state.json.stage = 'requirement'

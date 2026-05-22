@@ -54,6 +54,7 @@ async function produceImplementation() {
     },
     instruction: `请在 portal 仓 working copy (${portalDir}) 里**直接修改代码**,然后把改动说明写入 ${implFile}。所有代码改动用 Edit / Write 工具完成,不要 git commit / push。`,
     workDir: portalDir,  // opencode CWD 设为 portal dir,这样 agent 才能改 portal 代码
+    logDir: workDir,     // prompt dump / log 写到 issue 工作目录,避免被 git add -A 抓进 portal commit
     outputFile: implFile,
   });
   await writeState(env.issueNumber, { implement_started: true });
@@ -81,6 +82,7 @@ async function reproduceImplementation(reviewMd) {
     },
     instruction: `根据 reviewer 反馈修改 portal 代码,然后**重写**说明到 ${implFile}。`,
     workDir: portalDir,
+    logDir: workDir,     // 同 produceImplementation,避免污染 portal git tree
     outputFile: implFile,
   });
   const productMd = await fs.readFile(implFile, 'utf8');

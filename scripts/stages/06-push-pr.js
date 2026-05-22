@@ -28,7 +28,7 @@ import {
   getIssue,
 } from '../lib/github-api.js';
 import { parseEnv, logStage } from '../lib/stage-common.js';
-import { readFile, writeState } from '../lib/work-context.js';
+import { readFile, writeState, readState } from '../lib/work-context.js';
 
 const env = parseEnv();
 let portalDir = process.env.PORTAL_DIR;
@@ -126,7 +126,7 @@ await pushToRemote({ dir: portalDir, owner: env.portalOwner, repo: env.portalRep
 const requirements = (await readFile(env.issueNumber, 'requirements.md')) || '';
 const design = (await readFile(env.issueNumber, 'architecture-design.md')) || '';
 const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
-const stateBuild = JSON.parse(await fs.readFile(path.join('/tmp/portal-workflow', String(env.issueNumber), 'state.json'), 'utf8'));
+const stateBuild = (await readState(env.issueNumber)) || {};
 
 const prTitle = `feat: ${issue.title} (portal-workflow#${env.issueNumber})`;
 const prBody = [

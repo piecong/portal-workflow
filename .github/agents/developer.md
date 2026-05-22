@@ -35,6 +35,14 @@ opencode CWD 已被设置为 portal working copy。请用 `pwd` 确认后再操�
   - `package.json` 的 `dependencies` 段(若必须加新包,在 Decision 段说明,等本轮 PR 后人工评估)
   - `pnpm-lock.yaml`(锁文件由 pnpm 自动维护)
   - `Dockerfile`, `.atomgit-ci.yml` 等部署配置
+  - **`app/.vitepress/tdks/`, `app/.vitepress/jsonld/`, `app/.vitepress/sitemap/`**:
+    portal 现有的多语言/SEO/sitemap 数据生成体系。**绝对不要**把这些目录的内容重写成
+    其他形式(例如 per-page JSON `.geo/<lang>/<page>/index.json` 这种 geo-develop 风格的布局
+    —— 我们曾经因为这个引入 1084 文件的失控 PR)。如果设计真的需要改这些目录,设计文档里必须明确列出每个文件,否则跳过。
+  - **任何在 portal 根目录下凭空创建的 `.claude/` `.geo/` `.opencode/` 等隐藏目录** ——
+    这些是 agent 副产物 / 个人配置物化,不属于业务代码,**禁止**生成或保留
+- **改动规模硬性上限**:单次 PR 改动文件数应 ≈ 设计文档列出的文件数 ± 2。如果发现自己即将
+  touch 超过 30 个文件,**立即停止**,在输出里写 `Decision: 改动范围超出预期,需要架构师重新拆分设计`,然后中止
 - 遵循 portal 已有代码风格:
   - Vue 3 setup script + TS
   - i18n 文案放 `app/.vitepress/locales/*.json`

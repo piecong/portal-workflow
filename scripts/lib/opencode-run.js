@@ -61,8 +61,12 @@ function shellQuoteArgs(args) {
  * @param {object} opts.context - 上下文对象,JSON 序列化注入
  * @param {string} opts.instruction - 任务指令 (告诉 agent 把结果写到 outputFile 这种)
  * @param {string} opts.workDir - 工作目录 (opencode CWD)
+ * @param {string} [opts.logDir] - prompt dump 文件 + log 文件落盘目录,默认 = workDir。
+ *                  当 workDir 是 portal git working tree 时(stage 3 developer),应当显式传
+ *                  workDir(issueNumber)(即 $HOME/portal-workflow-data/work/<N>/),否则
+ *                  opencode-prompt-*.txt / opencode-*.log 会被 git add -A 误抓进 commit。
  * @param {string} opts.outputFile - agent 必须写入的文件绝对路径
- * @param {string} [opts.logFile] - opencode stdout/stderr 日志路径,默认 $workDir/opencode-<ts>.log
+ * @param {string} [opts.logFile] - 完整日志文件路径(优先级高于 logDir);不传则用 logDir/opencode-<ts>.log
  * @param {number} [opts.timeoutMs] - 默认 25 分钟
  * @param {string} [opts.label] - 日志里用的短标签,例如 'requirement' / 'design'
  * @param {boolean} [opts.captureStdoutToOutput] - 若为 true,用 tee 把 stdout 也写到 outputFile
@@ -74,6 +78,7 @@ export async function runOpencode({
   context,
   instruction,
   workDir,
+  logDir,
   outputFile,
   logFile,
   timeoutMs = DEFAULT_TIMEOUT,
@@ -88,8 +93,12 @@ export async function runOpencode({
   if (!outputFile) throw new Error('runOpencode: outputFile required');
 
   await fs.mkdir(workDir, { recursive: true });
+  const artifactDir = logDir || workDir;
+  if (artifactDir !== workDir) {
+    await fs.mkdir(artifactDir, { recursive: true });
+  }
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const lf = logFile || path.join(workDir, `opencode-${label}-${ts}.log`);
+  const lf = logFile || path.join(artifactDir, `opencode-${label}-${ts}.log`);
 
   const promptBody = await fs.readFile(promptFile, 'utf8');
   const contextJson = JSON.stringify(context || {}, null, 2);
@@ -120,8 +129,9 @@ export async function runOpencode({
   // 提前删旧的 outputFile,避免误以为成功
   await fs.rm(outputFile, { force: true });
 
-  // prompt 落盘 —— failure 时 SSH 到 runner 可以一键 replay
-  const promptDumpFile = path.join(workDir, `opencode-prompt-${label}-${ts}.txt`);
+  // prompt 落盘 —— failure 时 SSH 到 runner 可以一键 replay。
+  // 落 artifactDir(默认 = workDir;若 workDir 是 portal git tree,调用方传 logDir 引开)
+  const promptDumpFile = path.join(artifactDir, `opencode-prompt-${label}-${ts}.txt`);
   await fs.writeFile(promptDumpFile, fullPrompt);
 
   const opencodeBin = process.env.OPENCODE_BIN || 'opencode';

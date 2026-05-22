@@ -1,7 +1,8 @@
 // openEuler-portal 仓持久缓存 clone
 //
 // 大仓 (实测 13471 文件 / 4 GB / 浅克隆需 ~3 min),CI 每次 fresh clone 太贵 →
-// self-hosted runner 上持久 cache 在 $HOME/.cache/portal-workflow/portal/<owner>-<repo>/
+// self-hosted runner 上持久 cache 在 $HOME/portal-workflow-data/<repo>/
+// (旧布局 $HOME/.cache/portal-workflow/portal/<owner>-<repo>/ 已弃用,首次进入时自动清理)
 //
 // 策略:
 // 1) cache 存在且 .git 完整 → fetch + reset --hard origin/<default>,然后切 feature 分支
@@ -15,9 +16,7 @@
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-
-const DEFAULT_CACHE_ROOT = path.join(os.homedir(), '.cache', 'portal-workflow', 'portal');
+import { PORTAL_CACHE_ROOT, LEGACY_CACHE_ROOT, portalCacheDir } from './work-context.js';
 
 function log(msg) {
   const ts = new Date().toISOString().slice(11, 19);
@@ -80,6 +79,28 @@ function publicRemoteUrl({ owner, repo }) {
   return `https://atomgit.com/${owner}/${repo}.git`;
 }
 
+// 旧布局 `$HOME/.cache/portal-workflow/` 一次性清理。
+// 第一次跑到这里时 rm -rf 整个旧目录(可能几 GB),写一个 sentinel 标记到新 root,
+// 之后再调本函数立即 return。任何 IO 失败都 swallow,日志留痕即可 —— 用户可以手动清。
+async function migrateLegacyCache() {
+  const sentinel = path.join(PORTAL_CACHE_ROOT, '.legacy-cleaned');
+  try {
+    await fs.access(sentinel);
+    return; // 已迁移过,后续调用 no-op
+  } catch {}
+  try {
+    await fs.mkdir(PORTAL_CACHE_ROOT, { recursive: true });
+    const stat = await fs.stat(LEGACY_CACHE_ROOT).catch(() => null);
+    if (stat) {
+      log(`迁移旧布局:rm -rf ${LEGACY_CACHE_ROOT}(下次走 fresh clone 到新路径)`);
+      await fs.rm(LEGACY_CACHE_ROOT, { recursive: true, force: true });
+    }
+    await fs.writeFile(sentinel, new Date().toISOString());
+  } catch (e) {
+    log(`(migrateLegacyCache 失败,继续: ${e.message})`);
+  }
+}
+
 async function freshClone({ owner, repo, token, dir, depth = 50 }) {
   const parent = path.dirname(dir);
   await fs.mkdir(parent, { recursive: true });
@@ -136,13 +157,21 @@ export async function prepareWorkingCopy({
   repo,
   defaultBranch = 'master',
   featureBranch,
-  cacheRoot = process.env.PORTAL_CACHE_DIR || DEFAULT_CACHE_ROOT,
+  cacheRoot = PORTAL_CACHE_ROOT,
 } = {}) {
   if (!owner || !repo) throw new Error('prepareWorkingCopy: owner/repo required');
   const token = process.env.ATOMGIT_TOKEN;
   if (!token) throw new Error('ATOMGIT_TOKEN not set');
 
-  const dir = path.join(cacheRoot, `${owner}-${repo}`);
+  // 旧布局自动清理:首次进入新布局时,如果 $HOME/.cache/portal-workflow/ 还在(几 GB
+  // 浪费),后台 best-effort rm。失败不阻断(用户可手动清),日志里提示一下。
+  await migrateLegacyCache();
+
+  // portal clone 目录名:用纯 <repo>(不带 owner 前缀)。多 owner 部署可通过
+  // PORTAL_CACHE_DIR 覆盖 cacheRoot 隔离,而不是靠目录名前缀。
+  const dir = cacheRoot === PORTAL_CACHE_ROOT
+    ? portalCacheDir({ repo })
+    : path.join(cacheRoot, repo);
   const gitDir = path.join(dir, '.git');
 
   if (await dirExists(gitDir)) {
@@ -222,12 +251,17 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
   }
 }
 
-// 删掉 opencode 落在 portal 根目录的副产物文件(prompt dump / 日志),避免被 git add -A 带进 commit。
-// opencode-run.js 把 prompt 文件写在 workDir = portalDir,本来是为了排查时方便 replay,
-// 但 stage 6 commitAll 时如果不清掉,会污染 portal feature 分支 commit。
+// 删掉 opencode / agent 落在 portal 根目录的副产物,避免被 git add -A 带进 commit:
+//   - opencode-prompt-*.txt / opencode-*.log  ← opencode-run.js 的 prompt dump / 日志
+//     (新版已改写到 work/<issue>/,但旧 cache 上残留还得清)
+//   - .claude/                                ← opencode 首次启动会把 ~/.claude/skills 物化到 cwd
+//                                              (上一轮 1239 文件 PR 里 91 个 skill 文件来自这里)
+//   - .geo/                                   ← developer agent 偶尔 freelance,把 vitepress 内容
+//                                              改写成 per-page JSON(geo-develop 风格),portal master
+//                                              .gitignore 没列这俩目录,所以一旦落地就会被 add -A 抓走
 async function cleanWorkflowArtifacts(dir) {
   try {
-    await runCmd('bash', ['-c', 'rm -f opencode-prompt-*.txt opencode-*.log'], { cwd: dir });
+    await runCmd('bash', ['-c', 'rm -rf opencode-prompt-*.txt opencode-*.log .claude .geo'], { cwd: dir });
   } catch (e) {
     log(`(cleanWorkflowArtifacts 失败,继续: ${e.message})`);
   }

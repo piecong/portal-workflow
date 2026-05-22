@@ -231,3 +231,93 @@
   - 这是个**配套设计**:未来谁想动 stage 3 让 developer commit,需要同步把 diff 切回 3 点;
     谁想让 reviewer 看 commit 历史,必须先让 developer 在每轮内提 commit。两边任改一边都
     会让 diff 失真,所以在这里明确记录约束。
+
+## ADR-0012: AtomGit Web URL 与 API 兼容性归一化
+
+- 日期: 2026-05-22
+- 状态: 已采纳
+- 关联: scripts/lib/atomgit-api.js (atomgitPrWebUrl), scripts/lib/atomgit-pr-cli.mjs,
+  scripts/stages/06-push-pr.js, scripts/poll-pr-status.js, commit 683a96c
+- 上下文: issue #1 第一次跑通后暴露两个 AtomGit 平台兼容性 bug,reviewer 体验全坏:
+  - bug A (URL 错):AtomGit web 上 PR 的规范入口是 `/pull/<N>`(单数),但 API
+    返回的 `html_url` 偶尔是 `/merge_requests/<N>`(legacy 字段);workflow 之前
+    自己拼又用了 `/pulls/<N>`(复数)。三种形式都不是当前 web 能点开的真实 URL,
+    reviewer 点都 404。
+  - bug B (open PR 误判 merged):AtomGit API 对未合并 PR 的 `merged_at` 字段
+    返回**空字符串** `""`(标准是 `null`)。`poll-pr-status.js` 用 `merged_at != null`
+    判定 → 在 JS 里 `"" != null === true` → open PR 被识别成 merged → 错误关闭协调
+    issue + 打 `stage:merged` label + 评论 "✅ PR 已合并",运营完全被误导。
+- 选项:
+  - A. 每处用到时各自 if/else 处理,接受散落分布
+  - B. 抽一个 `atomgitPrWebUrl({owner, repo, number})` helper,所有展示给人看的 URL
+    都过它;merged 判定改用 `Boolean(merged_at)` truthy 检查(空串/null/undefined
+    都算未合并)
+  - C. 提 issue 到 AtomGit 推他们修接口
+- 决定: B
+- 后果:
+  - 凡是要展示给运营 / reviewer / PR 评论里的 web URL,**统一**用 `atomgitPrWebUrl()`
+    拼,**不要**用 `pr.html_url`(API 返回值不可信)
+  - 凡是判定 PR 状态用的字段,只要可能取到空串(merged_at / closed_at 等),
+    必须 `Boolean(field)` truthy 比对,不要 `!= null` / `=== null`
+  - REST API 路径 `/pulls/<N>`(复数)**不动** —— 那是 API contract,不是 web URL,
+    AtomGit 服务端用的就是复数路由
+  - 这条规则适用于未来所有跨 GitHub ↔ AtomGit 接面:**永远不要假设 AtomGit 字段
+    遵守 GitHub API 的语义/类型契约**;每发现一个 quirk 就在本 ADR 追加要点
+
+## ADR-0013: runner-side 数据目录单一权威 + 三层 PR 净化 + 旧布局自动迁移
+
+- 日期: 2026-05-22
+- 状态: 已采纳
+- 关联: scripts/lib/work-context.js (DATA_ROOT / PORTAL_CACHE_ROOT / WORK_ROOT),
+  scripts/lib/portal-clone.js (migrateLegacyCache / cleanWorkflowArtifacts),
+  scripts/lib/opencode-run.js (logDir 参数),
+  .github/agents/developer.md (改动范围硬性约束),
+  .github/workflows/portal-self-service.yml, .github/actions/{clone-portal,run-agent}/action.yml
+- 上下文: issue #1 第二次跑通后产出的 AtomGit PR #1 含 **1239 个文件改动**,远超预期(SIG
+  loading state 这个需求实际只该 touch ~13 个文件)。事后审计 PR files API,定位到三个
+  互相独立的污染源:
+  1. **opencode 物化 `~/.claude/` 到 cwd**:opencode 启动时会把 user-level `~/.claude/skills/`
+     和 `.claude/commands/` materialize 到当前工作目录;developer agent 的 cwd 被设为 portal
+     working tree,于是 `.claude/` (91 文件)被 stage 6 的 `git add -A` 收进 commit。
+  2. **developer agent freelance 大重构**:LLM 把 `app/.vitepress/{tdks,jsonld,sitemap}/`
+     的现有体系**整个重写**成 `.geo/<lang>/<page>/index.json` 一页一文件的布局
+     (1084 文件)—— 这是 geo-develop 仓的风格,LLM 不知怎么就跨仓串味了。
+  3. **opencode 副产物落 portal cwd**:`opencode-prompt-*.txt` 和 `opencode-*.log`
+     之前直接写在 `workDir`(stage 3 = portal cwd),如果 cleanWorkflowArtifacts 漏清就被
+     `git add -A` 抓进 commit;之前只清这俩文件,没考虑 `.claude/.geo/`。
+
+  同时附带一个目录布局问题:portal clone 在 `$HOME/.cache/portal-workflow/portal/<owner>-<repo>/`,
+  per-issue 工作目录在 `/tmp/portal-workflow/<issue>/`,两地分头管理,user SSH 上 runner
+  排查时要跨两个根目录找文件,不优雅。
+- 选项:
+  - A. 仅修 cleanWorkflowArtifacts(治标),不动目录布局
+  - B. 三层防御 + 单一权威目录(治本):
+    - 目录:统一到 `$HOME/portal-workflow-data/{<repo>,work/<issue>}/`,由 work-context.js
+      单一权威,可被 PORTAL_WORKFLOW_DATA_ROOT 覆盖
+    - 防线 1:cleanWorkflowArtifacts 扩展为 `rm -rf .claude .geo opencode-prompt-*.txt opencode-*.log`
+    - 防线 2:opencode-run.js 加 `logDir` 参数,stage 3 显式传 work-context.workDir(N),让
+      prompt dump / log 直接落到 issue 工作目录(根本不进 portal cwd)
+    - 防线 3:developer.md 明确禁止 freelance `app/.vitepress/{tdks,jsonld,sitemap}/`
+      重写为 per-page JSON(且禁列 `.claude/.geo/.opencode/` 隐藏目录),并设单 PR 改动文件数
+      ~设计文档列出数 ± 2 的硬性上限(30 文件硬封顶,触发立即终止 + Decision 标记)
+  - C. 还原旧 PR + 写脚本检测 PR 大小阈值后拒绝 push,治标但延迟暴露问题
+- 决定: B
+- 后果:
+  - **目录布局**:`$HOME/portal-workflow-data/` 是唯一 runner 持久数据根,portal clone
+    + 所有 issue 工作目录都在它下面,user SSH 排查只需 `cd $HOME/portal-workflow-data`
+    一处即可。portal clone 目录名去掉 `<owner>-` 前缀,多 owner 部署通过覆盖根目录隔离(
+    不是靠目录名前缀)
+  - **旧布局自动迁移**:`migrateLegacyCache()` 首次跑到时 `rm -rf $HOME/.cache/portal-workflow/`,
+    写 `$DATA_ROOT/.legacy-cleaned` sentinel 保证只执行一次,失败 swallow 不阻断流程
+    (用户感知:第一次 /accept 慢一点,fresh clone 到新路径,后续无感)
+  - **防御要并行存在**:任何**一层**单独够用,但 LLM 的行为是黑盒,三层叠加才能扛住未来
+    新的污染模式(例如 opencode 升级换了 `~/.claude/` 物化路径)
+  - **stage 3 必须传 logDir**:任何**未来新增的会改 portal 代码**的 agent stage,opencode
+    调用都必须 `workDir: portalDir + logDir: workDirOf(issue)`;不传 logDir = 走 workDir
+    = 把日志写进 git tree → 重蹈污染。在 [opencode-run.js](scripts/lib/opencode-run.js)
+    JSDoc 里写明这个约束。
+  - **不需要 PR 大小自动拒绝**:developer.md 的 30 文件硬上限 + reviewer 评审循环是软约束,
+    够用了。再加机器阈值会增加假阴性 reject 真实改动的风险。
+  - **workflow yml fallback 路径**:portal-self-service.yml 三处 PORTAL_DIR 兜底、clone-portal
+    action 描述、run-agent action 的 WORK_DIR 都对齐新布局;PORTAL_CACHE_DIR 和
+    PORTAL_WORKFLOW_TMP 旧 env 接口保留(向后兼容,优先级最高)

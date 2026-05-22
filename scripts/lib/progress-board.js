@@ -12,7 +12,7 @@
 //   - ⬜ 标签   → pending(未开始)
 //   - ❌ 标签   → failed
 //
-// 状态文件:/tmp/portal-workflow/<issue>/board.json(含 comment_id,后续 mark 命令读)
+// 状态文件:$HOME/portal-workflow-data/work/<issue>/board.json(含 comment_id,后续 mark 命令读)
 //
 // init 用 gh api POST 拿评论 JSON 解析 id;mark 用 gh api PATCH /repos/.../comments/{id}
 // 通过 --input - 传 JSON body,避免 -f 对换行/特殊字符的转义坑
@@ -21,6 +21,7 @@ import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { workDir as workDirOf } from './work-context.js';
 
 const STAGES = [
   '需求分析',
@@ -49,7 +50,7 @@ const SKIP_UPTO = {
 };
 
 function boardFile(issue) {
-  return `/tmp/portal-workflow/${issue}/board.json`;
+  return path.join(workDirOf(issue), 'board.json');
 }
 
 function render(state) {
