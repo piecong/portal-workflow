@@ -13,6 +13,7 @@
 //       preview-deploy,改为在评论里提示运营自己跑 workflow_dispatch。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { commitAll, pushToRemote, diffAgainstDefault, recoverFeatureBranch } from '../lib/portal-clone.js';
 import {
   createPullRequest,
@@ -34,15 +35,30 @@ if (!portalDir) throw new Error('env PORTAL_DIR required');
 
 const branch = `feature/issue-${env.issueNumber}`;
 
-// /retry-pr 自愈:clone-portal 步骤在 push-pr 路径被 if 跳过,且上一轮 runner 的 cache
-// 偶尔会消失(实测 run #12 cwd 不存在 → spawn git ENOENT)。这里探测 .git 缺失就走
-// recoverFeatureBranch:fresh clone + fetch 远端 feature 分支(上一轮 stage 6 即便失败
-// 也通常已经 push 过脏 commit,远端分支存在)。后续 commitAll 的 reset --mixed 路径会
-// 把内容退回 working tree,cleanWorkflowArtifacts 把 opencode 副产物清掉,重新提单一 commit。
+// /retry-pr 自愈:clone-portal 步骤在 push-pr 路径被 if 跳过,cache 可能处于两种坏状态:
+//   1) .git 整个不存在(runner 把缓存清了 → spawn git ENOENT)
+//   2) .git 存在但 HEAD ≠ feature 分支(上一轮 checkout 失败 exit 128 → HEAD 卡在 master,
+//      working tree = master,后面 diff origin/master 必空,但远端 feature 分支上有真实改动
+//      → 误报 "没有任何 diff" 跳过 PR)
+// 任一情况都走 recoverFeatureBranch:fresh clone(或复用 cache)+ 显式 refspec fetch
+// feature 分支 + checkout。后续 commitAll 的 reset --mixed 把 commit 退回 working tree,
+// cleanWorkflowArtifacts 清 opencode 副产物,重新提单一干净 commit。
 const gitDirExists = await fs.access(path.join(portalDir, '.git')).then(() => true).catch(() => false);
-logStage('push-pr', `PORTAL_DIR=${portalDir} .git=${gitDirExists ? '存在' : '缺失'}`);
-if (!gitDirExists) {
-  logStage('push-pr', `cache ${portalDir} 不可用(.git 缺失)→ 自愈:clone + 从远端拉 ${branch}`);
+let onFeatureBranch = false;
+if (gitDirExists) {
+  try {
+    const headRef = execSync('git rev-parse --abbrev-ref HEAD', { cwd: portalDir }).toString().trim();
+    onFeatureBranch = headRef === branch;
+    logStage('push-pr', `PORTAL_DIR=${portalDir} .git=存在 HEAD=${headRef}`);
+  } catch (e) {
+    logStage('push-pr', `PORTAL_DIR=${portalDir} .git=存在 但 rev-parse 失败: ${e.message}`);
+  }
+} else {
+  logStage('push-pr', `PORTAL_DIR=${portalDir} .git=缺失`);
+}
+if (!gitDirExists || !onFeatureBranch) {
+  const reason = !gitDirExists ? '.git 缺失' : `HEAD 不在 ${branch}`;
+  logStage('push-pr', `cache 不可用(${reason})→ 自愈:clone + 从远端拉 ${branch}`);
   portalDir = await recoverFeatureBranch({
     owner: env.portalOwner,
     repo: env.portalRepo,
