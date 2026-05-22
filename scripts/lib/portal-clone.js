@@ -152,6 +152,46 @@ export async function prepareWorkingCopy({
 }
 
 /**
+ * /retry-pr 时的自愈:cache 被清(spawn git ENOENT 由 cwd 不存在触发)→ fresh clone
+ * + 从远端 fetch feature 分支(上一轮失败的 stage 6 push 留下的脏 commit 还在 remote 上,
+ * 拿回来后续 commitAll 的 reset --mixed 路径会自动把内容退到 working tree)。
+ *
+ * 流程:
+ *   1) prepareWorkingCopy 不传 featureBranch → 只刷 master(若 .git 在就 fetch+reset,
+ *      不在就 fresh clone)
+ *   2) 临时把 origin 切成带 token 的 URL,fetch + checkout feature 分支
+ *   3) 远端没有 feature 分支 → 抛错,要求 reviewer 跑完整 /accept
+ *
+ * 返回 working dir 路径。
+ */
+export async function recoverFeatureBranch({ owner, repo, defaultBranch = 'master', featureBranch, cacheRoot } = {}) {
+  if (!featureBranch) throw new Error('recoverFeatureBranch: featureBranch required');
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+
+  const dir = await prepareWorkingCopy({ owner, repo, defaultBranch, cacheRoot });
+  const url = cloneUrl({ owner, repo, token });
+  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  try {
+    // 关键:`git fetch --depth=N origin <branch>`(裸分支名)在 single-branch 浅克隆下
+    // 通常只更新 FETCH_HEAD,**不会**创建 refs/remotes/origin/<branch>。
+    // 后续 `git checkout -B <branch> origin/<branch>` 就会 exit 128(无此 ref)。
+    // 用显式 refspec 强制建立远端跟踪引用,再 checkout。
+    const refspec = `+refs/heads/${featureBranch}:refs/remotes/origin/${featureBranch}`;
+    try {
+      await runCmd('git', ['fetch', '--depth=50', 'origin', refspec], { cwd: dir, timeout: 300000 });
+    } catch (e) {
+      throw new Error(`远端 ${owner}/${repo} 没有 ${featureBranch} 分支(${e.message}) — cache 已重建但无 feature 分支可恢复,需要 /accept 重头跑`);
+    }
+    await runCmd('git', ['checkout', '-B', featureBranch, `origin/${featureBranch}`], { cwd: dir });
+    log(`✅ 已从远端恢复 ${featureBranch}`);
+  } finally {
+    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+  }
+  return dir;
+}
+
+/**
  * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
  */
 export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
@@ -167,10 +207,38 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
   }
 }
 
-export async function commitAll({ dir, message, author = 'portal-workflow-bot <bot@portal-workflow.local>' }) {
+// 删掉 opencode 落在 portal 根目录的副产物文件(prompt dump / 日志),避免被 git add -A 带进 commit。
+// opencode-run.js 把 prompt 文件写在 workDir = portalDir,本来是为了排查时方便 replay,
+// 但 stage 6 commitAll 时如果不清掉,会污染 portal feature 分支 commit。
+async function cleanWorkflowArtifacts(dir) {
+  try {
+    await runCmd('bash', ['-c', 'rm -f opencode-prompt-*.txt opencode-*.log'], { cwd: dir });
+  } catch (e) {
+    log(`(cleanWorkflowArtifacts 失败,继续: ${e.message})`);
+  }
+}
+
+export async function commitAll({ dir, message, defaultBranch = 'master', author = 'portal-workflow-bot <bot@portal-workflow.local>' }) {
   const [name, ...rest] = author.split('<');
   const email = (rest.join('<').match(/<([^>]+)>/) || [null, 'bot@portal-workflow.local'])[1];
   const cleanName = name.trim();
+
+  // 兜底:若 HEAD 已偏离 origin/<default>(上次 stage 6 已 commit 但 push 后挂掉,/retry-pr 重跑),
+  // 先 reset --mixed 把 commit 撤回(改动留在 working tree),然后清副产物 + 重新 commit + force-push。
+  // 这样既能让 cleanWorkflowArtifacts 生效,也避免把上次的脏 commit 重新 push。
+  try {
+    const headSha = await runCmd('git', ['rev-parse', 'HEAD'], { cwd: dir, captureStdout: true });
+    const baseSha = await runCmd('git', ['rev-parse', `origin/${defaultBranch}`], { cwd: dir, captureStdout: true });
+    if (headSha.trim() && baseSha.trim() && headSha.trim() !== baseSha.trim()) {
+      log(`HEAD (${headSha.trim().slice(0,8)}) ≠ origin/${defaultBranch} (${baseSha.trim().slice(0,8)}),reset --mixed 重做 commit`);
+      await runCmd('git', ['reset', '--mixed', `origin/${defaultBranch}`], { cwd: dir });
+    }
+  } catch (e) {
+    log(`(HEAD/origin 比对失败,跳过 reset: ${e.message})`);
+  }
+
+  await cleanWorkflowArtifacts(dir);
+
   await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
     'add', '-A'], { cwd: dir });
   // 没改动则跳过 (porcelain 输出空)

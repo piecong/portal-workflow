@@ -186,9 +186,13 @@ jobs:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: |
           # /retry-test 重跑时 PORTAL_DIR 可能为空(clone 步骤被 if 跳过),自动 fallback
+          # 兜底 $HOME:self-hosted runner 的 bash 子 shell 偶发不继承 HOME(实测 run #13),
+          # 导致 "$HOME/.cache/..." 展成 "/.cache/...";Node 用 os.homedir() 不受影响,
+          # 但 bash 路径出错时 log 误导排查 → 这里 fallback 到 /root(self-hosted runner 实际用户)
+          : "${HOME:=/root}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
-            echo "(从默认缓存路径推断 PORTAL_DIR=$PORTAL_DIR)"
+            echo "(从默认缓存路径推断 PORTAL_DIR=$PORTAL_DIR HOME=$HOME)"
           fi
           node scripts/stages/04-test.js
       - name: '[5/6] ✅ 测试 — 完成'
@@ -209,6 +213,7 @@ jobs:
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: |
+          : "${HOME:=/root}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
           fi
@@ -232,9 +237,11 @@ jobs:
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: |
+          : "${HOME:=/root}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             export PORTAL_DIR="$HOME/.cache/portal-workflow/portal/${PORTAL_OWNER}-${PORTAL_REPO_NAME}"
           fi
+          echo "PORTAL_DIR=$PORTAL_DIR HOME=$HOME"
           node scripts/stages/06-push-pr.js
       - name: '[6/6] ✅ push 分支 + 提 PR — 完成'
         if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
