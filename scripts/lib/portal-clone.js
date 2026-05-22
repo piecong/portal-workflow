@@ -208,7 +208,14 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
   const url = cloneUrl({ owner, repo, token });
   await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
   try {
-    const args = ['push', force ? '--force-with-lease' : '', 'origin', `${branch}:${branch}`].filter(Boolean);
+    // 用 `--force` 而非 `--force-with-lease`:
+    // 浅克隆 + 显式 refspec fetch 场景下,git 会判定本地 refs/remotes/origin/<branch>
+    // "不够新鲜" → stale info 直接 client 端拒绝(根本不联系服务端,误以为是 token 权限问题)。
+    // feature/issue-N 是 portal-workflow bot 独占管理的分支:
+    //   - workflow concurrency group 按 issue 串行,无并发 push
+    //   - 无任何手工 push 入口,reviewer 只看 PR / 改 master
+    // 所以纯 force 在此处是安全的。
+    const args = ['push', force ? '--force' : '', 'origin', `${branch}:${branch}`].filter(Boolean);
     await runCmd('git', args, { cwd: dir, timeout: 300000 });
   } finally {
     await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
