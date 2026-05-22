@@ -67,7 +67,32 @@ if (!gitDirExists || !onFeatureBranch) {
   });
 }
 
-const stat = await diffAgainstDefault({ dir: portalDir, defaultBranch: env.portalDefaultBranch });
+let stat = await diffAgainstDefault({ dir: portalDir, defaultBranch: env.portalDefaultBranch });
+
+// diff 为空有两种可能:
+//   (a) developer agent 真的没改代码(/accept 走到底,这次需求 trivial)
+//   (b) 本地 cache 中 feature/issue-N 的 ref + working tree 被前一轮 refreshCache 的
+//       `reset --hard origin/<default>` 毒化:HEAD 符号 ref 还在 feature/issue-N,
+//       但实际指向 master sha,working tree = master 内容 → diff 必空,虽然 remote
+//       feature/issue-N 上有真实改动
+// 仅凭 cache 状态无法分辨 (a) vs (b)(/accept happy path 里 developer 改了未 commit 的代码
+// 时,HEAD commit 也等于 origin/master,会误判)。兜底:diff 空就再 recover 一次 — 强制
+// 从 remote 拉回 feature/issue-N 的最新内容。recover 后还是空,才认定真没 diff。
+if (!stat.trim()) {
+  logStage('push-pr', 'diff 为空 → 兜底从 remote recover feature 分支,再次判定');
+  try {
+    portalDir = await recoverFeatureBranch({
+      owner: env.portalOwner,
+      repo: env.portalRepo,
+      defaultBranch: env.portalDefaultBranch,
+      featureBranch: branch,
+    });
+    stat = await diffAgainstDefault({ dir: portalDir, defaultBranch: env.portalDefaultBranch });
+  } catch (e) {
+    logStage('push-pr', `recover 失败(${e.message}) — 远端无 ${branch} 分支,确实没 diff`);
+  }
+}
+
 if (!stat.trim()) {
   await addIssueComment({
     owner: env.owner,

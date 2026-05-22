@@ -105,6 +105,14 @@ async function refreshCache({ owner, repo, token, dir, defaultBranch }) {
   try {
     await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
     await runCmd('git', ['fetch', '--depth=50', 'origin', defaultBranch], { cwd: dir, timeout: 300000 });
+    // `git reset --hard origin/<default>` 永远作用于 HEAD 当前指向的 branch ref。
+    // 如果 cache 上次结束时 HEAD 还在 feature/issue-N(上一轮 stage 6 commit 后没切回 master),
+    // 这条 reset 会把 feature/issue-N **ref 整个改写成 origin/<default> sha**,
+    // 后续即便 recoverFeatureBranch 显式 checkout origin/feature/issue-N,
+    // commitAll 的 reset --mixed 又会把它推回 master sha,毒化循环往复。
+    // 修法:reset 前先 detach 到 origin/<default>(`-c advice.detachedHead=false` 抑制噪声日志),
+    // 这样 reset --hard 改的是 detached HEAD,不会触碰任何 branch ref。
+    await runCmd('git', ['-c', 'advice.detachedHead=false', 'checkout', '-f', '--detach', `origin/${defaultBranch}`], { cwd: dir });
     await runCmd('git', ['reset', '--hard', `origin/${defaultBranch}`], { cwd: dir });
     await runCmd('git', ['clean', '-fdx', '-e', 'node_modules'], { cwd: dir });
     await stripTokenFromRemote(dir, { owner, repo });
