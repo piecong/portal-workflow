@@ -81,7 +81,9 @@ async function processIssue(issue) {
     return;
   }
   const state = prInfo.state;     // open / closed
-  const merged = prInfo.merged || prInfo.merged_at != null;
+  // AtomGit 对 open PR 返回 merged_at='' (空串而非 null),`!= null` 在 JS 里 '' != null === true,
+  // 会把 open PR 误判为 merged → 错误关闭协调 issue。改用 truthy 检查(只要有非空 merge 时间戳算合并)。
+  const merged = prInfo.merged === true || Boolean(prInfo.merged_at);
   const finalState = merged ? 'merged' : state;
   console.log(`  PR state=${state} merged=${merged} → finalState=${finalState}`);
 

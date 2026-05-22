@@ -9,6 +9,7 @@ import {
   updatePullRequest,
   listPullRequests,
   PullRequestAlreadyExistsError,
+  atomgitPrWebUrl,
 } from './atomgit-api.js';
 
 const { values } = parseArgs({
@@ -71,8 +72,8 @@ try {
 }
 
 const number = pr.number;
-// PR URL 优先用 API 返回的 html_url 或 url,否则手拼一个
-const url = pr.html_url || pr.url || `https://atomgit.com/${owner}/${repo}/pulls/${number}`;
+// AtomGit html_url 偶尔返回 /merge_requests/<N>,web 规范是 /pull/<N>(单数)。统一归一化。
+const url = atomgitPrWebUrl({ owner, repo, number });
 
 console.error(`[atomgit-pr] ✅ PR #${number}: ${url}`);
 await appendOutput(`pr_number=${number}`);

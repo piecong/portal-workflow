@@ -13,6 +13,14 @@ function log(msg) {
   console.error(`[${ts}] atomgit-api ${msg}`);
 }
 
+// AtomGit web 入口规范是 `/pull/<N>`(单数)。但 REST API 返回的 html_url 偶尔是
+// `/merge_requests/<N>`(legacy),并且 stage 6 之前的兜底拼接用过 `/pulls/<N>`(复数)。
+// 三种形式都和真实可点 URL 不一致 → 统一归一化成 `/pull/<N>`。
+// REST API 路径仍是复数 `/pulls/<N>`,不在这归一(那是 API,不是 web URL)。
+export function atomgitPrWebUrl({ owner, repo, number }) {
+  return `https://atomgit.com/${owner}/${repo}/pull/${number}`;
+}
+
 function client() {
   const token = process.env.ATOMGIT_TOKEN;
   if (!token) throw new Error('ATOMGIT_TOKEN not set');

@@ -20,6 +20,7 @@ import {
   updatePullRequest,
   listPullRequests,
   PullRequestAlreadyExistsError,
+  atomgitPrWebUrl,
 } from '../lib/atomgit-api.js';
 import {
   addIssueComment,
@@ -197,7 +198,9 @@ try {
 }
 
 const prNumber = pr.number;
-const prUrl = pr.html_url || pr.url || `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/pulls/${prNumber}`;
+// 不用 pr.html_url:AtomGit 偶尔返回 /merge_requests/<N>(legacy 形式),用户点击会失败。
+// 统一拼成 /pull/<N>(单数,AtomGit web 真正可点的规范形式)。
+const prUrl = atomgitPrWebUrl({ owner: env.portalOwner, repo: env.portalRepo, number: prNumber });
 logStage('push-pr', `✅ PR #${prNumber}: ${prUrl}`);
 
 await writeState(env.issueNumber, {
