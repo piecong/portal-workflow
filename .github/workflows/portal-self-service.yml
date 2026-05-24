@@ -65,7 +65,13 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # 两个 atomgit token,权限分级(避免 stage 6 用错 token 报权限错):
+      #   - ATOMGIT_TOKEN:全权(建分支 / 改 PR / list issue 等),clone-portal / mirror /
+      #     ensureRemoteBranch / createPullRequest 都用它
+      #   - ATOMGIT_ROBOT_TOKEN:只能 push 到已存在分支,stage 6 真正 push commits 时用
+      # 老部署没配 ROBOT_TOKEN 时,stage 6 的 pushToRemote 会自动 fallback 到 ATOMGIT_TOKEN。
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue_number }}
     steps:
       - name: Checkout coordinator repo

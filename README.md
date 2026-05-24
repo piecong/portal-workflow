@@ -119,7 +119,8 @@ flowchart TB
 | 名称 | 类型 | 必填 | 用途 |
 | --- | --- | --- | --- |
 | `GITHUB_TOKEN` | 内置 secret | - | 本仓 issue / label,GHA 自动注入 |
-| `ATOMGIT_TOKEN` | repo secret | ✅ | AtomGit 所有 portal 仓的 push / PR / 评论(共用一个 token) |
+| `ATOMGIT_TOKEN` | repo secret | ✅ | AtomGit 高权 token:clone / 建分支 / 建 PR / 评论 / mirror 扫 issue,所有 portal 共用一个 |
+| `ATOMGIT_ROBOT_TOKEN` | repo secret | - | AtomGit 低权 token:stage 6 把 feature 分支真实 commits force-push 到已存在分支时用;未配置则自动回落到 `ATOMGIT_TOKEN` |
 | `PREVIEW_KUBECONFIG_B64` | repo secret | ✅ | k8s 预览部署(base64 编码 kubeconfig) |
 | `PREVIEW_CLONE_TOKEN` | repo secret | - | pod 内 clone portal 用,留空则复用 ATOMGIT_TOKEN |
 | `AI_MODEL` | repo variable | - | opencode model,默认 `alibaba-cn/glm-5.1` |

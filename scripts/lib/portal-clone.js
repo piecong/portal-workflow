@@ -230,12 +230,79 @@ export async function recoverFeatureBranch({ owner, repo, defaultBranch = 'maste
 }
 
 /**
- * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
+ * 确保远端 feature 分支 ref 存在(不存在则从 origin/<defaultBranch> 创建)。
+ *
+ * 设计原因:atomgit 把 "create branch" 和 "push to existing branch" 当两种独立权限。
+ * 我们有两个 token:
+ *   - ATOMGIT_TOKEN:全权,能建分支 / 改 PR,默认这里用它建分支
+ *   - ATOMGIT_ROBOT_TOKEN:只能 push 到已存在的分支,不能建分支也不能建 PR
+ * 所以 stage 6 是 "高权 token 建分支 → 低权 robot token push commits → 高权 token 建 PR"
+ * 三步,避免任何一步用错 token 报权限错误。
+ *
+ * 实现:用 origin remote(临时打 token,操作完 strip),`ls-remote --exit-code` 判定 ref
+ * 存在性(exit 2 = 不存在);不存在则用 `git push origin
+ * refs/remotes/origin/<default>:refs/heads/<branch>` 在远端建一条指向默认分支 sha 的 ref —
+ * 真实 commits 由后续 pushToRemote(用 ROBOT_TOKEN)force-push 上去。
+ *
+ * 返回 true 表示本次创建了分支,false 表示已存在。
  */
-export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+export async function ensureRemoteBranch({
+  dir,
+  owner,
+  repo,
+  branch,
+  defaultBranch = 'master',
+  token = process.env.ATOMGIT_TOKEN,
+} = {}) {
+  if (!token) throw new Error('ensureRemoteBranch: token required (传 ATOMGIT_TOKEN)');
   const url = cloneUrl({ owner, repo, token });
+  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  try {
+    let exists = false;
+    try {
+      const out = await runCmd('git', ['ls-remote', '--heads', '--exit-code', 'origin', branch], {
+        cwd: dir,
+        captureStdout: true,
+        timeout: 60000,
+      });
+      exists = out.trim().length > 0;
+    } catch (e) {
+      // git ls-remote --exit-code: 0=found, 2=not found, 其他=网络/认证错。
+      // exit 2 是"分支不存在",符合预期 → 进 create 分支。
+      // 其他错误就直接抛(避免 silently 用错权限 token 去 push)。
+      if (!/ exit 2$/.test(e.message)) throw e;
+      exists = false;
+    }
+    if (exists) {
+      log(`remote branch ${branch} 已存在,跳过创建`);
+      return false;
+    }
+    log(`creating remote branch ${branch} ← origin/${defaultBranch}`);
+    await runCmd(
+      'git',
+      ['push', 'origin', `refs/remotes/origin/${defaultBranch}:refs/heads/${branch}`],
+      { cwd: dir, timeout: 300000 }
+    );
+    return true;
+  } finally {
+    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+  }
+}
+
+/**
+ * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
+ *
+ * token 参数:
+ *   - 不传 → 默认 process.env.ATOMGIT_TOKEN(老调用方兼容)
+ *   - stage 6 用 ATOMGIT_ROBOT_TOKEN(只能推已存在分支,所以必须先 ensureRemoteBranch)
+ *
+ * 注意:用 ROBOT_TOKEN 时,远端必须已存在目标 branch ref —— 否则 atomgit 会返回
+ * "permission denied"(因为 ROBOT_TOKEN 没有创建分支权限)。先调 ensureRemoteBranch。
+ */
+export async function pushToRemote({ dir, owner, repo, branch, force = true, token } = {}) {
+  const effectiveToken = token || process.env.ATOMGIT_TOKEN;
+  if (!effectiveToken) throw new Error('pushToRemote: token required (传 token 或设 ATOMGIT_TOKEN)');
+  const url = cloneUrl({ owner, repo, token: effectiveToken });
   await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
   try {
     // 用 `--force` 而非 `--force-with-lease`:
