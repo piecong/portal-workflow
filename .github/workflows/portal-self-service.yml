@@ -209,8 +209,9 @@ jobs:
           # /retry-test 重跑时 PORTAL_DIR 可能为空(clone 步骤被 if 跳过),自动 fallback
           # 兜底 $HOME:self-hosted runner 的 bash 子 shell 偶发不继承 HOME(实测 run #13),
           # 导致 "$HOME/.cache/..." 展成 "/.cache/...";Node 用 os.homedir() 不受影响,
-          # 但 bash 路径出错时 log 误导排查 → 这里 fallback 到 /root(self-hosted runner 实际用户)
-          : "${HOME:=/root}"
+          # 但 bash 路径出错时 log 误导排查 → 用 getent 从 passwd 查当前 uid 的真实 home
+          # (不写死 /root,以便 runner 换非 root 用户跑时自动适配)
+          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             # 与 scripts/lib/work-context.js 的 portalCacheDir 对齐:$HOME/portal-workflow-data/<repo>(无 owner 前缀)
             DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
@@ -236,7 +237,7 @@ jobs:
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: |
-          : "${HOME:=/root}"
+          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
             export PORTAL_DIR="${PORTAL_CACHE_DIR:-$DATA_ROOT}/${PORTAL_REPO_NAME}"
@@ -261,7 +262,7 @@ jobs:
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: |
-          : "${HOME:=/root}"
+          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
           if [ -z "${PORTAL_DIR:-}" ]; then
             DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
             export PORTAL_DIR="${PORTAL_CACHE_DIR:-$DATA_ROOT}/${PORTAL_REPO_NAME}"
