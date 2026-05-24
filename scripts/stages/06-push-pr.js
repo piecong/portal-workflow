@@ -111,10 +111,13 @@ const issue = await getIssue({
   repo: env.repo,
   issue_number: env.issueNumber,
 });
-const commitMsg =
-  `feat: implement issue #${env.issueNumber} - ${issue.title}\n\n` +
-  `来自 portal-workflow #${env.issueNumber},自动化产出。\n` +
-  `详细 review / decisions: ${issue.html_url}`;
+
+// commit type 推断:
+//   - portal-workflow 是私仓,issue 号 / 协调链接对 portal master reviewer 无意义,不写进 commit message
+//   - feat/fix/docs/test 等类型按真实改动选,不要硬写 feat
+//   - 优先看 issue labels(维护者打的最权威),退而求其次按 diff 文件路径启发式
+const commitType = inferCommitType({ stat, issue });
+const commitMsg = `${commitType}: ${issue.title}`;
 
 const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultBranch: env.portalDefaultBranch });
 if (!committed) {
@@ -128,27 +131,24 @@ const design = (await readFile(env.issueNumber, 'architecture-design.md')) || ''
 const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 const stateBuild = (await readState(env.issueNumber)) || {};
 
-const prTitle = `feat: ${issue.title} (portal-workflow#${env.issueNumber})`;
+// PR title / body 都不能出现 "portal-workflow" 字样、不能链回协调 issue 的 GitHub URL —
+// portal-workflow 是私仓,AtomGit 这边的 reviewer 没权限点,暴露也无价值。
+// 段落之间用 <hr> 分隔以便 AtomGit web 上阅读时区块边界清晰。
+const prTitle = `${commitType}: ${issue.title}`;
 const prBody = [
-  `## 关联`,
-  `- 协调 issue: ${issue.html_url}`,
-  ``,
   `## 需求摘要`,
   excerpt(requirements, 60),
+  ``,
+  `<hr>`,
   ``,
   `## 设计概览`,
   excerpt(design, 80),
   ``,
+  `<hr>`,
+  ``,
   `## 自动化校验`,
-  `- Build smoke: ${stateBuild.build_ok ? '✅ 通过' : `⚠️ 失败 (${stateBuild.build_phase} 阶段)`}`,
-  `- 测试结果: ${/✅\s*全部通过/.test(testResults) ? '✅ 全部通过' : (/⚠️|❌/.test(testResults) ? '⚠️ 见 test-results.md' : 'N/A')}`,
-  ``,
-  `## 预览`,
-  `预览部署当前为**手动触发**(过渡期,见 ADR-0009)。`,
-  `reviewer 请到协调 issue (${issue.html_url}) 拿 workflow_dispatch 链接 + 参数。`,
-  ``,
-  `---`,
-  `_本 PR 由 portal-workflow 自动化流程生成。reviewer 请先审 commit,然后访问预览验收。_`,
+  `- Build smoke: ${stateBuild.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
+  `- 单元测试: ${testStatusLabel(testResults)}`,
 ].join('\n');
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
@@ -240,4 +240,51 @@ await setStageLabel({
 function excerpt(md, lines) {
   if (!md) return '_(空)_';
   return md.split('\n').slice(0, lines).join('\n');
+}
+
+function testStatusLabel(text) {
+  if (!text) return 'N/A';
+  if (/✅\s*全部通过/.test(text)) return '✅ 全部通过';
+  if (/❌/.test(text)) return '❌ 失败';
+  if (/⚠️/.test(text)) return '⚠️ 部分通过';
+  return 'N/A';
+}
+
+// 推断 commit / PR 的 type 前缀(feat/fix/docs/test/refactor/chore/style/perf)。
+// 顺序:
+//   1) issue labels 上有明确语义的 → 直接用(维护者打的最权威)
+//   2) diff 文件路径全 doc 或全 test → docs / test
+//   3) 默认 feat(fix vs feat 仅靠 diff 不可靠区分;让维护者打 bug label 即可)
+function inferCommitType({ stat, issue }) {
+  const labels = (issue.labels || [])
+    .map((l) => (typeof l === 'string' ? l : l && l.name) || '')
+    .map((s) => s.toLowerCase());
+
+  const hit = (re) => labels.some((l) => re.test(l));
+  if (hit(/^(bug|fix)\b/)) return 'fix';
+  if (hit(/^(doc|documentation)\b/)) return 'docs';
+  if (hit(/^test\b/)) return 'test';
+  if (hit(/^refactor\b/)) return 'refactor';
+  if (hit(/^chore\b/)) return 'chore';
+  if (hit(/^style\b/)) return 'style';
+  if (hit(/^perf\b/)) return 'perf';
+  if (hit(/^(feat|feature|enhancement)\b/)) return 'feat';
+
+  // stat 形如:`docs/foo.md | 12 +-----\n src/bar.js | 3 +-`
+  const files = (stat || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.includes('|'))
+    .map((l) => l.split('|')[0].trim())
+    .filter(Boolean);
+
+  if (files.length > 0) {
+    const isDoc = (f) => f.endsWith('.md') || f.startsWith('docs/') || /^README/i.test(f);
+    const isTest = (f) =>
+      /(^|\/)(__tests__|tests?|spec)\//.test(f) || /\.(test|spec)\.[jt]sx?$/.test(f);
+    if (files.every(isDoc)) return 'docs';
+    if (files.every((f) => isDoc(f) || isTest(f)) && files.some(isTest)) return 'test';
+  }
+
+  return 'feat';
 }
