@@ -69,13 +69,22 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # 两个 atomgit token,权限分级(避免 stage 6 用错 token 报权限错):
-      #   - ATOMGIT_TOKEN:全权(建分支 / 改 PR / list issue 等),clone-portal / mirror /
-      #     ensureRemoteBranch / createPullRequest 都用它
-      #   - ATOMGIT_ROBOT_TOKEN:只能 push 到已存在分支,stage 6 真正 push commits 时用
-      # 老部署没配 ROBOT_TOKEN 时,stage 6 的 pushToRemote 会自动 fallback 到 ATOMGIT_TOKEN。
+      # 单 token 模型(ADR-0020,参考 geo-develop):全程用 ATOMGIT_TOKEN(管理员账号)。
+      # 早期想做 ROBOT_TOKEN(w-robot 低权)+ ATOMGIT_TOKEN(管理员全权)两段权限,实际:
+      #   - w-robot 在 portal 仓没有写权限,只能拿来读 / list,push commits 反而走不通
+      #   - 给 w-robot 加权限要逐仓手工授权,新增 portal 都得跑一遍,部署摩擦大
+      # 简化为:push 用 ATOMGIT_TOKEN(管理员),commit author 也用管理员账号信息
+      # (GIT_AUTHOR_* 见下;atomgit 服务端会校验 commit author email 是平台注册账号)。
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
+      # commit 的 author/committer 信息 — 必须是 atomgit 平台任一注册账号(可以是 w-robot,
+      # 不强求等于 ATOMGIT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错
+      # "not allowed to push code"(误导,实际是 author 校验失败)。
+      # 推荐用 w-robot 之类的机器人账号,让 PR 时间线显示"自动化提交"而不是某个真人。
+      # 用 vars.* 而非 secrets.*:邮箱不算 secret,且仓库管理员能直接在 Variables 里查/改。
+      GIT_AUTHOR_NAME: ${{ vars.GIT_AUTHOR_NAME || 'portal-workflow-bot' }}
+      GIT_AUTHOR_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
+      GIT_COMMITTER_NAME: ${{ vars.GIT_AUTHOR_NAME || 'portal-workflow-bot' }}
+      GIT_COMMITTER_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
       ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue_number }}
     steps:
       - name: Checkout coordinator repo

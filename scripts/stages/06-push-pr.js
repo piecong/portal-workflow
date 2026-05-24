@@ -17,7 +17,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { commitAll, pushToRemote, ensureRemoteBranch, diffAgainstDefault, recoverFeatureBranch } from '../lib/portal-clone.js';
+import { commitAll, pushToRemote, diffAgainstDefault, recoverFeatureBranch } from '../lib/portal-clone.js';
 import {
   createPullRequest,
   updatePullRequest,
@@ -127,26 +127,18 @@ const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultB
 if (!committed) {
   logStage('push-pr', '无新改动可 commit,跳过 push');
 }
-// atomgit 权限分离:ROBOT_TOKEN 只能推已存在分支,建分支必须用 ATOMGIT_TOKEN(全权)。
-// 所以分两步:先 ATOMGIT_TOKEN 确保远端 feature 分支 ref 存在(不存在则从默认分支创建),
-// 然后 ROBOT_TOKEN force-push 真实 commits。PR 创建本来就走 ATOMGIT_TOKEN(atomgit-api.js)。
-// 详见 portal-clone.js 里 ensureRemoteBranch / pushToRemote 的注释。
-await ensureRemoteBranch({
-  dir: portalDir,
-  owner: env.portalOwner,
-  repo: env.portalRepo,
-  branch,
-  defaultBranch: env.portalDefaultBranch,
-  // 默认用 process.env.ATOMGIT_TOKEN(全权,能建分支)
-});
+// 单 token 模型(ADR-0020,参考 geo-develop/scripts/execute-fix-runs.js):
+// 全程用 ATOMGIT_TOKEN,push 到不存在的远端分支时 atomgit 自动建分支(refspec
+// `HEAD:refs/heads/<branch>`),不需要 ensureRemoteBranch 预创建。
+// 真正决定 push 能否成功的不是 token 权限(只要账号有该仓 push 权限),而是
+// commit author email 必须是 atomgit 平台注册账号 — 由 commitAll 读
+// GIT_AUTHOR_NAME/EMAIL env 保证(workflow yml 配 token 所属账号的真实邮箱)。
 await pushToRemote({
   dir: portalDir,
   owner: env.portalOwner,
   repo: env.portalRepo,
   branch,
   force: true,
-  // 优先用 ROBOT_TOKEN 推 commits;若未配置(本地 dev 或老部署)回落到 ATOMGIT_TOKEN
-  token: process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN,
 });
 
 // 准备 PR body — 从 requirements / design / test-results 摘要

@@ -230,79 +230,18 @@ export async function recoverFeatureBranch({ owner, repo, defaultBranch = 'maste
 }
 
 /**
- * 确保远端 feature 分支 ref 存在(不存在则从 origin/<defaultBranch> 创建)。
- *
- * 设计原因:atomgit 把 "create branch" 和 "push to existing branch" 当两种独立权限。
- * 我们有两个 token:
- *   - ATOMGIT_TOKEN:全权,能建分支 / 改 PR,默认这里用它建分支
- *   - ATOMGIT_ROBOT_TOKEN:只能 push 到已存在的分支,不能建分支也不能建 PR
- * 所以 stage 6 是 "高权 token 建分支 → 低权 robot token push commits → 高权 token 建 PR"
- * 三步,避免任何一步用错 token 报权限错误。
- *
- * 实现:用 origin remote(临时打 token,操作完 strip),`ls-remote --exit-code` 判定 ref
- * 存在性(exit 2 = 不存在);不存在则用 `git push origin
- * refs/remotes/origin/<default>:refs/heads/<branch>` 在远端建一条指向默认分支 sha 的 ref —
- * 真实 commits 由后续 pushToRemote(用 ROBOT_TOKEN)force-push 上去。
- *
- * 返回 true 表示本次创建了分支,false 表示已存在。
- */
-export async function ensureRemoteBranch({
-  dir,
-  owner,
-  repo,
-  branch,
-  defaultBranch = 'master',
-  token = process.env.ATOMGIT_TOKEN,
-} = {}) {
-  if (!token) throw new Error('ensureRemoteBranch: token required (传 ATOMGIT_TOKEN)');
-  const url = cloneUrl({ owner, repo, token });
-  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
-  try {
-    let exists = false;
-    try {
-      const out = await runCmd('git', ['ls-remote', '--heads', '--exit-code', 'origin', branch], {
-        cwd: dir,
-        captureStdout: true,
-        timeout: 60000,
-      });
-      exists = out.trim().length > 0;
-    } catch (e) {
-      // git ls-remote --exit-code: 0=found, 2=not found, 其他=网络/认证错。
-      // exit 2 是"分支不存在",符合预期 → 进 create 分支。
-      // 其他错误就直接抛(避免 silently 用错权限 token 去 push)。
-      if (!/ exit 2$/.test(e.message)) throw e;
-      exists = false;
-    }
-    if (exists) {
-      log(`remote branch ${branch} 已存在,跳过创建`);
-      return false;
-    }
-    log(`creating remote branch ${branch} ← origin/${defaultBranch}`);
-    await runCmd(
-      'git',
-      ['push', 'origin', `refs/remotes/origin/${defaultBranch}:refs/heads/${branch}`],
-      { cwd: dir, timeout: 300000 }
-    );
-    return true;
-  } finally {
-    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
-  }
-}
-
-/**
  * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
  *
- * token 参数:
- *   - 不传 → 默认 process.env.ATOMGIT_TOKEN(老调用方兼容)
- *   - stage 6 用 ATOMGIT_ROBOT_TOKEN(只能推已存在分支,所以必须先 ensureRemoteBranch)
- *
- * 注意:用 ROBOT_TOKEN 时,远端必须已存在目标 branch ref —— 否则 atomgit 会返回
- * "permission denied"(因为 ROBOT_TOKEN 没有创建分支权限)。先调 ensureRemoteBranch。
+ * 单 token 模型(参考 geo-develop/scripts/execute-fix-runs.js):全程用 `ATOMGIT_TOKEN`,
+ * push 到不存在的远端分支时 atomgit 会自动建分支,不需要先 ensureRemoteBranch。
+ * 早期分 ROBOT_TOKEN(只能推已存在分支) + ATOMGIT_TOKEN(全权)两段权限的做法已废弃 —
+ * 实际生产 ROBOT_TOKEN 权限边界没人 audit、新仓还得手工授权,反而成为部署摩擦;权限隔离
+ * 由 atomgit 账号本身决定,不在脚本层做。
  */
-export async function pushToRemote({ dir, owner, repo, branch, force = true, token } = {}) {
-  const effectiveToken = token || process.env.ATOMGIT_TOKEN;
-  if (!effectiveToken) throw new Error('pushToRemote: token required (传 token 或设 ATOMGIT_TOKEN)');
-  const url = cloneUrl({ owner, repo, token: effectiveToken });
+export async function pushToRemote({ dir, owner, repo, branch, force = true } = {}) {
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('pushToRemote: ATOMGIT_TOKEN required');
+  const url = cloneUrl({ owner, repo, token });
   await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
   try {
     // 用 `--force` 而非 `--force-with-lease`:
@@ -312,17 +251,28 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true, tok
     //   - workflow concurrency group 按 issue 串行,无并发 push
     //   - 无任何手工 push 入口,reviewer 只看 PR / 改 master
     // 所以纯 force 在此处是安全的。
-    const args = ['push', force ? '--force' : '', 'origin', `${branch}:${branch}`].filter(Boolean);
+    // refspec 用 `HEAD:refs/heads/<branch>` 而不是 `<branch>:<branch>`:
+    // 远端分支不存在时 atomgit 会按 HEAD 自动创建,无需先 ensureRemoteBranch。
+    const args = ['push', force ? '--force' : '', 'origin', `HEAD:refs/heads/${branch}`].filter(Boolean);
     await runCmd('git', args, { cwd: dir, timeout: 300000 });
   } finally {
     await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
   }
 }
 
-export async function commitAll({ dir, message, defaultBranch = 'master', author = 'portal-workflow-bot <bot@portal-workflow.local>' }) {
-  const [name, ...rest] = author.split('<');
-  const email = (rest.join('<').match(/<([^>]+)>/) || [null, 'bot@portal-workflow.local'])[1];
-  const cleanName = name.trim();
+export async function commitAll({ dir, message, defaultBranch = 'master' }) {
+  // commit author email 必须是 atomgit 平台任一注册账号的邮箱 —
+  // atomgit 服务端 hook 会校验,不通过则 reject,错误信息伪装成 "not allowed to push code",
+  // 别被误导成 token 权限问题(token 权限是另一道独立的检查)。
+  // 注意:author **不要求**等于 token 所属账号,做"代提交"完全可以:
+  //   - push 走 ATOMGIT_TOKEN(管理员账号,有该仓 push 权限)
+  //   - author 写 w-robot(机器人账号,注册过即可),让 PR 时间线显示自动化提交
+  // 所以不硬编码 `bot@portal-workflow.local`(查无此人 → reject),改成读 env:
+  //   - workflow yml 里设 GIT_AUTHOR_NAME / GIT_AUTHOR_EMAIL = 任一已注册账号信息
+  //   - 留 portal-workflow-bot 兜底,纯本地调试时仍能跑(不 push 就不会触发服务端检查)
+  // 参考 geo-develop/scripts/execute-fix-runs.js 的单 token 模型(ADR-0020)。
+  const authorName = process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
+  const authorEmail = process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
 
   // 兜底:若 HEAD 已偏离 origin/<default>(上次 stage 6 已 commit 但 push 后挂掉,/retry-pr 重跑),
   // 先 reset --mixed 把 commit 撤回(改动留在 working tree),再重新 commit + force-push,
@@ -343,15 +293,18 @@ export async function commitAll({ dir, message, defaultBranch = 'master', author
   // portal master,主流程没有判断哪些是脏数据的语义。维护者偶发想清 working tree
   // 时,直接 SSH 上 runner / 本地 cd 进 portal 仓手动 rm + 起独立 PR。
 
-  await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
-    'add', '-A'], { cwd: dir });
+  await runCmd('git', ['add', '-A'], { cwd: dir });
   // 没改动则跳过 (porcelain 输出空)
   const status = await runCmd('git', ['status', '--porcelain'], { cwd: dir, captureStdout: true });
   if (!status.trim()) {
     log('no changes to commit');
     return false;
   }
-  await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
+  // user.name/email 一次性注入,不写 git config(避免污染共享 cache)。
+  // GIT_AUTHOR_* / GIT_COMMITTER_* env 在 spawn 时已继承,但 git 优先级:
+  //   `-c user.email=` > $GIT_AUTHOR_EMAIL > git config user.email
+  // 所以显式 `-c` 才能稳定覆盖 cache 残留的旧 config。
+  await runCmd('git', ['-c', `user.name=${authorName}`, '-c', `user.email=${authorEmail}`,
     'commit', '-m', message], { cwd: dir });
   return true;
 }

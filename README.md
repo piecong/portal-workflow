@@ -119,13 +119,14 @@ flowchart TB
 | 名称 | 类型 | 必填 | 用途 |
 | --- | --- | --- | --- |
 | `GITHUB_TOKEN` | 内置 secret | - | 本仓 issue / label,GHA 自动注入 |
-| `ATOMGIT_TOKEN` | repo secret | ✅ | AtomGit 高权 token:clone / 建分支 / 建 PR / 评论 / mirror 扫 issue,所有 portal 共用一个 |
-| `ATOMGIT_ROBOT_TOKEN` | repo secret | - | AtomGit 低权 token:stage 6 把 feature 分支真实 commits force-push 到已存在分支时用;未配置则自动回落到 `ATOMGIT_TOKEN` |
+| `ATOMGIT_TOKEN` | repo secret | ✅ | AtomGit token:clone / push / 建 PR / 评论 / mirror 扫 issue,所有 portal 共用一个(单 token 模型,ADR-0020) |
 | `PREVIEW_KUBECONFIG_B64` | repo secret | ✅ | k8s 预览部署(base64 编码 kubeconfig) |
 | `PREVIEW_CLONE_TOKEN` | repo secret | - | pod 内 clone portal 用,留空则复用 ATOMGIT_TOKEN |
 | `AI_MODEL` | repo variable | - | opencode model,默认 `alibaba-cn/glm-5.1` |
 | `AI_AGENT` | repo variable | - | opencode agent,默认 `build` |
 | `AI_EXTRA_ARGS` | repo variable | - | 默认 `--dangerously-skip-permissions`(CI 必需) |
+| `GIT_AUTHOR_NAME` | repo variable | ✅ | commit author 名;必须是 atomgit 平台任一注册账号的用户名(推荐机器人账号如 `w-robot`,不要求等于 `ATOMGIT_TOKEN` 所属账号) |
+| `GIT_AUTHOR_EMAIL` | repo variable | ✅ | commit author 邮箱;必须是 atomgit 平台**已注册账号**的邮箱,否则服务端 hook 会 reject(报错伪装成 "not allowed to push code",别被误导成 token 权限) |
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |
 | `MIRROR_LABEL` | repo variable | - | atomgit "已接纳" label 名,默认 `auto-mirror`(mirror-issues.yml 用) |
 

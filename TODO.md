@@ -97,15 +97,6 @@
 
 ---
 
-### #8 ROBOT_TOKEN 缺失静默 fallback 削弱权限边界
-
-- **现状**:[scripts/stages/06-push-pr.js:149](scripts/stages/06-push-pr.js#L149) `token: process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN`
-- **症状**:设计本意"低权 token 只能 push 已存在分支",生产没配 ROBOT_TOKEN 时静默用高权 token,security boundary 失效且无告警
-- **建议**:启动时 `console.warn('⚠️ ATOMGIT_ROBOT_TOKEN 未配置,将使用 ATOMGIT_TOKEN 推 commits(降级权限边界)')`,至少留痕
-- **影响面**:`06-push-pr.js` 加一行 warn
-
----
-
 ### #9 PR body 暴力截断破坏 Markdown 结构
 
 - **现状**:[scripts/stages/06-push-pr.js:303-306](scripts/stages/06-push-pr.js#L303-L306) `md.split('\n').slice(0, lines).join('\n')`
