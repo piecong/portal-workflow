@@ -1,9 +1,9 @@
 # portal-workflow
 
-openEuler 官网 (<https://www.openeuler.org/>) 运营自动化开发的**协调仓**。运营在本仓提
-issue + 评论 `/accept`,后续 **需求分析 → 架构设计 → 设计评审 → 代码开发 → 代码评审 → 测试
-→ 推 AtomGit branch → 提 PR → 部署预览** 全部自动完成,运营在 issue 评论里就能拿到预览
-地址 + 验收清单。
+openEuler 官网 (<https://www.openeuler.org/>) 前端需求/缺陷自动化处理的**协调仓**。
+任何人(产品、设计、社区、其他工程师)在本仓提 issue + 维护者评论 `/accept`,后续
+**需求分析 → 架构设计 → 设计评审 → 代码开发 → 代码评审 → 测试 → 推 AtomGit branch
+→ 提 PR → 部署预览** 全部自动完成,提交者在 issue 评论里就能拿到预览地址 + 验收清单。
 
 跨平台架构:
 
@@ -27,7 +27,7 @@ issue + 评论 `/accept`,后续 **需求分析 → 架构设计 → 设计评审
 
 ```mermaid
 flowchart TB
-    USER[/"运营在本仓提 issue 描述需求"/]
+    USER[/"提交者在本仓提 issue 描述需求/缺陷"/]
     ACCEPT[/"维护者评论 /accept<br/>(唯一手动触发点)"/]
 
     subgraph chain["portal-self-service.yml 单 job 10 步"]
@@ -103,7 +103,7 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 例如:
 > **Title**: 首页 hero 区文案改成 "拥抱开源,共筑未来"
 > **Body**:
-> 现在文案是 "...",运营希望改成 "..."。
+> 现在文案是 "...",希望改成 "..."。
 > 验收:打开 <https://www.openeuler.org/zh/> 首屏看到新文案。
 
 ### 2. 接纳需求
@@ -122,7 +122,7 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 
 ### 3. Review + Merge
 
-运营在 PR 评论中查看预览,验收 OK 后在 AtomGit 上合并 PR。
+维护者在 PR 评论中查看预览,验收 OK 后在 AtomGit 上合并 PR。
 
 `poll-pr-status.yml` 4 小时跑一次,检测到 PR 合并 → 关闭本仓协调 issue + 清理预览资源。
 

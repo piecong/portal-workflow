@@ -131,7 +131,7 @@ async function onIteration(i, { productMd, reviewMd, verdict }) {
 }
 
 // 子阶段(produce / review / reproduce)开始时各发一条短评论 — 大仓 grep + LLM 思考
-// 单次 5–15 分钟,没有"进行中"提示运营会以为卡死
+// 单次 5–15 分钟,没有"进行中"提示提交者会以为卡死
 async function onPhaseStart(phase, i) {
   const labelMap = {
     produce: `🔧 第 ${i} 轮代码开发 — \`developer\` 改 portal 代码中…`,

@@ -2,7 +2,7 @@
 // Stage 6: commit + push portal feature branch + 提 PR
 //
 // 输入: portal_dir (有未 commit 的改动)
-// 输出: PR URL (评论里给运营贴一个 "手动跑预览" 的提示链接)
+// 输出: PR URL (评论里给维护者贴一个 "手动跑预览" 的提示链接)
 // 副作用:
 //   - portal 仓本地 commit
 //   - 推到 AtomGit feature/issue-N
@@ -10,7 +10,7 @@
 //   - state.json.stage = 'pr-created' + portal_pr_url
 //
 // NOTE: 预览部署当前是**手动触发**(ADR-0009 过渡期)。本 stage 不再自动 dispatch
-//       preview-deploy,改为在评论里提示运营自己跑 workflow_dispatch。
+//       preview-deploy,改为在评论里提示维护者自己跑 workflow_dispatch。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';

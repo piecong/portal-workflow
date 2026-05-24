@@ -27,14 +27,14 @@
 
 - 日期: 2026-05-20
 - 状态: 已采纳
-- 上下文: openEuler portal 真实代码托管在 atomgit.com / gitcode.com (双域名同源),但运营人员习惯用 GitHub 的 issue + GitHub Actions 体验。需要在两个平台之间做协调。
+- 上下文: openEuler portal 真实代码托管在 atomgit.com / gitcode.com (双域名同源),但需求/缺陷提交者和维护者更熟悉 GitHub 的 issue + GitHub Actions 体验。需要在两个平台之间做协调。
 - 选项:
   - A. 整个流程跑在 AtomGit (用 AtomGit CI/CD)
   - B. 协调仓放 GitHub (本仓),实现仓 (push/PR) 在 AtomGit,跨仓 token 桥接
   - C. 单建 webhook 服务整合
 - 决定: B
 - 后果:
-  - 运营在 `gzbang/portal-workflow` (GitHub) 提 issue + 评论 `/accept`,全自动跑
+  - 提交者在 `gzbang/portal-workflow` (GitHub) 提 issue,维护者评论 `/accept`,全自动跑
   - 跨仓操作走 `ATOMGIT_TOKEN`,本仓评论走内置 `GITHUB_TOKEN`
   - GitHub Actions 体验成熟,但 AtomGit 的 PR / 预览生命周期需要本仓 poll 来同步状态 (poll-pr-status.yml)
   - 与 `geo-develop` 仓的协调仓模式 (ADR-0001 in geo-develop) 一致
@@ -246,7 +246,7 @@
   - bug B (open PR 误判 merged):AtomGit API 对未合并 PR 的 `merged_at` 字段
     返回**空字符串** `""`(标准是 `null`)。`poll-pr-status.js` 用 `merged_at != null`
     判定 → 在 JS 里 `"" != null === true` → open PR 被识别成 merged → 错误关闭协调
-    issue + 打 `stage:merged` label + 评论 "✅ PR 已合并",运营完全被误导。
+    issue + 打 `stage:merged` label + 评论 "✅ PR 已合并",提交者完全被误导。
 - 选项:
   - A. 每处用到时各自 if/else 处理,接受散落分布
   - B. 抽一个 `atomgitPrWebUrl({owner, repo, number})` helper,所有展示给人看的 URL
@@ -255,7 +255,7 @@
   - C. 提 issue 到 AtomGit 推他们修接口
 - 决定: B
 - 后果:
-  - 凡是要展示给运营 / reviewer / PR 评论里的 web URL,**统一**用 `atomgitPrWebUrl()`
+  - 凡是要展示给提交者 / reviewer / PR 评论里的 web URL,**统一**用 `atomgitPrWebUrl()`
     拼,**不要**用 `pr.html_url`(API 返回值不可信)
   - 凡是判定 PR 状态用的字段,只要可能取到空串(merged_at / closed_at 等),
     必须 `Boolean(field)` truthy 比对,不要 `!= null` / `=== null`

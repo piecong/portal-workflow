@@ -59,7 +59,7 @@ await commentAgentOutput({
   outputFile,
 });
 
-// 注:agent 输出末尾的 **Decision** 段仅展示在 issue 评论里(供运营 / reviewer 阅读),
+// 注:agent 输出末尾的 **Decision** 段仅展示在 issue 评论里(供提交者 / reviewer 阅读),
 // 不自动追加到 docs/decisions.md。ADR 只记跨需求长期生效的决策,见 ADR-0013。
 
 await writeState(env.issueNumber, {

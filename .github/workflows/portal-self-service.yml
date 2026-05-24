@@ -1,6 +1,6 @@
-name: Portal Self-Service (运营自动化主链路)
+name: Portal Self-Service (需求/缺陷自动化主链路)
 
-# 触发器:运营在 issue 下评论 /accept 或 /retry / /retry-<stage>
+# 触发器:维护者在 issue 下评论 /accept 或 /retry / /retry-<stage>
 # /accept    → 从 stage 1 开始,跑完全 6 个阶段
 # /retry     → 读 state.json,从上次失败的 stage 续跑
 # /retry-design     → 强制从 stage 2 重跑
@@ -97,8 +97,8 @@ jobs:
             --start-stage="${{ steps.parse.outputs.start_stage }}" \
             --run-url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
-      # 每个 stage 前都先 issue comment 一条 "🔄 开始 X" — 让运营能区分"在跑"和"卡死"
-      # (如果只看 workflow log,普通运营不一定会去翻 GHA 页面;评论是默认通知渠道)
+      # 每个 stage 前都先 issue comment 一条 "🔄 开始 X" — 让提交者能区分"在跑"和"卡死"
+      # (如果只看 workflow log,提交者不一定会去翻 GHA 页面;评论是默认通知渠道)
       # 用 env.RUN_URL 复用 run 链接,所有 "开始" 评论都带它,点过去能看到当前实时日志
       - name: Set run URL
         id: runurl

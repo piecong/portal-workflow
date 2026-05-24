@@ -67,7 +67,7 @@ PR 预览部署后,reviewer 在浏览器里需要观察的现象:
 - **绝对不能改动**:`.github/`, `Dockerfile`, `.atomgit-ci.yml`, `package.json` 的 dependencies 段(除非需求明确要新装包)
 - 优先复用 openEuler-portal 已有组件 / utils,不要造重复轮子
 - 不引入新的第三方库 — 如确需新依赖,在"Decision" 段单独标注让 reviewer 决策
-- 设计要**最小化改动**(运营需求通常很小,设计也应该是 ≤ 5 个文件的改动)
+- 设计要**最小化改动**(本流程处理的需求/缺陷通常很小,设计也应该是 ≤ 5 个文件的改动)
 - design_exists=true 时(被打回重做):
   1. 读 previous_design + review_feedback
   2. 仅修改 reviewer 指出的部分,其他段保持原样

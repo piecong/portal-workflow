@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "openEuler-portal 运营自动化工作流协调仓",
+  "description": "openEuler-portal 需求/缺陷自动化处理工作流协调仓",
   "scripts": {
     "stage:requirement": "node scripts/stages/01-analyze-requirement.js",
     "stage:design": "node scripts/stages/02-design-architecture.js",

@@ -50,7 +50,7 @@ function extractAtomgitPrUrl(text) {
 
 async function findPortalPrForIssue(issueNumber) {
   const comments = await listIssueComments({ owner, repo, issue_number: issueNumber });
-  // 从最新评论往旧扫(运营手动改过 PR 链接 → 最新优先)
+  // 从最新评论往旧扫(维护者手动改过 PR 链接 → 最新优先)
   for (const c of comments.slice().reverse()) {
     const prs = extractAtomgitPrUrl(c.body || '');
     if (prs.length) return prs[0];

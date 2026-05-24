@@ -81,7 +81,7 @@ opencode CWD 已被设置为 portal working copy。请用 `pwd` 确认后再操�
 **Decision**: 实现层面的关键技术决策(例如"复用现有 X composable 而非新建"),一句话。
 ```
 
-**重要**:这份文档**不会**自动 commit,只是给 reviewer / 运营看的说明。真实代码改动在 portal_dir 里。
+**重要**:这份文档**不会**自动 commit,只是给 reviewer / 提交者看的说明。真实代码改动在 portal_dir 里。
 
 ## 关键约束
 
