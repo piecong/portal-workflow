@@ -2,15 +2,18 @@
 // Stage 6: commit + push portal feature branch + 提 PR
 //
 // 输入: portal_dir (有未 commit 的改动)
-// 输出: PR URL (评论里给维护者贴一个 "手动跑预览" 的提示链接)
+// 输出: PR URL + 自动派发 preview-deploy(异步,在另一个 workflow 跑)
 // 副作用:
 //   - portal 仓本地 commit
 //   - 推到 AtomGit feature/issue-N
 //   - createPullRequest / updatePullRequest
+//   - repository_dispatch(preview-deploy)→ preview-deploy.yml 起 k8s pod
 //   - state.json.stage = 'pr-created' + portal_pr_url
 //
-// NOTE: 预览部署当前是**手动触发**(ADR-0009 过渡期)。本 stage 不再自动 dispatch
-//       preview-deploy,改为在评论里提示维护者自己跑 workflow_dispatch。
+// NOTE: 预览部署自 ADR-0019 起改为自动 dispatch(取代 ADR-0009 过渡期方案)。
+//       payload 必须含 pr_number / issue_number / portal_owner / portal_repo —
+//       多 portal 时 portal 信息不能省,否则 preview-deploy.js resolvePortalPr 会
+//       去错 atomgit 仓查 head 分支。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -26,6 +29,7 @@ import {
   addIssueComment,
   setStageLabel,
   getIssue,
+  dispatchEvent,
 } from '../lib/github-api.js';
 import { parseEnv, logStage } from '../lib/stage-common.js';
 import { readFile, writeState, readState } from '../lib/work-context.js';
@@ -230,25 +234,56 @@ await writeState(env.issueNumber, {
   portal_pr_url: prUrl,
 });
 
-// 拼一条"手动跑预览"的快捷链接(workflow_dispatch URL)
-const previewDispatchUrl =
+// 派发 preview-deploy 给 preview-deploy.yml(repository_dispatch,异步)。
+// 失败不抛 — PR 已创建是主要里程碑,预览失败让 reviewer 看 Actions 自己 retry。
+// payload 字段:
+//   - pr_number: atomgit PR 号(preview-deploy.js 用它从 atomgit 拿 head 分支)
+//   - issue_number: 协调仓 issue 号(本仓全局唯一,preview-deploy.js 派生资源名)
+//   - portal_owner / portal_repo: 多 portal 必填,否则去错 atomgit 仓
+const portalLabel = env.portal.display_name || env.portalRepo;
+const runUrlBase =
   `${process.env.GITHUB_SERVER_URL || 'https://github.com'}` +
   `/${env.owner}/${env.repo}/actions/workflows/preview-deploy.yml`;
-const portalLabel = env.portal.display_name || env.portalRepo;
-const previewHint =
+let previewDispatched = false;
+try {
+  await dispatchEvent({
+    owner: env.owner,
+    repo: env.repo,
+    event_type: 'preview-deploy',
+    client_payload: {
+      pr_number: prNumber,
+      issue_number: env.issueNumber,
+      portal_owner: env.portalOwner,
+      portal_repo: env.portalRepo,
+      source: 'stage-6-push-pr',
+    },
+  });
+  previewDispatched = true;
+  logStage('push-pr', `✓ dispatch(preview-deploy) pr=${prNumber} issue=${env.issueNumber} portal=${env.portalOwner}/${env.portalRepo}`);
+} catch (e) {
+  logStage('push-pr', `(dispatch preview-deploy 失败,主链路不受影响,reviewer 可手动跑: ${e.message})`);
+}
+
+const previewSection = previewDispatched
+  ? `### 🚀 预览部署(已自动派发)\n` +
+    `preview-deploy workflow 已 dispatch,稍后会在本 issue 追加预览 URL。\n\n` +
+    `如长时间无回响,可到 ${runUrlBase} 手动 retry。`
+  : `### 🛠 预览部署(自动派发失败,需手动)\n` +
+    `请到 ${runUrlBase} 跑 workflow_dispatch:\n` +
+    `- action: \`deploy\`\n- pr: \`${prNumber}\`\n- issue: \`${env.issueNumber}\`\n` +
+    `- portal_owner: \`${env.portalOwner}\`\n- portal_repo: \`${env.portalRepo}\``;
+
+const prComment =
   `## 🚀 PR 已提交\n\n` +
   `- ${portalLabel} PR: ${prUrl}\n` +
   `- 分支: \`${branch}\`\n\n` +
-  `### 🛠 预览部署(手动触发)\n` +
-  `预览当前为**手动跑**(ADR-0009 过渡期)。点这里跑 workflow_dispatch:\n\n` +
-  `→ ${previewDispatchUrl}\n\n` +
-  `参数: \`action=deploy\`, \`pr=${prNumber}\`, \`issue=${env.issueNumber}\``;
+  previewSection;
 
 await addIssueComment({
   owner: env.owner,
   repo: env.repo,
   issue_number: env.issueNumber,
-  body: previewHint,
+  body: prComment,
 });
 
 await setStageLabel({

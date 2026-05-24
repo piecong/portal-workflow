@@ -4,20 +4,22 @@
 // 1. 扫本仓所有 label=stage:pr-created 的 open issue
 // 2. 解析 issue 评论里的 AtomGit PR URL → atomgit-api.getPullRequest 查状态
 // 3. 状态分流:
-//    - merged  → 关 issue + 评论 ✅ + 提示手动跑 cleanup (ADR-0009 过渡期)
-//    - closed (非 merge) → 关 issue + 评论 ⚠ (人工放弃)
+//    - merged  → 关 issue + 评论 ✅ + 自动派发 preview-cleanup(ADR-0019)
+//    - closed (非 merge) → 关 issue + 评论 ⚠ + 自动派发 preview-cleanup(人工放弃也清资源)
 //    - open    → 跳过 (继续观察)
 //
-// 幂等 marker: 评论 body 里加 <!-- pr-poll-v1 -->,同状态不重复评。
+// 幂等 marker: 评论 body 里加 <!-- pr-poll-v1 -->,同状态不重复评 / 不重复派发。
 //
-// NOTE: 当前不自动 dispatch preview-cleanup,改为评论里贴一个 workflow_dispatch URL
-//       让 reviewer 手动跑(过渡期,见 ADR-0009)。
+// NOTE: 自 ADR-0019 起 preview-cleanup 自动 dispatch(取代 ADR-0009 手动方案)。
+//       payload 必须含 pr_number / issue_number / portal_owner / portal_repo —
+//       portal 信息从 issue 评论里的 atomgit PR URL 解析(extractAtomgitPrUrl 已抽好)。
 import {
   listOpenIssuesByLabel,
   listIssueComments,
   addIssueComment,
   closeIssue,
   setStageLabel,
+  dispatchEvent,
 } from './lib/github-api.js';
 import { getPullRequest } from './lib/atomgit-api.js';
 
@@ -94,21 +96,45 @@ async function processIssue(issue) {
     return;
   }
 
-  // 过渡期(ADR-0009):预览 cleanup 不再自动 dispatch,贴一个手动 workflow_dispatch URL 给 reviewer
+  // 自动派发 preview-cleanup(ADR-0019)。失败不抛 — issue 已关闭是主要里程碑,
+  // 残留资源 reviewer 手动跑兜底。portal 信息从 extractAtomgitPrUrl 拿到的 pr.owner/pr.repo,
+  // 不依赖 PORTAL_OWNER/PORTAL_REPO_NAME env(多 portal 场景)。
+  let cleanupDispatched = false;
+  try {
+    await dispatchEvent({
+      owner,
+      repo,
+      event_type: 'preview-cleanup',
+      client_payload: {
+        pr_number: pr.number,
+        issue_number: num,
+        portal_owner: pr.owner,
+        portal_repo: pr.repo,
+        source: 'poll-pr-status',
+        reason: `pr ${finalState}`,
+      },
+    });
+    cleanupDispatched = true;
+    console.log(`  ✓ dispatch(preview-cleanup) pr=${pr.number} issue=${num} portal=${pr.owner}/${pr.repo}`);
+  } catch (e) {
+    console.log(`  (dispatch preview-cleanup 失败,issue 仍按计划关闭: ${e.message})`);
+  }
+
   const cleanupUrl =
     `${process.env.GITHUB_SERVER_URL || 'https://github.com'}` +
     `/${owner}/${repo}/actions/workflows/preview-deploy.yml`;
-  const cleanupHint =
-    `### 🧹 预览资源清理(手动)\n\n` +
-    `请到 ${cleanupUrl} 跑 workflow_dispatch:\n` +
-    `- action: \`cleanup\`\n- pr: \`${pr.number}\`\n- issue: \`${num}\`\n`;
+  const cleanupSection = cleanupDispatched
+    ? `### 🧹 预览资源清理\n已自动派发 preview-cleanup workflow。如长时间无效果,可到 ${cleanupUrl} 手动 retry。`
+    : `### 🧹 预览资源清理(自动派发失败,需手动)\n请到 ${cleanupUrl} 跑 workflow_dispatch:\n` +
+      `- action: \`cleanup\`\n- pr: \`${pr.number}\`\n- issue: \`${num}\`\n` +
+      `- portal_owner: \`${pr.owner}\`\n- portal_repo: \`${pr.repo}\``;
 
   if (finalState === 'merged') {
     await addIssueComment({
       owner,
       repo,
       issue_number: num,
-      body: `${POLL_MARKER}\n## ✅ PR 已合并\n\n- AtomGit PR: ${pr.url}\n\n${cleanupHint}\n*state=merged*`,
+      body: `${POLL_MARKER}\n## ✅ PR 已合并\n\n- AtomGit PR: ${pr.url}\n\n${cleanupSection}\n\n*state=merged*`,
     });
     await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:merged' });
     await closeIssue({
@@ -123,7 +149,7 @@ async function processIssue(issue) {
       owner,
       repo,
       issue_number: num,
-      body: `${POLL_MARKER}\n## ⚠️ PR 已关闭(未合并)\n\n- AtomGit PR: ${pr.url}\n- 通常意味着 reviewer 选择不采纳本次自动化方案。\n\n${cleanupHint}\n*state=closed*`,
+      body: `${POLL_MARKER}\n## ⚠️ PR 已关闭(未合并)\n\n- AtomGit PR: ${pr.url}\n- 通常意味着 reviewer 选择不采纳本次自动化方案。\n\n${cleanupSection}\n\n*state=closed*`,
     });
     await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:closed' });
     await closeIssue({

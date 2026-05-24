@@ -154,7 +154,7 @@
 ## ADR-0009: 预览部署当前仅手动触发(过渡期)
 
 - 日期: 2026-05-20
-- 状态: 已采纳(过渡)
+- 状态: 已取代 (取代者: ADR-0019)
 - 关联: .github/workflows/preview-deploy.yml, scripts/stages/06-push-pr.js, scripts/poll-pr-status.js
 - 上下文: 主链路(需求 → 设计 → 评审 → 代码 → 评审 → 测试 → PR)是 LLM 串联,可靠性
   还在验证阶段。第一版若同时把 preview 也接成自动 dispatch,主链路任何小错误都会触发
@@ -626,3 +626,73 @@
       pnpm test:unit`,真出现差异时再决定参数化方式
     - 给 agent 加"框架专家提示"模板(nuxt3 / vitepress 专属 hints):先观察新 portal
       实跑效果,有真实问题再补
+
+## ADR-0019: 预览部署恢复自动派发(取代 ADR-0009 过渡方案)
+
+- 日期: 2026-05-24
+- 状态: 已采纳;取代 ADR-0009
+- 关联: .github/workflows/preview-deploy.yml(on.repository_dispatch + concurrency.group),
+  scripts/stages/06-push-pr.js(stage 6 dispatch preview-deploy),
+  scripts/poll-pr-status.js(merged/closed 时 dispatch preview-cleanup),
+  scripts/lib/github-api.js (dispatchEvent)
+- 上下文: ADR-0009 当时把 preview 的自动 dispatch 关掉是 **过渡期** 的取舍 —— 主链路
+  (需求 → 设计 → 评审 → 代码 → 评审 → 测试 → PR)第一版可靠性还在验证,担心 LLM 小错
+  把 k8s pod 跑一通。现在条件已变:
+  - 主链路连续多次成功端到端(issue #1 之后多条 mirror issue 都跑通)
+  - reviewer 反馈"PR 评论里贴 workflow_dispatch URL,自己跑一次"体验差,reviewer
+    每次还得对照评论填 pr/issue/portal_owner/portal_repo 四个参数,容易出错
+  - ADR-0018 多 portal 化落地之后,手填 portal_owner/portal_repo 更尴尬 ——
+    不同 portal 的 PR 编号会重叠(MindSpore PR #1 跟 openEuler PR #1 在我们 k8s
+    资源上必须能区分),手动派发等于把"我现在在 deploy 哪个 portal"这件事完全
+    甩给 reviewer 记忆
+  与此同时多 portal 也带来一个新顾虑:**接了多个 atomgit 仓后,PR 编号会撞,
+  自动派发要怎么保证不串味**?分析下来 k8s 这边是安全的:
+  - `scripts/preview-deploy.js` 里资源命名键 = `(slug, issue)`,其中 `issue` 是
+    协调仓 GitHub issue 号 —— 本仓全局唯一,跨 portal 不重复
+  - PR 编号只在 `resolvePortalPr` 里被用来去 atomgit 拿 head 分支(`portal_owner` +
+    `portal_repo` + `pr_number` 三个一起才是 atomgit 端定位 PR 的完整 key),不参与
+    k8s 资源命名 / ingress host / selector
+  - 因此只要派发 payload 同时带 `pr_number + portal_owner + portal_repo`(去 atomgit
+    取 head 用)+ `issue_number`(k8s 资源 key),自动派发对多 portal 天然安全。
+    `concurrency.group` 也跟着改键 issue_number 而非 pr_number,避免不同 portal 的
+    PR #1 跟 PR #1 被错误地串行
+- 选项:
+  - A. 一直手动(继承 ADR-0009)
+  - B. 自动派发 + concurrency 用 PR 号兜底(简单但多 portal 时 PR 号会撞 → 不同
+    portal 的同号 PR 被错误串行,且 cleanup 错位)
+  - C. 自动派发 + concurrency 用 issue 号(本仓全局唯一)+ payload 强制带四元组
+    `pr_number / issue_number / portal_owner / portal_repo`(多 portal 安全)
+- 决定: C
+- 后果:
+  - **preview-deploy.yml**:`on.repository_dispatch.types: [preview-deploy, preview-cleanup]`
+    取消注释;`concurrency.group` 优先用 `issue_number` 兜底链
+    `issue_number → inputs.issue → pr_number → inputs.pr`(后两个仅手动场景兜底)
+  - **scripts/stages/06-push-pr.js**:PR 创建成功后调
+    `dispatchEvent({event_type: 'preview-deploy', client_payload: {pr_number,
+    issue_number, portal_owner, portal_repo, source: 'stage-6-push-pr'}})`;
+    失败 swallow + log,issue 评论里说"已自动派发"或"派发失败,需手动 + 给出完整
+    手动 dispatch 参数"
+  - **scripts/poll-pr-status.js**:检测到 PR `merged` 或 `closed` 时,先 dispatch
+    `preview-cleanup`(payload 同上,portal_owner/repo 从 `extractAtomgitPrUrl`
+    解析出来,避免依赖 env 单 portal 默认值),再关 issue。dispatch 失败不阻塞 issue
+    关闭(issue 关闭是主里程碑,残留 k8s 资源 reviewer 兜底)
+  - **payload 四元组是长期 contract**:任何**新的**事件源(以后写新的 reviewer 命令、
+    手动救援脚本、第三方 webhook 兜底)dispatch `preview-deploy`/`preview-cleanup`
+    时,**必须**带齐 `pr_number / issue_number / portal_owner / portal_repo`,否则
+    `resolvePortalPr` 会去错 atomgit 仓 / 拿不到 head 分支。已在两个发出点(stage 6
+    / poll)和 preview-deploy.yml 头部注释里同时写明
+  - **失败模式不阻塞主链路**:dispatch 是次要副作用,不能让"派发抛错"反过来挡住
+    "PR 已成功创建"或"协调 issue 已成功关闭"。两处都用 try/catch + log,fallback
+    评论给出完整手动 dispatch 参数(action / pr / issue / portal_owner / portal_repo)
+    让 reviewer 一键 retry
+  - **ADR-0009 标记为已取代**:不撤回上下文(过渡期决策本身没错,只是条件变了),
+    在 ADR-0009 状态行加 "已取代 (取代者: ADR-0019)"
+  - **不在本 ADR 范围**:
+    - preview-deploy.js 本身的多 portal 化 —— 当前 `PREVIEW_IMAGE` /
+      `PREVIEW_SLUG` 等还按 openEuler 这一份 k8s 配置走;接 MindSpore 等其他 portal
+      的预览需要另起 ADR(可能要按 portal 分 slug / 分 image / 分域名前缀)
+    - dispatch 失败自动重试 / 退避:目前一次性 best-effort,失败给手动 hint,
+      实跑观察到稳定的 5xx 抖动再补
+    - 在 issue 评论里区分"自动派发的预览"vs"手动 dispatch 的预览":payload 已有
+      `source` 字段(`stage-6-push-pr` / `poll-pr-status`),将来 preview-deploy.js
+      可以在回评里附带这个出处,本期未消费

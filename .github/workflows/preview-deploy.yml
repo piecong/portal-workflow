@@ -1,15 +1,17 @@
 name: PR 预览部署 (AtomGit)
 
 # 触发:
-#   - workflow_dispatch 手工触发(当前唯一入口,过渡期,见 ADR-0009)
-#   - repository_dispatch (preview-deploy / preview-cleanup) 暂时禁用,等主链路 + AtomGit
-#     PR 流程跑通后再开启,避免无人值守时 k8s 资源被误起 / 占用
+#   - repository_dispatch(preview-deploy / preview-cleanup):
+#       - stage 6 push-pr 完成后 → preview-deploy
+#       - poll-pr-status 检测 PR merged/closed → preview-cleanup
+#       payload 必须含 pr_number / issue_number / portal_owner / portal_repo
+#       (多 portal 时 portal 信息不能省,否则 resolvePortalPr 拿不到 head 分支)
+#   - workflow_dispatch 手工触发兜底(自愈失败 / 手动测试)
 #
-# 主链路 stage 6 push-pr 完成后,会在 issue 评论里贴本 workflow 的手动触发 URL +
-# 推荐参数(action=deploy, pr=<N>, issue=<本仓 issue 号>),reviewer 点链接跑即可。
+# ADR-0009(过渡期只手动)已被 ADR-0019 取代,自动触发已开。
 on:
-  # repository_dispatch:
-  #   types: [preview-deploy, preview-cleanup]
+  repository_dispatch:
+    types: [preview-deploy, preview-cleanup]
   workflow_dispatch:
     inputs:
       action:
@@ -35,7 +37,9 @@ on:
         default: openEuler-portal
 
 concurrency:
-  group: preview-deploy-${{ github.event.client_payload.pr_number || github.event.inputs.pr }}
+  # 同一协调 issue 的 deploy / cleanup 串行;多 portal 下不同仓的 PR #N 不会撞,因为协调 issue
+  # 号是本仓全局唯一(stage 6 / poll 派发时都带 issue_number)。inputs.pr 仅作手动场景兜底。
+  group: preview-deploy-${{ github.event.client_payload.issue_number || github.event.inputs.issue || github.event.client_payload.pr_number || github.event.inputs.pr }}
   cancel-in-progress: false
 
 permissions:
