@@ -236,8 +236,9 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
   console.log(`[mirror][${portal.alias}] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
 
   // 回评 atomgit 原 issue。失败不抛 — mirror 主链路已启动,回评只是通知。
-  // 故意不暴露协调仓 URL:协调仓对提交者是黑盒,主要里程碑(PR / 预览 / 合并)
-  // 都会回评到本 atomgit issue,无需切到别处。
+  // 故意不暴露协调仓 URL:协调仓对提交者是黑盒。
+  // 文案只承诺真的会回评 atomgit 原 issue 的事项:PR 创建(stage 6)+ PR 合并(poll)。
+  // 预览地址只评 atomgit PR,不评原 issue —— 提交者要看预览自己点 PR 进去。
   try {
     await atomgitAddComment({
       owner: portalOwner,
@@ -245,7 +246,7 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
       issue_number: atomgitIssue.number,
       body:
         `🤖 已接纳本 issue,自动化处理流程已启动。\n\n` +
-        `主要里程碑(PR 创建 / 合并 / 预览地址)会回评到本 issue,无需关注其他地方。`,
+        `主要里程碑(PR 创建 / 合并)会回评到本 issue,预览地址会评论在自动创建的 PR 上。`,
     });
     console.log(`[mirror][${portal.alias}] ✓ 回评 atomgit ${key}`);
   } catch (e) {

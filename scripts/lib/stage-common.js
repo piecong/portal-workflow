@@ -43,6 +43,14 @@ export function parseEnv() {
   const portalDisplayName = process.env.PORTAL_DISPLAY_NAME || portal.display_name || portal.alias;
   const portalWebsiteUrl = process.env.PORTAL_WEBSITE_URL || portal.website_url || '';
 
+  // portalIssueNumber = atomgit 上游 issue 号(由 resolve-portal.js 从 mirror marker 解出)。
+  // 用途:feature 分支命名(feature/issue-<N>,N 是 portal 仓上的号码,给 atomgit reviewer 看的);
+  //      PR / 合并里程碑回评 atomgit 原 issue。
+  // marker 缺失时 fallback 协调 issue 号 — 老的手工 issue 不会一下子全挂,但分支名会带本仓号。
+  const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
+  const portalIssueNumber =
+    rawPortalIssue && /^\d+$/.test(rawPortalIssue) ? Number(rawPortalIssue) : issueNumber;
+
   return {
     issueNumber,
     owner,
@@ -54,6 +62,7 @@ export function parseEnv() {
     portalHost,
     portalDisplayName,
     portalWebsiteUrl,
+    portalIssueNumber,
     // 完整 URL — 务必在传给 agent 的 context 里带上,否则 agent 看到 owner/repo
     // 会默认按 GitHub 仓处理(已踩坑:agent 误判为 GitHub → 误调用 gh api 等)
     portalUrl: `https://${portalHost}/${portalOwner}/${portalRepo}`,

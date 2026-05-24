@@ -24,6 +24,7 @@ import {
   listPullRequests,
   PullRequestAlreadyExistsError,
   atomgitPrWebUrl,
+  addIssueComment as atomgitAddComment,
 } from '../lib/atomgit-api.js';
 import {
   addIssueComment,
@@ -38,7 +39,12 @@ const env = parseEnv();
 let portalDir = process.env.PORTAL_DIR;
 if (!portalDir) throw new Error('env PORTAL_DIR required');
 
-const branch = `feature/issue-${env.issueNumber}`;
+// 分支用 portal 仓的 atomgit issue 号(env.portalIssueNumber 由 resolve-portal.js
+// 从 mirror marker 解出),而不是协调仓的 GitHub issue 号 —
+//   - PR 是建到 atomgit 上的,reviewer 看分支名希望对应到自己仓里那条 issue
+//   - issue 号不会跟其它分支冲突(同一个 portal 仓内唯一)
+// fallback:marker 缺失时 stage-common 已自动用 env.issueNumber(协调号),保持兼容。
+const branch = `feature/issue-${env.portalIssueNumber}`;
 
 // /retry-pr 自愈:clone-portal 步骤在 push-pr 路径被 if 跳过,cache 可能处于两种坏状态:
 //   1) .git 整个不存在(runner 把缓存清了 → spawn git ENOENT)
@@ -289,6 +295,27 @@ await addIssueComment({
   issue_number: env.issueNumber,
   body: prComment,
 });
+
+// 回评 atomgit 原 issue:PR 创建是给提交者(在 atomgit 那边)的关键里程碑。
+// 故意只贴 PR URL + 分支,**不贴**预览地址 — 用户明确要求预览只评 PR 不评源 issue
+// (预览部署由 preview-deploy.js 评 atomgit PR,提交者要看预览自己点 PR 进去)。
+// 仅在 PORTAL_ISSUE_NUMBER 真的从 mirror marker 解出来时回评:fallback 路径
+// (老的人工非 mirror issue)没源 issue 可评,跳过。
+const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
+if (rawPortalIssue && /^\d+$/.test(rawPortalIssue)) {
+  try {
+    await atomgitAddComment({
+      owner: env.portalOwner,
+      repo: env.portalRepo,
+      issue_number: Number(rawPortalIssue),
+      body: `🚀 已自动提交 PR:${prUrl}\n\n` + `- 分支:\`${branch}\`\n- 合并后会在此 issue 追评。`,
+    });
+    logStage('push-pr', `✓ 回评 atomgit 原 issue ${env.portalOwner}/${env.portalRepo}#${rawPortalIssue}`);
+  } catch (e) {
+    // 回评失败不阻塞主流程 — PR 已经在 atomgit 上了,提交者主动看也能看到
+    logStage('push-pr', `(回评 atomgit 原 issue 失败,不影响主流程: ${e.message})`);
+  }
+}
 
 await setStageLabel({
   owner: env.owner,

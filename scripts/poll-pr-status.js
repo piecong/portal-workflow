@@ -20,8 +20,10 @@ import {
   closeIssue,
   setStageLabel,
   dispatchEvent,
+  getIssue,
 } from './lib/github-api.js';
-import { getPullRequest } from './lib/atomgit-api.js';
+import { getPullRequest, addIssueComment as atomgitAddComment } from './lib/atomgit-api.js';
+import { parseMirrorMarker } from './lib/portals.js';
 
 const POLL_LABEL = process.env.POLL_LABEL || 'stage:pr-created';
 const ghRepo = process.env.GITHUB_REPOSITORY;
@@ -136,6 +138,24 @@ async function processIssue(issue) {
       issue_number: num,
       body: `${POLL_MARKER}\n## ✅ PR 已合并\n\n- AtomGit PR: ${pr.url}\n\n${cleanupSection}\n\n*state=merged*`,
     });
+    // 回评 atomgit 原 issue:合并是最终里程碑,提交者最关心这一条。
+    // 从协调 issue body 的 mirror marker 反查原 issue 号(不依赖额外 env)。
+    // 失败 swallow — 协调侧 close + GH 评论已经走完,atomgit 侧只是通知。
+    try {
+      const coordIssue = await getIssue({ owner, repo, issue_number: num });
+      const marker = parseMirrorMarker(coordIssue.body || '');
+      if (marker) {
+        await atomgitAddComment({
+          owner: marker.owner,
+          repo: marker.repo,
+          issue_number: marker.number,
+          body: `✅ 合并完成:${pr.url}\n\n本 issue 的自动化处理已闭环。`,
+        });
+        console.log(`  ✓ 回评 atomgit 原 issue ${marker.owner}/${marker.repo}#${marker.number}`);
+      }
+    } catch (e) {
+      console.log(`  (回评 atomgit 原 issue 失败,不影响 close: ${e.message})`);
+    }
     await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:merged' });
     await closeIssue({
       owner,

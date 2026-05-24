@@ -209,7 +209,9 @@ jobs:
           owner: ${{ steps.resolve.outputs.portal_owner }}
           repo: ${{ steps.resolve.outputs.portal_repo }}
           default_branch: ${{ steps.resolve.outputs.portal_default_branch }}
-          feature_branch: feature/issue-${{ env.ISSUE_NUMBER }}
+          # feature 分支用 portal 仓的 atomgit issue 号 — 给 atomgit reviewer 看的,
+          # 本仓 GitHub issue 号对 atomgit 那边没意义。marker 缺失时 fallback 到协调号。
+          feature_branch: feature/issue-${{ steps.resolve.outputs.portal_issue_number || env.ISSUE_NUMBER }}
 
       - name: '[4/6] 🔄 代码开发 + 评审 — 开始'
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
@@ -288,10 +290,14 @@ jobs:
       - name: '[6/6] 🔄 push 分支 + 提 PR — 开始'
         if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
         shell: bash
+        env:
+          # 分支名用 portal 仓上的 atomgit issue 号(给 atomgit reviewer 看的)。
+          # marker 缺失时 fallback 协调号,保持向后兼容
+          BRANCH_ISSUE: ${{ steps.resolve.outputs.portal_issue_number || env.ISSUE_NUMBER }}
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=6 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
-            $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$ISSUE_NUMBER"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
+            $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$BRANCH_ISSUE"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 6: push branch + create PR'
         if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
         shell: bash
