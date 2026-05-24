@@ -1,0 +1,43 @@
+name: Mirror AtomGit Accepted Issues (cron 30min)
+
+# 30 分钟一次,扫 atomgit gzbang/openEuler-portal 已接纳的 issue:
+#   - 接纳信号: label=auto-mirror (主) 或 评论 /accept (fallback)
+#   - 在本仓建 [mirror] issue + 自动评论 /accept 触发 portal-self-service 主链路
+#   - 去重靠 mirror issue body 里的 <!-- mirror-of: ... --> marker
+#
+# 设计见 ADR-0014;脚本 scripts/mirror-accepted-issues.js
+on:
+  schedule:
+    # 偏 :23 / :53 分,避开整点高峰 + 也错开 poll-pr-status 的 :17
+    - cron: '23,53 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (只 list 不创建 mirror)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  mirror:
+    runs-on: portal-ci-x86
+    timeout-minutes: 10
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
+      PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
+      MIRROR_LABEL: ${{ vars.MIRROR_LABEL || 'auto-mirror' }}
+      MIRROR_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Install deps
+        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Mirror accepted atomgit issues
+        run: node scripts/mirror-accepted-issues.js

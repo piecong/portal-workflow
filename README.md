@@ -66,6 +66,7 @@ flowchart TB
 | `repository_dispatch` (type=preview-deploy) | 由 stage 6 自动 dispatch | preview-deploy.yml | k8s 部署预览,回评 PR + 协调 issue |
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
+| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / `/accept` 评论,镜像到本仓 + 自动 /accept(见 §1B) |
 
 ## 用法
 
@@ -85,6 +86,7 @@ flowchart TB
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |
 | `PORTAL_OWNER` / `PORTAL_REPO_NAME` | repo variables | - | AtomGit owner / repo,默认 `gzbang` / `openEuler-portal` |
 | `PORTAL_DEFAULT_BRANCH` | repo variable | - | 默认 `master`(实测 portal 默认分支) |
+| `MIRROR_LABEL` | repo variable | - | atomgit "已接纳" label 名,默认 `auto-mirror`(mirror-issues.yml 用) |
 
 self-hosted runner (`portal-ci-x86`) 需要预装:
 
@@ -105,6 +107,23 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 > **Body**:
 > 现在文案是 "...",希望改成 "..."。
 > 验收:打开 <https://www.openeuler.org/zh/> 首屏看到新文案。
+
+### 1B. 也可以从 atomgit issue 触发(推荐给非工程师)
+
+真实用户(产品、社区、其他工程师)往往直接在 atomgit `gzbang/openEuler-portal` 提 issue,
+不需要切到 GitHub。维护者评估后,在 atomgit 那条 issue 上做以下任一动作:
+
+- 给 issue 打 label **`auto-mirror`**(推荐,显眼)
+- 或评论顶格 **`/accept`**(跟 GitHub 这边命令对称)
+
+`mirror-issues.yml` 每 30 分钟跑一次(急用可在 GitHub 仓 Actions 页手动跑),会:
+
+1. 扫 atomgit 上所有 `auto-mirror` label / 评论 `/accept` 的 open issue
+2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `<!-- mirror-of: ... -->` 去重 marker)
+3. 自动评论 `/accept` 触发主链路(等同于 1.2)
+4. 在 atomgit 原 issue 回评一条 mirror GitHub 链接
+
+提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014。
 
 ### 2. 接纳需求
 

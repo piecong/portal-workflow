@@ -131,6 +131,17 @@ export async function closeIssue({ owner, repo, issue_number, comment }) {
   }, `closeIssue(${owner}/${repo}#${issue_number})`);
 }
 
+export async function createIssue({ owner, repo, title, body, labels }) {
+  const payload = { title };
+  if (body !== undefined) payload.body = body;
+  if (labels && labels.length) payload.labels = Array.isArray(labels) ? labels : [labels];
+  return retry(async () => {
+    const res = await client().post(`/repos/${owner}/${repo}/issues`, payload);
+    reject4xx(res, 'createIssue');
+    return res.data;
+  }, `createIssue(${owner}/${repo})`);
+}
+
 export async function listOpenIssuesByLabel({ owner, repo, label }) {
   return retry(async () => {
     const res = await client().get(`/repos/${owner}/${repo}/issues`, {

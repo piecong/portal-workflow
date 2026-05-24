@@ -125,6 +125,44 @@ export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all
   );
 }
 
+// AtomGit issue 列表。labels 可选 — 服务端过滤,但对照 listPullRequests 的 head 兜底经验,
+// 我们再客户端按 label name 包含再过一遍,避免服务端过滤失灵导致 N+1 假阴性。
+// 返回的 issue 对象 .labels 是 [{ name, color, ... }] 或 string[](实测两种都见过,做兼容)。
+export async function listIssues({ owner, repo, state = 'open', labels, per_page = 100 }) {
+  const params = { state, per_page };
+  if (labels) params.labels = labels;
+  const list = await retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/issues`, { params });
+      rejectOn4xx(res, 'listIssues');
+      return Array.isArray(res.data) ? res.data : [];
+    },
+    { label: `listIssues(${owner}/${repo} state=${state}${labels ? ` labels=${labels}` : ''})` }
+  );
+  // atomgit 偶发返回 PR 混在 issue 列表里 — 过滤掉
+  const issuesOnly = list.filter((i) => !i.pull_request);
+  if (!labels) return issuesOnly;
+  const want = new Set(String(labels).split(',').map((s) => s.trim()).filter(Boolean));
+  return issuesOnly.filter((i) => {
+    const names = (i.labels || []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
+    return names.some((n) => want.has(n));
+  });
+}
+
+export async function listIssueComments({ owner, repo, issue_number, per_page = 100 }) {
+  return retry(
+    async () => {
+      const res = await client().get(
+        `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
+        { params: { per_page } }
+      );
+      rejectOn4xx(res, 'listIssueComments');
+      return Array.isArray(res.data) ? res.data : [];
+    },
+    { label: `listIssueComments(${owner}/${repo}#${issue_number})` }
+  );
+}
+
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {

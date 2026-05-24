@@ -321,3 +321,48 @@
   - **workflow yml fallback 路径**:portal-self-service.yml 三处 PORTAL_DIR 兜底、clone-portal
     action 描述、run-agent action 的 WORK_DIR 都对齐新布局;PORTAL_CACHE_DIR 和
     PORTAL_WORKFLOW_TMP 旧 env 接口保留(向后兼容,优先级最高)
+
+## ADR-0014: AtomGit issue 触发主链路:label `auto-mirror` + 评论 `/accept` 双信号 + 30min cron mirror
+
+- 日期: 2026-05-22
+- 状态: 已采纳
+- 关联: scripts/mirror-accepted-issues.js, .github/workflows/mirror-issues.yml,
+  scripts/lib/atomgit-api.js (listIssues / listIssueComments),
+  scripts/lib/github-api.js (createIssue)
+- 上下文: 第一版只有 GitHub 协调仓有触发入口(必须在本仓提 issue + 维护者评论 `/accept`),
+  但真实用户(产品、社区、其他工程师)的肌肉记忆是直接在 atomgit `gzbang/openEuler-portal`
+  上提 issue。强迫他们改流程不现实,而把整套流程迁到 atomgit 又会丢掉 GitHub Actions 生态。
+  需要一座桥:把 atomgit 上"已接纳"的 issue 自动镜像到 GitHub 协调仓,自动触发主链路,
+  提交者全程不离开 atomgit。
+- 选项:
+  - A. 强制双仓(用户教育 + atomgit issue 模板加引导链接到 GitHub):0 代码,但提交者每次
+    要切平台,长期会被吐槽
+  - B. 维护者手动代提(看到 atomgit 新 issue 就在 GitHub 建对应 issue + `/accept`):0 代码
+    但维护者多一步动作,N 大了会忘 / 累
+  - C. 定时任务镜像 + 自动 /accept(本 ADR):一次性写脚本,后续完全自动
+  - D. atomgit webhook → GitHub `repository_dispatch`(零延迟,但需要 atomgit 支持 outgoing
+    webhook + 一个稳定可达的 endpoint;短期不一定能搞定)
+- 决定: C
+- 后果:
+  - **双信号都支持**:atomgit 端的"接纳"动作可以是 ① 打 label `auto-mirror`(主,显眼)
+    或 ② 评论顶格 `/accept`(跟 GitHub 这边命令对称)。脚本同时扫两个,任一命中即 mirror
+  - **mirror 后自动 /accept**:维护者已经在 atomgit 表态接纳,没必要再来 GitHub 重复一次。
+    脚本建好 mirror issue 后立刻评论 `/accept`,portal-self-service.yml 主链路自动开跑
+  - **新独立 30min cron**(`.github/workflows/mirror-issues.yml`,`cron: '23,53 * * * *'`),
+    不挤现有 4h poll-pr-status.yml;延迟最大 30 分钟,急用维护者可手动 dispatch
+  - **去重靠 GitHub mirror 自身 marker**:mirror issue body 嵌
+    `<!-- mirror-of: <atomgit-owner>/<atomgit-repo>#<N> -->`,新一轮 poll 扫本仓
+    `label=mirror:atomgit` 的 open issue 解析 marker → 已 mirror 的跳过。**不**用
+    state.json / 单独 mirror.json,避免双数据源同步问题
+  - **回评 atomgit 原 issue**:mirror 建好后 atomgit 那条 issue 收到一条机器评论,
+    带 GitHub mirror 链接 + 后续状态会回评到本 issue 的说明
+  - **接口契约**:label 名 `auto-mirror` / 跟踪 label `mirror:atomgit` / marker 格式
+    `<!-- mirror-of: ... -->` 成为长期 contract,后续改名需新写 ADR 否则会破坏去重
+  - **公网 runner vs self-hosted**:实测用 `portal-ci-x86` self-hosted runner 复用
+    pnpm 缓存最稳;mirror 是纯 API 调用,不需要 portal cache / opencode / kubectl
+  - **不在本期范围**:
+    - mirror issue 处理过程的主要里程碑(PR 创建 / 合并 / 预览地址)回评到 atomgit 原 issue
+      —— 需要在 stage 6 / poll-pr-status / preview-deploy 三处增加"如果是 mirror issue
+      就反向通知 atomgit"逻辑,留作下一个 ADR
+    - atomgit label 清理(mirror 后改名为 `auto-mirror:processed`)—— GitHub 端 marker
+      去重已经够用,暂不引入
