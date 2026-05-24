@@ -18,7 +18,9 @@ on:
         default: 'false'
 
 permissions:
-  contents: read
+  # contents: write —— 因为脚本要派发 repository_dispatch(POST /repos/.../dispatches),
+  # GitHub 要求该接口的 GITHUB_TOKEN 至少 contents: write。详见 ADR-0015 / 0016。
+  contents: write
   issues: write
 
 jobs:
