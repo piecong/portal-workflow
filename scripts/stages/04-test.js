@@ -52,6 +52,7 @@ await runOpencode({
   },
   instruction: `在 portal 仓 (${portalDir}) 里补 vitest 用例并跑 \`pnpm test:unit\`(或 portal 仓实际定义的 vitest 脚本)。把测试报告写入 ${outputFile}。`,
   workDir: portalDir,
+  logDir: workDir,     // prompt dump / log 写到 issue 工作目录,避免被 git add -A 抓进 portal commit
   outputFile,
 });
 

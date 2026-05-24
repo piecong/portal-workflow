@@ -144,28 +144,17 @@ async function collectAccepted(portal) {
   return Array.from(byNum.values());
 }
 
-function buildMirrorBody({ portal, atomgitIssue, reason }) {
+function buildMirrorBody({ portal, atomgitIssue }) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
-  const submitter = atomgitIssue.user?.login || '<unknown>';
-  const url = `https://atomgit.com/${portalOwner}/${portalRepo}/issues/${atomgitIssue.number}`;
+  // marker 是 HTML 注释,渲染时不可见;resolve-portal.js / 自愈逻辑都靠它反查 portal。
+  // 故意**不**在正文里写 "镜像自 atomgit issue ..." / "提交者 @xxx" / "Portal: ..."
+  // 这些可见字样 —— 协调仓对外是黑盒,不暴露源 issue 出处 / 上游账号(避免 @-mention
+  // 通知到非 GitHub 用户、也不引导 reviewer 跳出去 atomgit 看)。维护者真要查源 issue,
+  // 直接看 issue body 源码里的 mirror-of marker 即可。
   const marker = mirrorMarker({ owner: portalOwner, repo: portalRepo, number: atomgitIssue.number });
   const originalBody = (atomgitIssue.body || '').trim() || '*(原 issue 无正文)*';
-  return [
-    marker,
-    '',
-    `> 🔁 自动镜像自 AtomGit issue: ${url}`,
-    `> Portal: ${portal.display_name || portal.alias} (\`${portalOwner}/${portalRepo}\`)`,
-    `> 提交者(atomgit): @${submitter}`,
-    `> 触发信号: ${reason}`,
-    '',
-    '## 原始正文',
-    '',
-    originalBody,
-    '',
-    '---',
-    '*本 issue 由 mirror-issues workflow 自动创建,处理结果(PR、预览)会回评到 atomgit 原 issue。*',
-  ].join('\n');
+  return [marker, '', originalBody].join('\n');
 }
 
 async function mirrorOne({ portal, atomgitIssue, reason }) {
@@ -173,7 +162,7 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
   const title = `[mirror] ${atomgitIssue.title}`;
-  const body = buildMirrorBody({ portal, atomgitIssue, reason });
+  const body = buildMirrorBody({ portal, atomgitIssue });
 
   if (DRY_RUN) {
     console.log(`[mirror][${portal.alias}][DRY] would create GH issue mirroring ${key}: "${title}"`);
@@ -208,14 +197,16 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
   console.log(`[mirror][${portal.alias}] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
 
   // 回评 atomgit 原 issue。失败不抛 — mirror 主链路已启动,回评只是通知。
+  // 故意不暴露协调仓 URL:协调仓对提交者是黑盒,主要里程碑(PR / 预览 / 合并)
+  // 都会回评到本 atomgit issue,无需切到别处。
   try {
     await atomgitAddComment({
       owner: portalOwner,
       repo: portalRepo,
       issue_number: atomgitIssue.number,
       body:
-        `🤖 已在 GitHub 协调仓建立 mirror issue 并触发自动化处理: ${created.html_url}\n\n` +
-        `后续处理过程会先在 mirror issue 追加评论;主要里程碑(PR 创建 / 合并 / 预览地址)会回评到本 issue。`,
+        `🤖 已接纳本 issue,自动化处理流程已启动。\n\n` +
+        `主要里程碑(PR 创建 / 合并 / 预览地址)会回评到本 issue,无需关注其他地方。`,
     });
     console.log(`[mirror][${portal.alias}] ✓ 回评 atomgit ${key}`);
   } catch (e) {
