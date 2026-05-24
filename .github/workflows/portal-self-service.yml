@@ -1,8 +1,12 @@
 name: Portal Self-Service (需求/缺陷自动化主链路)
 
-# Actions 列表里每次 run 的标题,直接打 issue 号 + 触发命令(/accept、/retry-*、
-# 或 mirror-accepted dispatch)。避免点进 run 才看到处理的是哪条 issue。
-run-name: "issue #${{ github.event.issue.number || github.event.client_payload.issue_number }} · ${{ github.event_name == 'repository_dispatch' && 'mirror-accepted' || github.event.comment.body }}"
+# Actions 列表里每次 run 的标题:issue 号 + issue 标题。
+# 不拼 comment.body — welcome bot / 长评论会把 run-name 撑成一大堆,反而看不出处理的是哪条
+# (上一版 fallback 到 comment.body 时,welcome 评论触发的 skipped run 标题贴出了几百字)。
+# 也不拼命令名 — 标题更直观,触发源(comment / dispatch)GitHub UI 自己会显示。
+# repository_dispatch 路径走 client_payload.issue_title(由 mirror 脚本 dispatch 时注入);
+# issue_comment 路径走 event.issue.title。
+run-name: "issue #${{ github.event.issue.number || github.event.client_payload.issue_number }} · ${{ github.event.client_payload.issue_title || github.event.issue.title }}"
 
 # 触发器:
 # 1) issue_comment.created — 维护者在 GitHub mirror issue 下评论 /accept 或 /retry / /retry-<stage>

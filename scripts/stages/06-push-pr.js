@@ -177,44 +177,51 @@ const prBody = [
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
 
+// /retry-pr 路径:feature 分支可能已经有打开的 PR(上一轮 stage 6 跑到一半中断,PR 已经建好)。
+// 先 list 后 create 比 try-create-catch 更稳:
+//   - AtomGit "PR 已存在" 的错误体格式不稳定,createPullRequest 的 `/already exists[^!]*!(\d+)/`
+//     正则曾漏匹配真冲突 → 直接抛 4xx → stage 6 失败
+//   - listPullRequests 已客户端按 head.ref 二次过滤(见 atomgit-api.js),命中率比解析错误文案高
+// catch 仅保留作为竞态兜底(list 后到 create 前别人新建了同名 PR,概率极低)
 let pr;
-try {
-  pr = await createPullRequest({
+const existingList = await listPullRequests({
+  owner: env.portalOwner,
+  repo: env.portalRepo,
+  head: branch,
+  state: 'open',
+});
+if (existingList.length > 0) {
+  const existingNumber = existingList[0].number;
+  logStage('push-pr', `PR #${existingNumber} 已存在(${branch}),更新而非新建`);
+  pr = await updatePullRequest({
     owner: env.portalOwner,
     repo: env.portalRepo,
+    number: existingNumber,
     title: prTitle,
     body: prBody,
-    head: branch,
-    base: env.portalDefaultBranch,
   });
-} catch (e) {
-  if (e instanceof PullRequestAlreadyExistsError) {
-    logStage('push-pr', `PR exists #${e.existingNumber}, update`);
-    pr = await updatePullRequest({
+  if (!pr) pr = existingList[0];
+} else {
+  try {
+    pr = await createPullRequest({
       owner: env.portalOwner,
       repo: env.portalRepo,
-      number: e.existingNumber,
       title: prTitle,
       body: prBody,
-    });
-    if (!pr) pr = { number: e.existingNumber };
-  } else {
-    const list = await listPullRequests({
-      owner: env.portalOwner,
-      repo: env.portalRepo,
       head: branch,
-      state: 'open',
+      base: env.portalDefaultBranch,
     });
-    if (list.length > 0) {
-      logStage('push-pr', `createPR 失败但 list 找到 #${list[0].number},fallback update`);
+  } catch (e) {
+    if (e instanceof PullRequestAlreadyExistsError) {
+      logStage('push-pr', `PR exists #${e.existingNumber}(list 漏 / 竞态),改 update`);
       pr = await updatePullRequest({
         owner: env.portalOwner,
         repo: env.portalRepo,
-        number: list[0].number,
+        number: e.existingNumber,
         title: prTitle,
         body: prBody,
       });
-      if (!pr) pr = list[0];
+      if (!pr) pr = { number: e.existingNumber };
     } else {
       throw e;
     }

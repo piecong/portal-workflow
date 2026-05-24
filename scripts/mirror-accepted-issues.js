@@ -84,6 +84,9 @@ async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
     event_type: 'mirror-accepted',
     client_payload: {
       issue_number: mirrorIssue.number,
+      // issue_title 仅用于 portal-self-service.yml 的 run-name 展示(Actions 列表
+      // 不用点进 run 就能看出处理的是哪条需求)。truncate 80 字符,避免 run-name 过长
+      issue_title: (mirrorIssue.title || '').slice(0, 80),
       source: 'mirror-self-heal',
       atomgit_owner: portal.atomgit.owner,
       atomgit_repo: portal.atomgit.repo,
@@ -187,6 +190,8 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
     event_type: 'mirror-accepted',
     client_payload: {
       issue_number: created.number,
+      // issue_title 仅用于 portal-self-service.yml 的 run-name 展示;truncate 80 字符
+      issue_title: (created.title || '').slice(0, 80),
       source: 'mirror',
       atomgit_owner: portalOwner,
       atomgit_repo: portalRepo,
