@@ -3,9 +3,14 @@
 //
 // 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
 // 多 portal: 循环 config/portals.yml 注册的每个 portal,逐个跑 mirror 逻辑(ADR-0018)
-// 接纳信号(两个都支持):
-//   - 主: atomgit issue 上有 label `auto-mirror`(env MIRROR_LABEL 可覆盖)
-//   - fallback: atomgit issue 任一评论顶格 `/accept`
+// 接纳信号(三选一):
+//   - A. atomgit issue 上有 label `auto-mirror`(env MIRROR_LABEL 可覆盖)
+//        label 只有仓库 maintainer 能打,等价于人工 ack,直接收
+//   - B. atomgit issue 任一评论顶格 `/accept`,且**评论人** atomgit_id 在
+//        portals.yml 的 `accept_users` 白名单里(收口默认,避免任意访客触发主链路)
+//        未配白名单 → 完全禁用 /accept 评论路径
+//   - C. atomgit issue 的 `issue_state` = `进行中`(env MIRROR_IN_PROGRESS_STATE
+//        可覆盖)。状态只有仓库 maintainer 能改,等价于 label 信号
 // 去重:GitHub mirror issue body 嵌 `<!-- mirror-of: owner/repo#N -->` marker;
 //      新一轮 poll 扫本仓 label=mirror:atomgit 的 open issue 解析 marker,已 mirror 的跳过。
 //      marker 天然带 atomgit owner/repo → 区分 portal 不需要额外 label。
@@ -35,6 +40,12 @@ const [owner, repo] = ghRepo.split('/');
 const MIRROR_LABEL = process.env.MIRROR_LABEL || 'auto-mirror';
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
+
+// atomgit issue.issue_state 是 portal 自己的工作流状态(中文),实测取值:
+//   "待办的" / "进行中" / "已完成" / ...(详见 atomgit API 响应)
+// 默认 "进行中" 等价于 maintainer 在 atomgit web 上把 issue 推进到执行阶段 — 用作
+// 等价的接纳信号(maintainer 操作,不会被普通访客触发)。
+const IN_PROGRESS_STATE = process.env.MIRROR_IN_PROGRESS_STATE || '进行中';
 
 // 自愈阈值:mirror 创建后多久内不重派(避免跟刚 dispatch 出去、还没起步的 run 抢)。
 // stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
@@ -115,7 +126,11 @@ async function loadExistingMirrorsAllPortals() {
 async function collectAccepted(portal) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
-  // A: label 命中
+  // 白名单已在 loadPortals() 里小写化 + 过滤,这里直接进 Set。
+  // size=0 → /accept 评论路径完全禁用(label / 进行中 状态仍可触发)。
+  const acceptUsers = new Set(portal.accept_users || []);
+
+  // A: label 命中 — maintainer 操作,直接收
   const labeled = await listIssues({
     owner: portalOwner,
     repo: portalRepo,
@@ -125,10 +140,21 @@ async function collectAccepted(portal) {
   const byNum = new Map();
   for (const i of labeled) byNum.set(i.number, { issue: i, reason: `label=${MIRROR_LABEL}` });
 
-  // B: 全量 open 扫评论找 /accept,跳过 A 里已经有的(避免重复 API 调用)
+  // B + C: 一次拉全量 open,在同一遍循环里判 state 和评论(各路径互斥跳过)
   const allOpen = await listIssues({ owner: portalOwner, repo: portalRepo, state: 'open' });
   for (const i of allOpen) {
     if (byNum.has(i.number)) continue;
+
+    // C: issue_state = 进行中 → 直接收(maintainer 在 atomgit web 上推进状态,等价 label)。
+    //    放在评论扫描之前,省一次 listIssueComments 调用。
+    if (i.issue_state === IN_PROGRESS_STATE) {
+      byNum.set(i.number, { issue: i, reason: `issue_state=${IN_PROGRESS_STATE}` });
+      continue;
+    }
+
+    // B: /accept 评论,且评论人 atomgit_id 在白名单。白名单空 → 路径禁用。
+    if (acceptUsers.size === 0) continue;
+
     let comments;
     try {
       comments = await atomgitListIssueComments({
@@ -140,8 +166,16 @@ async function collectAccepted(portal) {
       console.error(`[mirror][${portal.alias}] 扫 atomgit #${i.number} 评论失败,跳过: ${e.message}`);
       continue;
     }
-    if (comments.some((c) => commentMatchesAccept(c.body))) {
-      byNum.set(i.number, { issue: i, reason: '评论 /accept' });
+    // 评论 user.login 大小写不敏感比较 — atomgit 自己也不区分 login 大小写
+    const hit = comments.find(
+      (c) =>
+        commentMatchesAccept(c.body) &&
+        c.user &&
+        typeof c.user.login === 'string' &&
+        acceptUsers.has(c.user.login.toLowerCase())
+    );
+    if (hit) {
+      byNum.set(i.number, { issue: i, reason: `评论 /accept by @${hit.user.login}` });
     }
   }
   return Array.from(byNum.values());
@@ -224,8 +258,12 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
 // existingAll 是跨 portal 共享的 map(避免每个 portal 各扫一次本仓 label),内层按
 // `<owner>/<repo>#<N>` key 查只属于本 portal 的。
 async function processPortal({ portal, existingAll }) {
+  const acceptUsersStr = portal.accept_users && portal.accept_users.length
+    ? portal.accept_users.join(',')
+    : '(empty — /accept comment path disabled)';
   console.log(
-    `[mirror][${portal.alias}] start; atomgit=${portal.atomgit.owner}/${portal.atomgit.repo} label=${MIRROR_LABEL}`
+    `[mirror][${portal.alias}] start; atomgit=${portal.atomgit.owner}/${portal.atomgit.repo} ` +
+      `label=${MIRROR_LABEL} in_progress=${IN_PROGRESS_STATE} accept_users=${acceptUsersStr}`
   );
 
   let candidates;

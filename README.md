@@ -108,7 +108,7 @@ flowchart TB
 | `repository_dispatch` (type=preview-deploy) | 由 stage 6 自动 dispatch | preview-deploy.yml | k8s 部署预览,回评 PR + 协调 issue |
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
-| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / `/accept` 评论,镜像到本仓 + dispatch `mirror-accepted`(见 §1B) |
+| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / 状态=`进行中` / 白名单账号顶格 `/accept` 评论,镜像到本仓 + dispatch `mirror-accepted`(见 §1B) |
 
 ## 用法
 
@@ -129,6 +129,7 @@ flowchart TB
 | `GIT_AUTHOR_EMAIL` | repo variable | ✅ | commit author 邮箱;必须是 atomgit 平台**已注册账号**的邮箱,否则服务端 hook 会 reject(报错伪装成 "not allowed to push code",别被误导成 token 权限) |
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |
 | `MIRROR_LABEL` | repo variable | - | atomgit "已接纳" label 名,默认 `auto-mirror`(mirror-issues.yml 用) |
+| `MIRROR_IN_PROGRESS_STATE` | repo variable | - | atomgit `issue_state` 等价于"已接纳"的取值,默认 `进行中` |
 
 > portal 的 owner / repo / 默认分支**不再用** repo variable 注入,统一从
 > [`config/portals.yml`](config/portals.yml) 读;每条本仓 issue 跑主链路前的
@@ -157,15 +158,18 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 ### 1B. 也可以从 atomgit issue 触发(推荐给非工程师)
 
 真实用户(产品、社区、其他工程师)往往直接在某个 portal 的 atomgit 仓提 issue,不需要切到
-GitHub。维护者评估后,在 atomgit 那条 issue 上做以下任一动作:
+GitHub。维护者评估后,在 atomgit 那条 issue 上做以下**任一**动作即可接纳:
 
-- 给 issue 打 label **`auto-mirror`**(推荐,显眼)
-- 或评论顶格 **`/accept`**(跟 GitHub 这边命令对称)
+- 给 issue 打 label **`auto-mirror`**(推荐,显眼;label 只能 maintainer 打)
+- 把 issue 状态改成 **`进行中`**(`MIRROR_IN_PROGRESS_STATE` 可覆盖)
+- 由 [`config/portals.yml`](config/portals.yml) 中 `accept_users` 白名单内的 atomgit 账号在
+  issue 评论顶格 **`/accept`**(默认仅 `gzbang`)。白名单外的 `/accept` 评论一律忽略,
+  避免任意访客触发主链路;留空数组则完全禁用 `/accept` 评论路径
 
 `mirror-issues.yml` 每 30 分钟跑一次(急用可在 GitHub 仓 Actions 页手动跑),会:
 
 1. 遍历 [`config/portals.yml`](config/portals.yml) 里**每个**纳管 portal,扫 atomgit 上所有
-   `auto-mirror` label / 评论 `/accept` 的 open issue
+   open issue,按上面三种接纳信号筛出 mirror 候选
 2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
 3. 用 `repository_dispatch`(`type=mirror-accepted`,payload 带 `issue_number`)触发 portal-self-service.yml 主链路,等价于一条 `/accept` 评论
    - 不用 `/accept` 评论是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow(GitHub 平台规则,详见 ADR-0015)

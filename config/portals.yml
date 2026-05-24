@@ -13,6 +13,12 @@
 #                  default_branch 注意各 portal 不一样(openEuler 是 master,
 #                  MindSpore 是 dev),不能假设。
 #   website_url    官网地址,评论里贴给提交者,方便对照线上
+#   accept_users   /accept 评论触发 mirror 的 atomgit_id 白名单(小写匹配)。
+#                  收口默认:仅列在这里的账号在 atomgit issue 评论 `/accept`
+#                  才会触发镜像;不在白名单的 /accept 一律忽略(避免任意访客
+#                  evtl. 触发主链路)。label=auto-mirror 路径和 issue 状态
+#                  =进行中 路径不受此白名单限制 — 它们本身就是 maintainer 操作。
+#                  留空数组 → 完全禁用 /accept 评论路径(只剩 label 和状态)。
 portals:
   - alias: openeuler
     display_name: openEuler 社区官网
@@ -21,6 +27,8 @@ portals:
       repo: openEuler-portal
       default_branch: master
     website_url: https://www.openeuler.org/
+    accept_users:
+      - gzbang
 
   - alias: mindspore
     display_name: 昇思 MindSpore 社区官网
@@ -29,3 +37,5 @@ portals:
       repo: mindspore-portal
       default_branch: dev
     website_url: https://www.mindspore.cn/
+    accept_users:
+      - gzbang

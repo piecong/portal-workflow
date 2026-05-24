@@ -696,3 +696,77 @@
     - 在 issue 评论里区分"自动派发的预览"vs"手动 dispatch 的预览":payload 已有
       `source` 字段(`stage-6-push-pr` / `poll-pr-status`),将来 preview-deploy.js
       可以在回评里附带这个出处,本期未消费
+
+## ADR-0020: 单 token 模型 — 全程用 ATOMGIT_TOKEN(管理员),commit author 独立配置
+
+- 日期: 2026-05-24
+- 状态: 已采纳
+- 关联: scripts/lib/portal-clone.js / scripts/stages/06-push-pr.js /
+  .github/workflows/portal-self-service.yml / README.md;参考
+  geo-develop/scripts/execute-fix-runs.js
+- 上下文: 早期想搞两段 token 权限隔离:
+  - `ATOMGIT_ROBOT_TOKEN`(w-robot,低权,只读 / 推已存在分支)做日常操作
+  - `ATOMGIT_TOKEN`(管理员,全权)做特权操作 / 兜底
+  实际跑下来 w-robot 在 portal 仓**没有 push 权限**,push commits 走不通;给 w-robot
+  逐仓授权又意味着每接一个新 portal 都要手工补一次,部署摩擦大。同时 atomgit 服务端
+  有一道独立的 commit author 校验:author email 必须是平台任一**已注册账号**(可以是
+  w-robot,**不要求**等于 token 所属账号),否则 hook reject 报 "not allowed to
+  push code"(伪装成 token 权限问题,极易误导排查方向)。
+- 选项:
+  - A. 维持双 token:为每个新 portal 给 w-robot 单独申请 push 权限
+  - B. 单 token 模型:全程用 `ATOMGIT_TOKEN`(管理员账号),commit author 用
+    `GIT_AUTHOR_NAME/EMAIL` 独立配成机器人账号(代提交)
+- 决定: B(参考 geo-develop)
+- 后果:
+  - workflow yml 只配一个 `ATOMGIT_TOKEN` secret;`ATOMGIT_ROBOT_TOKEN` 不再使用
+  - `pushToRemote` 直接 `HEAD:refs/heads/<branch>` refspec,远端不存在分支时
+    atomgit 自动建,**不需要 ensureRemoteBranch 预创建**
+  - commit author 由 `vars.GIT_AUTHOR_NAME` / `vars.GIT_AUTHOR_EMAIL` 决定;推荐配成
+    `w-robot` 之类的机器人账号,让 PR 时间线显示"自动化提交"而不是某个管理员真人
+  - **author 校验失败的诊断**:如果 push 报 "not allowed to push code" 但 token 确认
+    无误,先查 `GIT_AUTHOR_EMAIL` 是否是 atomgit 平台已注册账号 —— 不是的话改 vars
+    立即解,**别误改 token 权限**
+  - 长期 contract:不再为单仓 token 权限做隔离;权限边界由 atomgit 账号本身决定
+
+## ADR-0021: /accept 评论收口 — atomgit_id 白名单 + issue 状态等价信号
+
+- 日期: 2026-05-25
+- 状态: 已采纳
+- 关联: scripts/mirror-accepted-issues.js / scripts/lib/portals.js /
+  config/portals.yml / README.md(§1B + 触发器表)
+- 上下文: mirror-accepted-issues.js 原本支持两条接纳信号 ——
+  - A. atomgit issue 打 `auto-mirror` label(maintainer 操作,天然 gated)
+  - B. atomgit issue 任一评论顶格 `/accept`
+  问题:B 路径不限发评人。atomgit issue 默认对所有登录账号开放评论,意味着任意访客
+  顶格回一条 `/accept` 就能镜像到协调仓并起整条主链路(消耗 self-hosted runner + LLM
+  调用配额),滥用空间过大。需要在保留"评论触发"这条用户友好路径的同时收口。
+- 选项:
+  - A. 完全废除 `/accept` 评论路径,只留 label
+    - 优点:零滥用风险
+    - 缺点:label 需要仓库权限,非 maintainer 用户无法用;损失"评论也能触发"
+      的易用性
+  - B. 把"评论人"做成白名单,只接受白名单 atomgit_id 的 `/accept`
+    - 优点:仍保留评论路径;白名单可按 portal 独立配
+    - 缺点:白名单要维护;新增 portal / 新增 maintainer 时要改 portals.yml
+  - C. 不动评论路径,在协调仓侧加二次确认(/accept 后再让管理员点)
+    - 优点:不动 mirror 脚本
+    - 缺点:把审批延后到协调仓,但 mirror issue / 第一次 dispatch 已经消耗了一次
+      runner;且让流程变成两段确认,损失自动化体验
+- 决定: B,**并叠加一条等价信号**:
+  atomgit issue 的 `issue_state` 等于 `进行中`(可由 `MIRROR_IN_PROGRESS_STATE`
+  覆盖)时也直接收 —— atomgit web 上把 issue 推进到"进行中"只能 maintainer 操作,
+  跟 label / `/accept` by maintainer 等价
+- 后果:
+  - portals.yml 每个 portal 加 `accept_users: [<atomgit_id>, ...]` 字段;
+    默认只列 `gzbang`(当前 owner)。留空数组 → `/accept` 评论路径**完全禁用**,
+    只剩 label + issue_state 信号
+  - mirror 脚本 `collectAccepted` 改为按"label > issue_state=进行中 > /accept by
+    whitelist"三路径筛选;判 issue_state 在判评论之前(省一次 listIssueComments
+    调用)
+  - 比较 atomgit_id 大小写不敏感(atomgit 本身不区分),yml 加载时统一小写化
+  - **收口默认值是"白名单只含当前 owner"**,而不是"白名单空 = 禁用 /accept":
+    保留一条最常用的人工触发路径,避免迁移当天 maintainer 误以为评论失效
+  - 不影响 GitHub 协调仓侧的 `/accept`(那条由 portal-self-service.yml 直接监听
+    issue_comment 触发,issue 在私仓,permission 已经天然 gated 在仓成员)
+  - 后续若要更细粒度(例如"任何标星该 portal repo 的账号都能 /accept"),不改 yml
+    schema,加新 path D 即可

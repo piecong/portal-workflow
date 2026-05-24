@@ -33,6 +33,13 @@ export function loadPortals() {
     if (!p.alias || !p.atomgit || !p.atomgit.owner || !p.atomgit.repo || !p.atomgit.default_branch) {
       throw new Error(`config/portals.yml: 条目字段缺失 — ${JSON.stringify(p)}`);
     }
+    // accept_users 字段统一成"小写 atomgit_id 字符串数组"。yml 写错类型(数字、null)
+    // 时降级成空数组而非抛错 — 抛错会卡死整个 mirror 流程,不如静默禁用 /accept 路径
+    // (label / 进行中 状态仍可触发),再由调用方按需告警。
+    const raw = Array.isArray(p.accept_users) ? p.accept_users : [];
+    p.accept_users = raw
+      .map((u) => (typeof u === 'string' ? u.trim().toLowerCase() : ''))
+      .filter(Boolean);
   }
   cached = parsed.portals;
   return cached;
