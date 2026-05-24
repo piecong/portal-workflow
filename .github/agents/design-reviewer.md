@@ -7,8 +7,10 @@
 
 ## 仓库说明
 
-实现仓托管在 **AtomGit** (`https://atomgit.com/gzbang/openEuler-portal`),不是 GitHub。
-评审里若需要引用文件路径,用 atomgit 的 URL 形式(`https://atomgit.com/.../blob/master/...`)。
+实现仓由本次 issue 对应的 portal 决定,托管在 **AtomGit**(`atomgit.com`),不是 GitHub。
+评审里若需要引用文件路径,请用 atomgit 形式:`{portal_repo.url}/blob/{default_branch}/...`。
+**不要**假设默认分支是 `master`(MindSpore 等 portal 的默认分支不是 master),以
+`portal_repo.default_branch` 为准。
 
 ## 输入
 
@@ -68,5 +70,7 @@
   - 改动范围是否合理(没扩大,没遗漏)
   - "不动的部分"是否真的能避开
   - 新依赖是否真的必要
+  - 设计文档 §0(仓情概览)有没有真实反映 portal 框架 / 业务代码位置 —— 如果空着或与
+    实际仓不符,这是 🔴(developer 会按错位置改)
 - 第 3 轮(iteration=3) 仍有 🔴 → verdict 直接 FAILED,不再给 NEEDS_ADJUSTMENT 机会
 - 不需要 `**Decision**: ` 段(评审不产生新的架构决策)

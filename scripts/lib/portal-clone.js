@@ -1,6 +1,7 @@
-// openEuler-portal 仓持久缓存 clone
+// portal 仓持久缓存 clone(多 portal 通用:owner/repo/default_branch 由调用方传入,
+// 不假设具体 portal;见 ADR-0018)
 //
-// 大仓 (实测 13471 文件 / 4 GB / 浅克隆需 ~3 min),CI 每次 fresh clone 太贵 →
+// 大仓 (例如 openEuler-portal:13471 文件 / 4 GB / 浅克隆需 ~3 min),CI 每次 fresh clone 太贵 →
 // self-hosted runner 上持久 cache 在 $HOME/portal-workflow-data/<repo>/
 // (旧布局 $HOME/.cache/portal-workflow/portal/<owner>-<repo>/ 已弃用,首次进入时自动清理)
 //

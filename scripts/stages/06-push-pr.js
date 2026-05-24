@@ -214,9 +214,10 @@ await writeState(env.issueNumber, {
 const previewDispatchUrl =
   `${process.env.GITHUB_SERVER_URL || 'https://github.com'}` +
   `/${env.owner}/${env.repo}/actions/workflows/preview-deploy.yml`;
+const portalLabel = env.portal.display_name || env.portalRepo;
 const previewHint =
   `## 🚀 PR 已提交\n\n` +
-  `- AtomGit PR: ${prUrl}\n` +
+  `- ${portalLabel} PR: ${prUrl}\n` +
   `- 分支: \`${branch}\`\n\n` +
   `### 🛠 预览部署(手动触发)\n` +
   `预览当前为**手动跑**(ADR-0009 过渡期)。点这里跑 workflow_dispatch:\n\n` +

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addIssueComment } from './github-api.js';
 import { appendAdr, extractDecisionsFromMarkdown } from './decision-log.js';
+import { findByAlias, defaultPortal } from './portals.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const PROJECT_ROOT = path.resolve(__filename, '../../..');
@@ -17,26 +18,56 @@ export function agentPromptFile(name) {
   return path.join(PROJECT_ROOT, '.github', 'agents', `${name}.md`);
 }
 
-// 从 GitHub Actions env 解析公共参数
+// 从 GitHub Actions env 解析公共参数。
+//
+// PORTAL_* env 由 portal-self-service.yml 的 Resolve portal step 从
+// config/portals.yml 解析后写 $GITHUB_ENV(详见 scripts/resolve-portal.js)。
+// 这里读 env 不再硬编码默认 portal — alias 缺失才 fallback defaultPortal()
+// (兼容旧测试场景或本地手跑)。
 export function parseEnv() {
   const issueNumber = Number(process.env.ISSUE_NUMBER || 0);
   if (!issueNumber) throw new Error('env ISSUE_NUMBER required');
   const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/');
   if (!owner || !repo) throw new Error('env GITHUB_REPOSITORY required');
-  const portalOwner = process.env.PORTAL_OWNER || 'gzbang';
-  const portalRepo = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
+
+  // alias 是 portal 的稳定身份;有 alias 就用它从 yml 反查完整记录,这样
+  // display_name / website_url 等不依赖每个 env 都被注入。
+  const alias = process.env.PORTAL_ALIAS;
+  const portal = (alias && findByAlias(alias)) || defaultPortal();
+
+  // 单独的 env 仍允许覆盖(测试 / 调试场景),但生产路径都从 portal 取
+  const portalOwner = process.env.PORTAL_OWNER || portal.atomgit.owner;
+  const portalRepo = process.env.PORTAL_REPO_NAME || portal.atomgit.repo;
+  const portalDefaultBranch = process.env.PORTAL_DEFAULT_BRANCH || portal.atomgit.default_branch;
   const portalHost = process.env.PORTAL_HOST || 'atomgit.com';
+  const portalDisplayName = process.env.PORTAL_DISPLAY_NAME || portal.display_name || portal.alias;
+  const portalWebsiteUrl = process.env.PORTAL_WEBSITE_URL || portal.website_url || '';
+
   return {
     issueNumber,
     owner,
     repo,
+    portalAlias: portal.alias,
     portalOwner,
     portalRepo,
-    portalDefaultBranch: process.env.PORTAL_DEFAULT_BRANCH || 'master',
+    portalDefaultBranch,
     portalHost,
+    portalDisplayName,
+    portalWebsiteUrl,
     // 完整 URL — 务必在传给 agent 的 context 里带上,否则 agent 看到 owner/repo
     // 会默认按 GitHub 仓处理(已踩坑:agent 误判为 GitHub → 误调用 gh api 等)
     portalUrl: `https://${portalHost}/${portalOwner}/${portalRepo}`,
+    // 整条 portal 记录暴露给上层,push-pr 评论文案等直接拿
+    portal: {
+      alias: portal.alias,
+      display_name: portalDisplayName,
+      website_url: portalWebsiteUrl,
+      atomgit: {
+        owner: portalOwner,
+        repo: portalRepo,
+        default_branch: portalDefaultBranch,
+      },
+    },
   };
 }
 

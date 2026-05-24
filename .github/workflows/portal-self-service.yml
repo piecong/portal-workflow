@@ -29,13 +29,14 @@ env:
   # opencode 在 CI 无 TTY,任何读写都会触发交互确认 → 永久 hang
   # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-develop 约定)
   AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
-  PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
-  PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
-  PORTAL_DEFAULT_BRANCH: ${{ vars.PORTAL_DEFAULT_BRANCH || 'master' }}
   # portal 仓托管在 AtomGit (atomgit.com),不是 GitHub
   # agent 容易看到 owner/repo 就误判为 GitHub 仓 → 拼错 URL / 误调 gh api
   # 在 host 一级显式覆盖,parseEnv 拼成完整 URL 透传到所有 agent context
   PORTAL_HOST: ${{ vars.PORTAL_HOST || 'atomgit.com' }}
+  # PORTAL_OWNER / PORTAL_REPO_NAME / PORTAL_DEFAULT_BRANCH / PORTAL_ALIAS /
+  # PORTAL_DISPLAY_NAME / PORTAL_WEBSITE_URL 由下面的 Resolve portal step
+  # 从 config/portals.yml 解析后写入 $GITHUB_ENV — 不在这里硬编码默认值,
+  # 避免单 portal 假设漏到代码里(详见 ADR-0018)
 
 jobs:
   self-service:
@@ -71,6 +72,18 @@ jobs:
       - name: Install deps
         shell: bash
         run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Resolve portal from mirror marker
+        # 从 mirror issue body 的 <!-- mirror-of: <owner>/<repo>#<N> --> 反查
+        # config/portals.yml,把 portal_owner / portal_repo / portal_default_branch /
+        # portal_alias / portal_display_name / portal_website_url 同时写入
+        # $GITHUB_OUTPUT(供 with: 引用) 和 $GITHUB_ENV(供 Node parseEnv 透传)。
+        # marker 缺失或指向未注册 portal 时 fallback 到 yml 第一条(openeuler)。
+        id: resolve
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/resolve-portal.js --issue=$ISSUE_NUMBER
 
       - name: Parse command
         id: parse
@@ -170,9 +183,9 @@ jobs:
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
         uses: ./.github/actions/clone-portal
         with:
-          owner: ${{ env.PORTAL_OWNER }}
-          repo: ${{ env.PORTAL_REPO_NAME }}
-          default_branch: ${{ env.PORTAL_DEFAULT_BRANCH }}
+          owner: ${{ steps.resolve.outputs.portal_owner }}
+          repo: ${{ steps.resolve.outputs.portal_repo }}
+          default_branch: ${{ steps.resolve.outputs.portal_default_branch }}
           feature_branch: feature/issue-${{ env.ISSUE_NUMBER }}
 
       - name: '[4/6] 🔄 代码开发 + 评审 — 开始'

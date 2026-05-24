@@ -1,11 +1,12 @@
 name: Mirror AtomGit Accepted Issues (cron 30min)
 
-# 30 分钟一次,扫 atomgit gzbang/openEuler-portal 已接纳的 issue:
+# 30 分钟一次,扫 config/portals.yml 注册的每个 portal 的 atomgit 仓:
 #   - 接纳信号: label=auto-mirror (主) 或 评论 /accept (fallback)
 #   - 在本仓建 [mirror] issue + 自动评论 /accept 触发 portal-self-service 主链路
 #   - 去重靠 mirror issue body 里的 <!-- mirror-of: ... --> marker
 #
-# 设计见 ADR-0014;脚本 scripts/mirror-accepted-issues.js
+# 多 portal 设计见 ADR-0018(单 portal → registry-driven);
+# mirror 主流程见 ADR-0014;脚本 scripts/mirror-accepted-issues.js
 on:
   schedule:
     # 偏 :23 / :53 分,避开整点高峰 + 也错开 poll-pr-status 的 :17
@@ -31,8 +32,8 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
-      PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
-      PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
+      # PORTAL_OWNER / PORTAL_REPO_NAME 不再单独配置 — 脚本从 config/portals.yml
+      # 循环所有注册的 portal,各自跑 mirror 逻辑(ADR-0018)
       MIRROR_LABEL: ${{ vars.MIRROR_LABEL || 'auto-mirror' }}
       MIRROR_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
     steps:

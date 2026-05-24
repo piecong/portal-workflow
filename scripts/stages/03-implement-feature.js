@@ -35,6 +35,18 @@ if (!requirements || !design) {
 const state = (await readState(env.issueNumber)) || {};
 const branchExists = !!state.implement_started;
 
+// portal_repo 上下文复用 — 3 个 agent 调用都注入相同字段,提取出来避免漂移
+const portalRepoContext = {
+  alias: env.portal.alias,
+  display_name: env.portal.display_name,
+  website_url: env.portal.website_url,
+  owner: env.portalOwner,
+  repo: env.portalRepo,
+  host: env.portalHost,
+  url: env.portalUrl,
+  default_branch: env.portalDefaultBranch,
+};
+
 async function produceImplementation() {
   await runOpencode({
     promptFile: agentPromptFile('developer'),
@@ -43,11 +55,7 @@ async function produceImplementation() {
       design,
       portal_dir: portalDir,
       portal_repo: {
-        owner: env.portalOwner,
-        repo: env.portalRepo,
-        host: env.portalHost,
-        url: env.portalUrl,
-        default_branch: env.portalDefaultBranch,
+        ...portalRepoContext,
         note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
       },
       branch_exists: branchExists,
@@ -70,11 +78,7 @@ async function reproduceImplementation(reviewMd) {
       design,
       portal_dir: portalDir,
       portal_repo: {
-        owner: env.portalOwner,
-        repo: env.portalRepo,
-        host: env.portalHost,
-        url: env.portalUrl,
-        default_branch: env.portalDefaultBranch,
+        ...portalRepoContext,
         note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
       },
       branch_exists: true,
@@ -99,11 +103,7 @@ async function reviewCode(implMd, iteration) {
       design,
       developer_summary: implMd,
       portal_repo: {
-        owner: env.portalOwner,
-        repo: env.portalRepo,
-        host: env.portalHost,
-        url: env.portalUrl,
-        default_branch: env.portalDefaultBranch,
+        ...portalRepoContext,
         note: 'portal 仓托管在 AtomGit。引用文件用 atomgit URL,不是 github URL。',
       },
       git_stat: stat,

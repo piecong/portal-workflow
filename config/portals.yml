@@ -1,0 +1,31 @@
+# portal-workflow 纳管的社区官网注册表。
+# 新增 portal 在这里加一项;workflow / agent / mirror 都从这里读。
+#
+# 故意保持极简:框架/目录结构/构建命令都由 agent 进到 portal 仓自己探(看
+# package.json scripts、*.config.{ts,js}、pnpm-workspace.yaml、目录树),不在这里
+# 预定义。如果 agent 探不出来,那是上游 portal 仓需要把目录结构 / scripts 命名
+# 规范化,不是 portal-workflow 该硬编码上游层级。详见 ADR-0018。
+#
+# 字段说明:
+#   alias          短名,小写 kebab,长期不变(改名等同新增 portal)
+#   display_name   PR 描述 / 评论文案用,可中文
+#   atomgit        在 AtomGit 上的三元组(owner / repo / default_branch)。
+#                  default_branch 注意各 portal 不一样(openEuler 是 master,
+#                  MindSpore 是 dev),不能假设。
+#   website_url    官网地址,评论里贴给提交者,方便对照线上
+portals:
+  - alias: openeuler
+    display_name: openEuler 社区官网
+    atomgit:
+      owner: gzbang
+      repo: openEuler-portal
+      default_branch: master
+    website_url: https://www.openeuler.org/
+
+  - alias: mindspore
+    display_name: 昇思 MindSpore 社区官网
+    atomgit:
+      owner: gzbang
+      repo: mindspore-portal
+      default_branch: dev
+    website_url: https://www.mindspore.cn/

@@ -38,6 +38,9 @@ await runOpencode({
     changed_files_stat: stat,
     portal_dir: portalDir,
     portal_repo: {
+      alias: env.portal.alias,
+      display_name: env.portal.display_name,
+      website_url: env.portal.website_url,
       owner: env.portalOwner,
       repo: env.portalRepo,
       host: env.portalHost,

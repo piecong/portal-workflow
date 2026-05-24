@@ -543,3 +543,86 @@
     - 维护者偶发想清 portal working tree 时:SSH 上 self-hosted runner 或本地 cd
       进 portal clone,直接 `rm -rf <path>` 并视情况起一个独立 chore PR 上 atomgit。
       本仓不提供封装
+
+## ADR-0018: 多 portal 纳管 registry-driven,框架/目录由 agent 现场探测不预定义
+
+- 状态: Accepted
+- 日期: 2026-05-24
+- 上下文:
+  原本 portal-workflow 全栈把"portal 仓"硬编码成**唯一的** `gzbang/openEuler-portal`:
+  workflow yml 里 PORTAL_OWNER/REPO/DEFAULT_BRANCH 是 env 默认值;stage-common.js
+  的 `parseEnv()` 只输出一组 portal 字段;agent prompt 里反复出现 "openEuler-portal"
+  / "VitePress" / `app/.vitepress/...` 路径;`mirror-accepted-issues.js` 只扫一个
+  atomgit 仓。
+
+  现在需要把同一套自动化流程复用到多个开源社区官网(首批新增 MindSpore:atomgit
+  `gzbang/mindspore-portal`,默认分支 `dev`,Nuxt 3 + pnpm monorepo,业务代码在
+  `packages/website/`),后续会持续新增。两个核心问题需要决策:
+  1. **怎么把 issue 绑到 portal**?方案 A:维护者人手打 `portal:<alias>` label;
+     方案 B:复用 mirror 已经写在 issue body 末尾的 `<!-- mirror-of: <o>/<r>#<N> -->`
+     marker,反查 registry。A 多一步人为操作,容易漏;B 不增加任何外部动作
+  2. **registry 要存多详细**?选项有:
+     - 极简:只存 portal 绑定信息(alias / atomgit 三元组 / display_name / website_url)
+     - 中等:再加上框架类型(vitepress / nuxt3)、构建命令(`pnpm build`)、业务代码
+       位置(`packages/website/`)
+     - 详细:再加上 i18n 目录、路由文件、locale 文件 glob 等等
+  middle/detailed 看起来"agent 工作更省力",但会让 portal-workflow 必须为每种新
+  portal 加一个分支;agent prompt 也要按框架分版本维护,长期变成"少量 portal 享受
+  自动化 + 大量 portal 卡在'还不支持你这个框架'"的状态
+- 选项:
+  - A. mirror marker 反查 + 极简 registry(只放绑定信息),框架/目录/构建命令一律
+     让 agent 进仓自己探(看 `package.json` `scripts`、`pnpm-workspace.yaml`、
+     `*.config.{ts,js}`、`ls` 目录树)
+  - B. mirror marker 反查 + 中等 registry,registry 里写明框架类型 + 构建命令 +
+     业务代码位置
+  - C. `portal:<alias>` label 绑定 + 中等 registry
+  - D. 在 atomgit 自动 sniff 仓的 framework,生成中等 registry,本仓自动同步
+- 决定: A。
+  原因:portal-workflow 不该为"上游 portal 仓没有遵守可发现性"兜底 —— 如果一个
+  portal 的目录布局连 LLM 看了 `package.json` + `ls` 都猜不出来,那是上游 portal
+  仓的可发现性问题(命名 / scripts 规范化、加 README),让上游 portal 整改远比在
+  portal-workflow 加 N 个分支可持续。registry 只放"绑定必需的最少信息",
+  保证新增 portal 是 4 行 yaml 的开销而不是"对接一次新框架"的工程量。
+  mirror marker 已经存在(用于 mirror issue 去重),复用它做绑定不需要新增 schema
+  也不需要维护者多一步动作。
+- 后果:
+  - **新增 `config/portals.yml`**(yaml,js-yaml 解析;js-yaml 已在 deps 中)。字段
+    极简:`alias / display_name / atomgit{owner,repo,default_branch} / website_url`。
+    **不存** framework / monorepo / layout / scripts 命名
+  - **新增 `scripts/lib/portals.js`**(权威 loader):`loadPortals` / `findByAlias`
+    / `findByAtomgit` / `findByMirrorMarker` / `parseMirrorMarker` / `mirrorMarker`
+    / `defaultPortal`。模块级 `let cached = null` 缓存。mirror marker 正则同时为
+    "写 marker"和"读 marker"的唯一来源,避免两边漂移
+  - **新增 `scripts/resolve-portal.js`**:portal-self-service.yml 的 `Resolve portal`
+    step 调它 —— 读 issue body → 解 marker → 查 yml → 把 portal 字段同时写
+    `$GITHUB_OUTPUT`(供 step 表达式 `${{ steps.resolve.outputs.portal_owner }}`)
+    和 `$GITHUB_ENV`(供下游 bash / node `process.env` 透明拿到)。marker 缺失或
+    fetch 失败 → fallback `defaultPortal()`(yml 第一条)
+  - **portal-self-service.yml**:删 `PORTAL_OWNER` / `PORTAL_REPO_NAME` /
+    `PORTAL_DEFAULT_BRANCH` 顶层 env 默认值,插入 `Resolve portal` step;clone-portal
+    action 的入参从 `${{ env.PORTAL_OWNER }}` 改成 `${{ steps.resolve.outputs.portal_owner }}`
+  - **mirror-issues.yml + mirror-accepted-issues.js**:循环 `loadPortals()`,对每个
+    portal 跑原有逻辑;mirror body marker 不变(就是 portal 绑定的真相)
+  - **scripts/lib/stage-common.js**:`parseEnv()` 扩展返回 `portalAlias` /
+    `portalDisplayName` / `portalWebsiteUrl` / `portal`(完整 portal 对象),供
+    stage 6 评论文案等使用
+  - **scripts/lib/opencode-run.js + 各 stage**:注入给 agent 的 `portal_repo` 上下文
+    加 `alias` / `display_name` / `website_url`。**不注入** framework / layout /
+    build —— agent 进仓自己 `ls` + 读 `package.json` 探
+  - **`.github/agents/*.md` 全部重写**:去掉所有 "openEuler-portal" / "vitepress" /
+    `app/.vitepress/...` 硬编码,改成 portal-agnostic 引导,要求 agent 进仓先确认
+    框架 / monorepo 结构 / 测试脚本名再下手。架构师设计文档新增 §0 段(仓情概览,
+    进仓核实后填),design-reviewer 把 §0 段缺失或与实仓不符列为 🔴
+  - **长期 contract**:`<!-- mirror-of: <o>/<r>#<N> -->` marker 格式**不能再改** —— 已被
+    用作 portal 绑定的真相 + mirror 去重双重职责。任何调整都需要新 ADR + 双写迁移
+  - **新增 portal 的标准动作**(README 同步):
+    1. 在 `config/portals.yml` 加 4 行
+    2. 在 atomgit 仓装 mirror webhook 或允许维护者打 `auto-mirror` label
+    3. 不需要碰 portal-workflow 任何其他代码 / agent prompt
+  - **不在本 ADR 范围**:
+    - 预览部署多 portal 化(目前 `preview-deploy.yml` 仍只为 openEuler 接入了 k8s
+      配置;其他 portal 暂不自动预览,在 §"范围与限制" 显式说明)
+    - 构建命令参数化:目前所有纳管 portal 都跑 `pnpm install / pnpm build /
+      pnpm test:unit`,真出现差异时再决定参数化方式
+    - 给 agent 加"框架专家提示"模板(nuxt3 / vitepress 专属 hints):先观察新 portal
+      实跑效果,有真实问题再补

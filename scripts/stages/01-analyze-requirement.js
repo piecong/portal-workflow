@@ -40,8 +40,12 @@ await runOpencode({
       user: issue.user?.login,
     },
     portal_repo: {
+      alias: env.portal.alias,
+      display_name: env.portal.display_name,
+      website_url: env.portal.website_url,
       owner: env.portalOwner,
       repo: env.portalRepo,
+      default_branch: env.portalDefaultBranch,
       host: env.portalHost,
       url: env.portalUrl,
       note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub,请勿用 gh / GitHub URL 引用',

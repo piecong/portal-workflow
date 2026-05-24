@@ -6,18 +6,20 @@
 
 ## 仓库说明
 
-实现仓托管在 **AtomGit** (`https://atomgit.com/gzbang/openEuler-portal`),不是 GitHub。
-- 默认分支: `master`(diff 的 base 是 `origin/master`,不是 `main`)
-- 引用文件路径请用 atomgit URL(`https://atomgit.com/gzbang/openEuler-portal/blob/feature/issue-N/...`)
+实现仓由本次 issue 对应的 portal 决定,托管在 **AtomGit**(`atomgit.com`),不是 GitHub。
+- 默认分支: `portal_repo.default_branch`(diff 的 base 是 `origin/{default_branch}`;
+  **不要**假设是 `main` 或 `master`,以 `portal_repo.default_branch` 字段为准)
+- 引用文件路径请用 atomgit URL:
+  `{portal_repo.url}/blob/feature/issue-N/...`
 - **不要** `gh api` 调用 / 不要拼 github.com 链接
 
 ## 输入
 
-- `design` — 已通过评审的设计文档(权威依据)
+- `design` — 已通过评审的设计文档(权威依据,§0 段写了 portal 框架 / 业务代码位置)
 - `developer_summary` — developer 输出的改动说明
-- `portal_repo` — 仓信息(`owner`, `repo`, `host=atomgit.com`, `url`, `default_branch=master`, `note`)
-- `git_diff` — `git diff origin/master...HEAD` 的全文(若太长会被截断到前 N 行)
-- `git_stat` — `git diff --stat origin/master...HEAD`
+- `portal_repo` — 仓信息对象(`alias`, `display_name`, `owner`, `repo`, `host`, `url`, `default_branch`, `website_url`, `note`)
+- `git_diff` — `git diff origin/{default_branch}...HEAD` 的全文(若太长会被截断到前 N 行)
+- `git_stat` — `git diff --stat origin/{default_branch}...HEAD`
 - `iteration` — 第几轮(1 / 2 / 3)
 
 ## 输出文件
@@ -71,6 +73,8 @@
   2. 改动是否引入跨文件副作用(import 改了但 usage 没改、type 不匹配等)
   3. 是否有 console.log / debugger / 注释掉的代码残留
   4. i18n / 边界值是否考虑
-  5. lint 风格 (低优先级,只标 🟡)
+  5. 是否凭空创建了不属于业务代码的副产物目录(`.claude/` `.opencode/` 等 agent 痕迹,
+     或与设计无关的"per-page JSON"批量生成)— 这类 🔴
+  6. lint 风格(低优先级,只标 🟡)
 - 第 3 轮仍有 🔴 → verdict FAILED
 - 不需要 `**Decision**: ` 段

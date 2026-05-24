@@ -1,18 +1,21 @@
 #!/usr/bin/env node
-// Mirror AtomGit "已接纳" issue 到 GitHub 协调仓 + 触发主链路 (ADR-0014 / 0015 / 0016)
+// Mirror AtomGit "已接纳" issue 到 GitHub 协调仓 + 触发主链路 (ADR-0014 / 0015 / 0016 / 0018)
 //
 // 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
+// 多 portal: 循环 config/portals.yml 注册的每个 portal,逐个跑 mirror 逻辑(ADR-0018)
 // 接纳信号(两个都支持):
 //   - 主: atomgit issue 上有 label `auto-mirror`(env MIRROR_LABEL 可覆盖)
 //   - fallback: atomgit issue 任一评论顶格 `/accept`
 // 去重:GitHub mirror issue body 嵌 `<!-- mirror-of: owner/repo#N -->` marker;
 //      新一轮 poll 扫本仓 label=mirror:atomgit 的 open issue 解析 marker,已 mirror 的跳过。
+//      marker 天然带 atomgit owner/repo → 区分 portal 不需要额外 label。
 // 触发主链路:用 repository_dispatch(type=mirror-accepted)而不是 /accept 评论 —— GitHub 规定
 //      内置 GITHUB_TOKEN 产生的事件不再触发其他 workflow,/accept 评论会被静默丢弃(ADR-0015)。
 // 自愈:已有 mirror issue 但**没有任何 stage:* 标签 + 非 failed + 创建超过 15 分钟**,认为
 //      上一次 dispatch 没成功落地(可能 portal-self-service 没启动 / 临时 runner 挂),重派
 //      一次 mirror-accepted。详见 needsRedispatch + ADR-0016。
 // 失败容忍:单条 mirror / redispatch 失败不抛,下一轮 cron 继续重试。
+//      单个 portal 整体失败也不抛,继续跑下一个 portal。
 import {
   listIssues,
   listIssueComments as atomgitListIssueComments,
@@ -23,13 +26,12 @@ import {
   listOpenIssuesByLabel,
   dispatchEvent,
 } from './lib/github-api.js';
+import { loadPortals, parseMirrorMarker, mirrorMarker } from './lib/portals.js';
 
 const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');
 const [owner, repo] = ghRepo.split('/');
 
-const PORTAL_OWNER = process.env.PORTAL_OWNER || 'gzbang';
-const PORTAL_REPO = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
 const MIRROR_LABEL = process.env.MIRROR_LABEL || 'auto-mirror';
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
@@ -38,17 +40,6 @@ const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 // stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
 // 给 15 min 缓冲;cron 是 30 min,本次跳过下次还会再判,稳。
 const REDISPATCH_FRESH_THRESHOLD_MS = 15 * 60 * 1000;
-
-function mirrorMarker(atomgitOwner, atomgitRepo, atomgitNumber) {
-  return `<!-- mirror-of: ${atomgitOwner}/${atomgitRepo}#${atomgitNumber} -->`;
-}
-
-function parseMirrorMarker(body) {
-  if (!body) return null;
-  const m = body.match(/<!--\s*mirror-of:\s*([^/\s]+)\/([^#\s]+)#(\d+)\s*-->/);
-  if (!m) return null;
-  return { owner: m[1], repo: m[2], number: Number(m[3]) };
-}
 
 // /accept 判定与主 workflow trigger 保持一致:首行 trim 后 startsWith('/accept')
 function commentMatchesAccept(body) {
@@ -80,10 +71,10 @@ function needsRedispatch(mirrorIssue) {
   return { redispatch: true, reason: 'no stage label and not fresh' };
 }
 
-async function redispatchExisting(mirrorIssue, atomgitRef) {
+async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
   if (DRY_RUN) {
     console.log(
-      `[mirror][DRY] would re-dispatch mirror-accepted for GH #${mirrorIssue.number} (← atomgit ${atomgitRef})`
+      `[mirror][${portal.alias}][DRY] would re-dispatch mirror-accepted for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
     );
     return;
   }
@@ -94,18 +85,20 @@ async function redispatchExisting(mirrorIssue, atomgitRef) {
     client_payload: {
       issue_number: mirrorIssue.number,
       source: 'mirror-self-heal',
-      atomgit_owner: PORTAL_OWNER,
-      atomgit_repo: PORTAL_REPO,
+      atomgit_owner: portal.atomgit.owner,
+      atomgit_repo: portal.atomgit.repo,
       atomgit_issue: atomgitRef.number,
       reason: 'no stage label observed, redispatching',
     },
   });
   console.log(
-    `[mirror] ↻ redispatch(mirror-accepted) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+    `[mirror][${portal.alias}] ↻ redispatch(mirror-accepted) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
   );
 }
 
-async function loadExistingMirrors() {
+// 一次性把本仓所有 mirror:atomgit open issue 拉出来,按 marker 分桶 → 各 portal 直接查。
+// 不为每个 portal 各扫一次本仓(label 查询 portal 无关,一次足够)。
+async function loadExistingMirrorsAllPortals() {
   const mirrors = await listOpenIssuesByLabel({ owner, repo, label: MIRROR_TRACK_LABEL });
   const map = new Map();
   for (const issue of mirrors) {
@@ -116,11 +109,13 @@ async function loadExistingMirrors() {
   return map;
 }
 
-async function collectAccepted() {
+async function collectAccepted(portal) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
   // A: label 命中
   const labeled = await listIssues({
-    owner: PORTAL_OWNER,
-    repo: PORTAL_REPO,
+    owner: portalOwner,
+    repo: portalRepo,
     state: 'open',
     labels: MIRROR_LABEL,
   });
@@ -128,18 +123,18 @@ async function collectAccepted() {
   for (const i of labeled) byNum.set(i.number, { issue: i, reason: `label=${MIRROR_LABEL}` });
 
   // B: 全量 open 扫评论找 /accept,跳过 A 里已经有的(避免重复 API 调用)
-  const allOpen = await listIssues({ owner: PORTAL_OWNER, repo: PORTAL_REPO, state: 'open' });
+  const allOpen = await listIssues({ owner: portalOwner, repo: portalRepo, state: 'open' });
   for (const i of allOpen) {
     if (byNum.has(i.number)) continue;
     let comments;
     try {
       comments = await atomgitListIssueComments({
-        owner: PORTAL_OWNER,
-        repo: PORTAL_REPO,
+        owner: portalOwner,
+        repo: portalRepo,
         issue_number: i.number,
       });
     } catch (e) {
-      console.error(`[mirror] 扫 atomgit #${i.number} 评论失败,跳过: ${e.message}`);
+      console.error(`[mirror][${portal.alias}] 扫 atomgit #${i.number} 评论失败,跳过: ${e.message}`);
       continue;
     }
     if (comments.some((c) => commentMatchesAccept(c.body))) {
@@ -149,15 +144,18 @@ async function collectAccepted() {
   return Array.from(byNum.values());
 }
 
-function buildMirrorBody({ atomgitIssue, reason }) {
+function buildMirrorBody({ portal, atomgitIssue, reason }) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
   const submitter = atomgitIssue.user?.login || '<unknown>';
-  const url = `https://atomgit.com/${PORTAL_OWNER}/${PORTAL_REPO}/issues/${atomgitIssue.number}`;
-  const marker = mirrorMarker(PORTAL_OWNER, PORTAL_REPO, atomgitIssue.number);
+  const url = `https://atomgit.com/${portalOwner}/${portalRepo}/issues/${atomgitIssue.number}`;
+  const marker = mirrorMarker({ owner: portalOwner, repo: portalRepo, number: atomgitIssue.number });
   const originalBody = (atomgitIssue.body || '').trim() || '*(原 issue 无正文)*';
   return [
     marker,
     '',
     `> 🔁 自动镜像自 AtomGit issue: ${url}`,
+    `> Portal: ${portal.display_name || portal.alias} (\`${portalOwner}/${portalRepo}\`)`,
     `> 提交者(atomgit): @${submitter}`,
     `> 触发信号: ${reason}`,
     '',
@@ -170,13 +168,15 @@ function buildMirrorBody({ atomgitIssue, reason }) {
   ].join('\n');
 }
 
-async function mirrorOne({ atomgitIssue, reason }) {
-  const key = `${PORTAL_OWNER}/${PORTAL_REPO}#${atomgitIssue.number}`;
+async function mirrorOne({ portal, atomgitIssue, reason }) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
+  const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
   const title = `[mirror] ${atomgitIssue.title}`;
-  const body = buildMirrorBody({ atomgitIssue, reason });
+  const body = buildMirrorBody({ portal, atomgitIssue, reason });
 
   if (DRY_RUN) {
-    console.log(`[mirror][DRY] would create GH issue mirroring ${key}: "${title}"`);
+    console.log(`[mirror][${portal.alias}][DRY] would create GH issue mirroring ${key}: "${title}"`);
     return null;
   }
 
@@ -187,7 +187,7 @@ async function mirrorOne({ atomgitIssue, reason }) {
     body,
     labels: [MIRROR_TRACK_LABEL],
   });
-  console.log(`[mirror] ✓ 创建 GH issue #${created.number} ← atomgit ${key}`);
+  console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key}`);
 
   // 触发 portal-self-service.yml 主链路。
   // 注意:不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
@@ -199,46 +199,53 @@ async function mirrorOne({ atomgitIssue, reason }) {
     client_payload: {
       issue_number: created.number,
       source: 'mirror',
-      atomgit_owner: PORTAL_OWNER,
-      atomgit_repo: PORTAL_REPO,
+      atomgit_owner: portalOwner,
+      atomgit_repo: portalRepo,
       atomgit_issue: atomgitIssue.number,
       reason,
     },
   });
-  console.log(`[mirror] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
+  console.log(`[mirror][${portal.alias}] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
 
   // 回评 atomgit 原 issue。失败不抛 — mirror 主链路已启动,回评只是通知。
   try {
     await atomgitAddComment({
-      owner: PORTAL_OWNER,
-      repo: PORTAL_REPO,
+      owner: portalOwner,
+      repo: portalRepo,
       issue_number: atomgitIssue.number,
       body:
         `🤖 已在 GitHub 协调仓建立 mirror issue 并触发自动化处理: ${created.html_url}\n\n` +
         `后续处理过程会先在 mirror issue 追加评论;主要里程碑(PR 创建 / 合并 / 预览地址)会回评到本 issue。`,
     });
-    console.log(`[mirror] ✓ 回评 atomgit ${key}`);
+    console.log(`[mirror][${portal.alias}] ✓ 回评 atomgit ${key}`);
   } catch (e) {
-    console.error(`[mirror] ⚠ 回评 atomgit ${key} 失败(主链路不受影响): ${e.message}`);
+    console.error(`[mirror][${portal.alias}] ⚠ 回评 atomgit ${key} 失败(主链路不受影响): ${e.message}`);
   }
   return created;
 }
 
-async function main() {
+// 单个 portal 的 mirror 主循环:列候选 → 与已有 mirror 对账 → 新建 / 自愈重派。
+// existingAll 是跨 portal 共享的 map(避免每个 portal 各扫一次本仓 label),内层按
+// `<owner>/<repo>#<N>` key 查只属于本 portal 的。
+async function processPortal({ portal, existingAll }) {
   console.log(
-    `[mirror] start; portal=${PORTAL_OWNER}/${PORTAL_REPO} label=${MIRROR_LABEL} dryRun=${DRY_RUN}`
+    `[mirror][${portal.alias}] start; atomgit=${portal.atomgit.owner}/${portal.atomgit.repo} label=${MIRROR_LABEL}`
   );
-  const existing = await loadExistingMirrors();
-  console.log(`[mirror] 已有 mirror(GH open): ${existing.size}`);
 
-  const candidates = await collectAccepted();
-  console.log(`[mirror] atomgit 已接纳候选: ${candidates.length}`);
+  let candidates;
+  try {
+    candidates = await collectAccepted(portal);
+  } catch (e) {
+    console.error(`[mirror][${portal.alias}] ✗ collectAccepted 失败: ${e.message}`);
+    return { portal: portal.alias, todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, skipped: 0, error: e.message };
+  }
+  console.log(`[mirror][${portal.alias}] atomgit 已接纳候选: ${candidates.length}`);
 
   const todo = [];
-  const toRedispatch = []; // 已有 mirror 但卡住的(无 stage 标签 + 非 failed + 非 fresh)
+  const toRedispatch = [];
   for (const { issue, reason } of candidates) {
-    const key = `${PORTAL_OWNER}/${PORTAL_REPO}#${issue.number}`;
-    const existed = existing.get(key);
+    const key = `${portal.atomgit.owner}/${portal.atomgit.repo}#${issue.number}`;
+    const existed = existingAll.get(key);
     if (!existed) {
       todo.push({ issue, reason });
       continue;
@@ -246,28 +253,28 @@ async function main() {
     const verdict = needsRedispatch(existed);
     if (verdict.redispatch) {
       console.log(
-        `[mirror] · ${key} 已有 GH mirror #${existed.number},但 ${verdict.reason} → 自愈重派`
+        `[mirror][${portal.alias}] · ${key} 已有 GH mirror #${existed.number},但 ${verdict.reason} → 自愈重派`
       );
       toRedispatch.push({
         mirrorIssue: existed,
-        atomgitRef: { owner: PORTAL_OWNER, repo: PORTAL_REPO, number: issue.number },
+        atomgitRef: { owner: portal.atomgit.owner, repo: portal.atomgit.repo, number: issue.number },
       });
     } else {
       console.log(
-        `[mirror] · ${key} 已有 GH mirror #${existed.number},${verdict.reason},跳过`
+        `[mirror][${portal.alias}] · ${key} 已有 GH mirror #${existed.number},${verdict.reason},跳过`
       );
     }
   }
-  console.log(`[mirror] 新增待 mirror: ${todo.length}  自愈待重派: ${toRedispatch.length}`);
+  console.log(`[mirror][${portal.alias}] 新增待 mirror: ${todo.length}  自愈待重派: ${toRedispatch.length}`);
 
   let ok = 0;
   let fail = 0;
   for (const { issue, reason } of todo) {
     try {
-      await mirrorOne({ atomgitIssue: issue, reason });
+      await mirrorOne({ portal, atomgitIssue: issue, reason });
       ok++;
     } catch (e) {
-      console.error(`[mirror] ✗ atomgit #${issue.number} mirror 失败: ${e.message}`);
+      console.error(`[mirror][${portal.alias}] ✗ atomgit #${issue.number} mirror 失败: ${e.message}`);
       fail++;
     }
   }
@@ -276,28 +283,82 @@ async function main() {
   let healFail = 0;
   for (const { mirrorIssue, atomgitRef } of toRedispatch) {
     try {
-      await redispatchExisting(mirrorIssue, atomgitRef);
+      await redispatchExisting({ portal, mirrorIssue, atomgitRef });
       healOk++;
     } catch (e) {
       console.error(
-        `[mirror] ✗ 自愈重派 GH #${mirrorIssue.number} 失败: ${e.message}`
+        `[mirror][${portal.alias}] ✗ 自愈重派 GH #${mirrorIssue.number} 失败: ${e.message}`
       );
       healFail++;
     }
   }
 
   const skipped = candidates.length - todo.length - toRedispatch.length;
+  return {
+    portal: portal.alias,
+    todo: todo.length,
+    ok,
+    fail,
+    heal: toRedispatch.length,
+    healOk,
+    healFail,
+    skipped,
+  };
+}
+
+async function main() {
+  const portals = loadPortals();
+  console.log(`[mirror] portals=${portals.map((p) => p.alias).join(',')} label=${MIRROR_LABEL} dryRun=${DRY_RUN}`);
+
+  const existingAll = await loadExistingMirrorsAllPortals();
+  console.log(`[mirror] 已有 mirror(GH open,全 portal): ${existingAll.size}`);
+
+  const results = [];
+  for (const portal of portals) {
+    try {
+      const r = await processPortal({ portal, existingAll });
+      results.push(r);
+    } catch (e) {
+      console.error(`[mirror][${portal.alias}] ✗ 整体失败(跳过,继续下一个 portal): ${e.message}`);
+      results.push({ portal: portal.alias, error: e.message });
+    }
+  }
+
+  // 汇总打印
+  const totals = results.reduce(
+    (acc, r) => ({
+      todo: acc.todo + (r.todo || 0),
+      ok: acc.ok + (r.ok || 0),
+      fail: acc.fail + (r.fail || 0),
+      heal: acc.heal + (r.heal || 0),
+      healOk: acc.healOk + (r.healOk || 0),
+      healFail: acc.healFail + (r.healFail || 0),
+      skipped: acc.skipped + (r.skipped || 0),
+    }),
+    { todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, skipped: 0 }
+  );
   const summary =
-    `mirror done; new=${todo.length} ok=${ok} fail=${fail} ` +
-    `heal=${toRedispatch.length} healOk=${healOk} healFail=${healFail} skipped=${skipped}`;
+    `mirror done; portals=${portals.length} ` +
+    `new=${totals.todo} ok=${totals.ok} fail=${totals.fail} ` +
+    `heal=${totals.heal} healOk=${totals.healOk} healFail=${totals.healFail} skipped=${totals.skipped}`;
   console.log(`[mirror] ${summary}`);
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     const { appendFile } = await import('node:fs/promises');
-    await appendFile(
-      process.env.GITHUB_STEP_SUMMARY,
-      `### Mirror summary\n- portal: \`${PORTAL_OWNER}/${PORTAL_REPO}\`\n- label: \`${MIRROR_LABEL}\`\n- ${summary}\n`
-    );
+    const lines = [
+      `### Mirror summary`,
+      `- label: \`${MIRROR_LABEL}\``,
+      `- ${summary}`,
+      ``,
+      `| portal | new | ok | fail | heal | healOk | healFail | skipped | error |`,
+      `|---|---:|---:|---:|---:|---:|---:|---:|---|`,
+    ];
+    for (const r of results) {
+      lines.push(
+        `| ${r.portal} | ${r.todo ?? '-'} | ${r.ok ?? '-'} | ${r.fail ?? '-'} | ${r.heal ?? '-'} | ${r.healOk ?? '-'} | ${r.healFail ?? '-'} | ${r.skipped ?? '-'} | ${r.error || ''} |`
+      );
+    }
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   }
 }
 

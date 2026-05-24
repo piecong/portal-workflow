@@ -1,0 +1,84 @@
+// 多 portal 注册表读取层。
+//
+// 唯一权威来源:config/portals.yml(同仓根 config 目录)。
+// 所有需要"我现在在为哪个 portal 干活"的代码都从这里查 — 不要在别处复制 alias
+// 或 atomgit 三元组。新增 portal 改 yml,代码 0 行改动。
+//
+// mirror marker 解析:portal 绑定靠 mirror issue body 里的
+// `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->`(由
+// mirror-accepted-issues.js 写入)反查 portals.yml。这个 marker 格式是长期 contract,
+// 改了会破坏所有历史 mirror issue 的 portal 解析。
+import { promises as fs } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// config/portals.yml 在仓根。lib/portals.js → ../../config/portals.yml
+const PORTALS_YML = path.resolve(__dirname, '..', '..', 'config', 'portals.yml');
+
+let cached = null;
+
+export function loadPortals() {
+  if (cached) return cached;
+  const raw = readFileSync(PORTALS_YML, 'utf8');
+  const parsed = yaml.load(raw);
+  if (!parsed || !Array.isArray(parsed.portals) || parsed.portals.length === 0) {
+    throw new Error(`config/portals.yml: portals 字段缺失或为空`);
+  }
+  for (const p of parsed.portals) {
+    if (!p.alias || !p.atomgit || !p.atomgit.owner || !p.atomgit.repo || !p.atomgit.default_branch) {
+      throw new Error(`config/portals.yml: 条目字段缺失 — ${JSON.stringify(p)}`);
+    }
+  }
+  cached = parsed.portals;
+  return cached;
+}
+
+export function findByAlias(alias) {
+  if (!alias) return null;
+  return loadPortals().find((p) => p.alias === alias) || null;
+}
+
+export function findByAtomgit({ owner, repo }) {
+  if (!owner || !repo) return null;
+  return loadPortals().find(
+    (p) => p.atomgit.owner === owner && p.atomgit.repo === repo
+  ) || null;
+}
+
+// 从 mirror issue body 抽 `<!-- mirror-of: <o>/<r>#<N> -->` 反查 portal。
+// 找不到 marker 或 marker 指向未注册的 atomgit 仓 → 返回 null,调用方决定 fallback。
+export function findByMirrorMarker(issueBody) {
+  const parsed = parseMirrorMarker(issueBody);
+  if (!parsed) return null;
+  return findByAtomgit({ owner: parsed.owner, repo: parsed.repo });
+}
+
+// 抽出 mirror marker 的原始三元组 — 不查表,仅做正则解析。供 mirror 脚本自己用。
+// 正则和 scripts/mirror-accepted-issues.js 写入侧严格对称,改一边必须改另一边。
+export function parseMirrorMarker(body) {
+  if (!body) return null;
+  const m = body.match(/<!--\s*mirror-of:\s*([^/\s]+)\/([^#\s]+)#(\d+)\s*-->/);
+  if (!m) return null;
+  return { owner: m[1], repo: m[2], number: Number(m[3]) };
+}
+
+// 生成 marker 字符串。mirror-accepted-issues.js 写入端也用这个,保证格式一致。
+export function mirrorMarker({ owner, repo, number }) {
+  return `<!-- mirror-of: ${owner}/${repo}#${number} -->`;
+}
+
+// fallback:yml 第一条。用于 marker 解析失败时兜底(老的人工 issue / 测试场景)。
+// 第一条按业务约定放 openeuler,但代码不依赖这点 — 哪条在第一位就是 default。
+export function defaultPortal() {
+  return loadPortals()[0];
+}
+
+// 测试用:清掉进程级 cache。生产代码不应该调。
+export function _resetCacheForTests() {
+  cached = null;
+}
