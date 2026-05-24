@@ -1,14 +1,22 @@
 name: Portal Self-Service (需求/缺陷自动化主链路)
 
-# 触发器:维护者在 issue 下评论 /accept 或 /retry / /retry-<stage>
-# /accept    → 从 stage 1 开始,跑完全 6 个阶段
-# /retry     → 读 state.json,从上次失败的 stage 续跑
-# /retry-design     → 强制从 stage 2 重跑
-# /retry-develop    → 强制从 stage 3 重跑
-# /retry-pr         → 强制从 stage 6 重跑
+# 触发器:
+# 1) issue_comment.created — 维护者在 GitHub mirror issue 下评论 /accept 或 /retry / /retry-<stage>
+#    /accept           → 从 stage 1 开始,跑完整 6 阶段
+#    /retry            → 读 state.json,从上次失败的 stage 续跑
+#    /retry-design     → 强制从 stage 2 重跑
+#    /retry-develop    → 强制从 stage 3 重跑
+#    /retry-pr         → 强制从 stage 6 重跑
+# 2) repository_dispatch(type=mirror-accepted) — atomgit issue 被维护者打 auto-mirror label /
+#    评论 /accept 后,mirror-issues.yml 跑 mirror-accepted-issues.js 自动 dispatch 这个事件,
+#    payload.issue_number 是本仓 mirror issue 编号。等价于一条 /accept 评论。
+#    设计原因:GitHub 规定 GITHUB_TOKEN 产生的事件不再触发其他 workflow,
+#    mirror 脚本若用 /accept 评论触发会被静默丢弃(详见 ADR-0015)。
 on:
   issue_comment:
     types: [created]
+  repository_dispatch:
+    types: [mirror-accepted]
 
 permissions:
   contents: write
@@ -31,23 +39,29 @@ env:
 
 jobs:
   self-service:
-    # 仅 issue 评论 + 不是 PR + 命令是 /accept|/retry
+    # 两种入口:
+    #   - issue_comment: 不是 PR + /accept|/retry 顶格
+    #   - repository_dispatch(mirror-accepted): mirror 脚本派发,默认走 /accept
     if: |
-      !github.event.issue.pull_request &&
+      (github.event_name == 'repository_dispatch' && github.event.action == 'mirror-accepted') ||
       (
-        startsWith(github.event.comment.body, '/accept') ||
-        startsWith(github.event.comment.body, '/retry')
+        github.event_name == 'issue_comment' &&
+        !github.event.issue.pull_request &&
+        (
+          startsWith(github.event.comment.body, '/accept') ||
+          startsWith(github.event.comment.body, '/retry')
+        )
       )
     runs-on: portal-ci-x86
     timeout-minutes: 60
     concurrency:
-      # 同 issue 的多次评论串行,避免并发改 state
-      group: portal-self-service-${{ github.event.issue.number }}
+      # 同 issue 的多次评论 / dispatch 串行,避免并发改 state
+      group: portal-self-service-${{ github.event.issue.number || github.event.client_payload.issue_number }}
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue_number }}
     steps:
       - name: Checkout coordinator repo
         uses: actions/checkout@v4
@@ -62,11 +76,18 @@ jobs:
         id: parse
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           COMMENT_BODY: ${{ github.event.comment.body }}
+          DISPATCH_COMMAND: ${{ github.event.client_payload.command }}
         run: |
           set -euo pipefail
-          # 取首行,去前后空白
-          CMD=$(echo "$COMMENT_BODY" | head -1 | tr -d '\r' | awk '{$1=$1};1')
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            # mirror-accepted dispatch:默认 /accept;允许 payload.command 覆盖给以后扩展
+            CMD="${DISPATCH_COMMAND:-/accept}"
+          else
+            # 取首行,去前后空白
+            CMD=$(echo "$COMMENT_BODY" | head -1 | tr -d '\r' | awk '{$1=$1};1')
+          fi
           echo "command=$CMD" >> $GITHUB_OUTPUT
 
           # 决定 start_stage:
@@ -152,7 +173,7 @@ jobs:
           owner: ${{ env.PORTAL_OWNER }}
           repo: ${{ env.PORTAL_REPO_NAME }}
           default_branch: ${{ env.PORTAL_DEFAULT_BRANCH }}
-          feature_branch: feature/issue-${{ github.event.issue.number }}
+          feature_branch: feature/issue-${{ env.ISSUE_NUMBER }}
 
       - name: '[4/6] 🔄 代码开发 + 评审 — 开始'
         if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)

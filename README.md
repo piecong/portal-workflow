@@ -63,10 +63,11 @@ flowchart TB
 | --- | --- | --- | --- |
 | `issue_comment.created` | `/accept` | portal-self-service.yml | 全 10 步串联跑完 |
 | `issue_comment.created` | `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` | portal-self-service.yml | 从指定 stage 续跑 |
+| `repository_dispatch` (type=mirror-accepted) | 由 mirror-issues.yml 派发(见 §1B,ADR-0015) | portal-self-service.yml | 等价于在 mirror issue 上 /accept |
 | `repository_dispatch` (type=preview-deploy) | 由 stage 6 自动 dispatch | preview-deploy.yml | k8s 部署预览,回评 PR + 协调 issue |
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
-| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / `/accept` 评论,镜像到本仓 + 自动 /accept(见 §1B) |
+| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / `/accept` 评论,镜像到本仓 + dispatch `mirror-accepted`(见 §1B) |
 
 ## 用法
 
@@ -120,10 +121,11 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 
 1. 扫 atomgit 上所有 `auto-mirror` label / 评论 `/accept` 的 open issue
 2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `<!-- mirror-of: ... -->` 去重 marker)
-3. 自动评论 `/accept` 触发主链路(等同于 1.2)
+3. 用 `repository_dispatch`(`type=mirror-accepted`,payload 带 `issue_number`)触发 portal-self-service.yml 主链路,等价于一条 `/accept` 评论
+   - 不用 `/accept` 评论是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow(GitHub 平台规则,详见 ADR-0015)
 4. 在 atomgit 原 issue 回评一条 mirror GitHub 链接
 
-提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014。
+提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014 / ADR-0015。
 
 ### 2. 接纳需求
 

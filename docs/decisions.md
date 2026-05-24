@@ -304,7 +304,7 @@
 - 决定: B
 - 后果:
   - **目录布局**:`$HOME/portal-workflow-data/` 是唯一 runner 持久数据根,portal clone
-    + 所有 issue 工作目录都在它下面,user SSH 排查只需 `cd $HOME/portal-workflow-data`
+    和所有 issue 工作目录都在它下面,user SSH 排查只需 `cd $HOME/portal-workflow-data`
     一处即可。portal clone 目录名去掉 `<owner>-` 前缀,多 owner 部署通过覆盖根目录隔离(
     不是靠目录名前缀)
   - **旧布局自动迁移**:`migrateLegacyCache()` 首次跑到时 `rm -rf $HOME/.cache/portal-workflow/`,
@@ -366,3 +366,65 @@
       就反向通知 atomgit"逻辑,留作下一个 ADR
     - atomgit label 清理(mirror 后改名为 `auto-mirror:processed`)—— GitHub 端 marker
       去重已经够用,暂不引入
+
+## ADR-0015: mirror 触发主链路改用 repository_dispatch(`/accept` 评论被 GITHUB_TOKEN 静默丢弃)
+
+- 日期: 2026-05-24
+- 状态: 已采纳(部分取代 ADR-0014 中"mirror 后自动 /accept"实现细节)
+- 关联: scripts/mirror-accepted-issues.js (mirrorOne dispatchEvent),
+  .github/workflows/portal-self-service.yml (repository_dispatch 入口 + Parse command 兼容),
+  observed run: opensourceways/portal-workflow Actions run 26351482978(skipped)
+- 上下文: ADR-0014 落地后第一次端到端跑(atomgit issue → mirror-issues.yml → mirror issue #3
+  → 自动 `/accept` 评论 → 预期触发 portal-self-service.yml),实际现象:
+  - mirror 脚本用 `GITHUB_TOKEN` 调 `addIssueComment(body='/accept')` 成功,GH issue #3
+    上能看到 `github-actions[bot]` 发的 `/accept` 评论
+  - portal-self-service.yml **完全没有触发**(不是 if 判定失败,是 run 根本不创建)
+  - 真正被创建的 run 26351482978 triggering_actor 是 `opensourceways-bot`(组织 welcome
+    机器人,跟我们无关),它发的"Welcome To opensourceways Community"评论触发了
+    workflow → 评论 body 不以 `/accept` 开头 → job 级 `if:` false → **skipped**
+  - 也就是说我们 mirror 脚本"自动 /accept"那一步**在 GitHub 平台上等于没发生**
+
+  根因是 GitHub Actions 的官方递归保护:**workflow 用内置 `GITHUB_TOKEN` 做的任何动作
+  (评论 issue / push / 改 PR 等)产生的事件,不会再触发任何 workflow**。引用:
+  <https://docs.github.com/en/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow>
+  这是为了防止 workflow 互相 trigger 导致无限循环,行为是平台级别的,client 端无任何提示。
+- 选项:
+  - A. mirror-issues.yml 用 **PAT** 替代 `GITHUB_TOKEN` 发那条 `/accept` 评论
+    - 改动小;但 PAT 绑死个人账号,过期/换人要手动重配 secret,长期维护负担
+  - B. 配 **GitHub App** + `actions/create-github-app-token@v1` 生成 installation token
+    - 最规范;但需要建 App + 安装到 repo + 维护 App 私钥 secret,setup 成本高
+  - C. mirror 脚本**不再发 /accept 评论**,改用 **`repository_dispatch`** 自带的事件类型
+    `mirror-accepted` 触发 portal-self-service.yml,payload 带 `issue_number`
+    - 内置 `GITHUB_TOKEN` 派发 `repository_dispatch` **可以**触发本仓 workflow(平台白名单),
+      绕开整个递归保护问题;不引入额外 secret;触发链路从"评论文本约定"升级为"显式事件契约",
+      更稳更易扩展(以后可在 payload 加 `command` 字段重跑指定 stage)
+    - 代价:portal-self-service.yml 原本只读 `github.event.comment.body` /
+      `github.event.issue.number`,现在要兼容两种 event(if / concurrency / Parse step /
+      feature_branch 引用都要并容)
+- 决定: C
+- 后果:
+  - **mirror 脚本**:`addIssueComment(... '/accept')` 删除,改 `dispatchEvent({
+    event_type: 'mirror-accepted', client_payload: { issue_number, source: 'mirror',
+    atomgit_owner, atomgit_repo, atomgit_issue, reason } })`
+  - **portal-self-service.yml**:
+    - `on:` 加 `repository_dispatch: types: [mirror-accepted]`
+    - job 级 `if:` 用 `github.event_name` 分流:`repository_dispatch && action == 'mirror-accepted'`
+      或 `issue_comment && !pr && /accept|/retry`
+    - `ISSUE_NUMBER` 和 `concurrency.group` 用
+      `github.event.issue.number || github.event.client_payload.issue_number` 兜底
+    - Parse command 步骤按 `EVENT_NAME` 分流:dispatch 默认 `/accept`(允许 payload.command
+      覆盖,给未来 mirror 端按需重跑 stage 留口子)
+    - 凡是 step 内引用 issue 编号一律走 `$ISSUE_NUMBER` env(已设)或 `${{ env.ISSUE_NUMBER }}`,
+      不再直接读 `github.event.issue.number`
+  - **跟 ADR-0014 的关系**:ADR-0014 的"接纳信号 = label + /accept 评论"+"mirror 后回评 atomgit"
+    继续有效;只是"在 GitHub mirror issue 上自动 /accept 触发主链路"这步的实现细节被替换
+    成 `repository_dispatch`。ADR-0014 不撤回,本 ADR 是它的实施修正
+  - **运维新约束**:任何**未来从 workflow 触发其他 workflow**的场景,都要先问自己"我用的
+    token 是不是 `GITHUB_TOKEN`?是的话事件会被丢";要么用 `repository_dispatch`(本仓内
+    本 workflow → 本 workflow,走平台白名单),要么换 PAT/App token(跨仓或需要 PR/push 触发)
+  - **复盘**:本 ADR 的根因(GITHUB_TOKEN 递归保护)在 GitHub 官方文档里就一行字,
+    设计 ADR-0014 时漏看了。以后涉及 workflow 链式触发,先在沙箱里跑通**点火**那一步
+    再设计后续阶段,不要纸面推到底再一次性实施
+  - **未在本 ADR 范围**:mirror issue #3 是当时实验产物,可由维护者手工评论 `/accept`
+    (真实账号发,不是 bot)续跑,或手工 `gh api ... -X POST .../dispatches -f
+    event_type=mirror-accepted -f client_payload[issue_number]=3` 重跑

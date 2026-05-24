@@ -13,7 +13,12 @@ import {
   listIssueComments as atomgitListIssueComments,
   addIssueComment as atomgitAddComment,
 } from './lib/atomgit-api.js';
-import { createIssue, addIssueComment, listOpenIssuesByLabel } from './lib/github-api.js';
+import {
+  createIssue,
+  addIssueComment,
+  listOpenIssuesByLabel,
+  dispatchEvent,
+} from './lib/github-api.js';
 
 const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');
@@ -127,14 +132,23 @@ async function mirrorOne({ atomgitIssue, reason }) {
   });
   console.log(`[mirror] ✓ 创建 GH issue #${created.number} ← atomgit ${key}`);
 
-  // 自动 /accept 触发 portal-self-service.yml 主链路
-  await addIssueComment({
+  // 触发 portal-self-service.yml 主链路。
+  // 注意:不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
+  // 再触发其他 workflow,会被静默丢弃(详见 ADR-0015)。改用 repository_dispatch。
+  await dispatchEvent({
     owner,
     repo,
-    issue_number: created.number,
-    body: '/accept',
+    event_type: 'mirror-accepted',
+    client_payload: {
+      issue_number: created.number,
+      source: 'mirror',
+      atomgit_owner: PORTAL_OWNER,
+      atomgit_repo: PORTAL_REPO,
+      atomgit_issue: atomgitIssue.number,
+      reason,
+    },
   });
-  console.log(`[mirror] ✓ /accept 已评到 GH #${created.number}`);
+  console.log(`[mirror] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
 
   // 回评 atomgit 原 issue。失败不抛 — mirror 主链路已启动,回评只是通知。
   try {
