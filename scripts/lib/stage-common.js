@@ -107,6 +107,19 @@ export async function harvestDecisions({ outputFile, title, issueRef }) {
   return adrs;
 }
 
+// 从 requirement-analyst 输出里抽 `**Change Type**: <type>` marker。
+// 合法值与 conventional commits 一致(也对齐 06-push-pr.js inferCommitType 的输出集);
+// 未命中或值不在白名单 → 返回 null,由 06-push-pr.js 回落到 label / diff 启发式。
+export const VALID_CHANGE_TYPES = ['feat', 'fix', 'docs', 'refactor', 'test', 'chore', 'style', 'perf'];
+
+export function extractChangeType(markdown) {
+  if (!markdown) return null;
+  const m = markdown.match(/\*\*Change Type\*\*:\s*([a-zA-Z]+)/);
+  if (!m) return null;
+  const v = m[1].toLowerCase();
+  return VALID_CHANGE_TYPES.includes(v) ? v : null;
+}
+
 export function tsNow() {
   return new Date().toISOString();
 }

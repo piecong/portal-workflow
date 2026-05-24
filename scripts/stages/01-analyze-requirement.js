@@ -15,6 +15,7 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
+  extractChangeType,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState } from '../lib/work-context.js';
@@ -66,9 +67,19 @@ await commentAgentOutput({
 // 注:agent 输出末尾的 **Decision** 段仅展示在 issue 评论里(供提交者 / reviewer 阅读),
 // 不自动追加到 docs/decisions.md。ADR 只记跨需求长期生效的决策,见 ADR-0013。
 
+// 抽 `**Change Type**:` marker(由 requirement-analyst 强制要求填写)→ 持久化到
+// state.json,stage 6 push-pr 优先用它做 conventional commit / PR title 前缀,
+// 不再从 git diff 反推 feat/fix(diff 启发式无法区分缺陷修复 vs 新功能)。
+const requirementsMd = await fs.readFile(outputFile, 'utf8');
+const changeType = extractChangeType(requirementsMd);
+if (!changeType) {
+  logStage('requirement', '⚠ 未抽到合法 Change Type,stage 6 将回落到 label/diff 启发式');
+}
+
 await writeState(env.issueNumber, {
   stage: 'requirement',
   requirements_file: outputFile,
+  change_type: changeType,
 });
 
 await setStageLabel({

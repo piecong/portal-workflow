@@ -119,8 +119,13 @@ const issue = await getIssue({
 // commit type 推断:
 //   - portal-workflow 是私仓,issue 号 / 协调链接对 portal master reviewer 无意义,不写进 commit message
 //   - feat/fix/docs/test 等类型按真实改动选,不要硬写 feat
-//   - 优先看 issue labels(维护者打的最权威),退而求其次按 diff 文件路径启发式
-const commitType = inferCommitType({ stat, issue });
+//   - 优先级:
+//       1) state.change_type — requirement-analyst 从 issue 语义抽出来的(权威,见 ADR / TODO #15)
+//       2) issue labels — 维护者人工打的(次权威)
+//       3) diff 文件路径启发式 — 兜底
+//   - 之前只走 2/3,fix 缺陷会被默认归成 feat;从 stage 1 引入 change_type 后修掉
+const state = (await readState(env.issueNumber)) || {};
+const commitType = inferCommitType({ stat, issue, changeType: state.change_type });
 const commitMsg = `${commitType}: ${issue.title}`;
 
 const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultBranch: env.portalDefaultBranch });
@@ -145,7 +150,7 @@ await pushToRemote({
 const requirements = (await readFile(env.issueNumber, 'requirements.md')) || '';
 const design = (await readFile(env.issueNumber, 'architecture-design.md')) || '';
 const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
-const stateBuild = (await readState(env.issueNumber)) || {};
+// state 在前面已读(给 inferCommitType 用),build_ok 等字段直接复用同一份
 
 // PR title / body 都不能出现 "portal-workflow" 字样、不能链回协调 issue 的 GitHub URL —
 // portal-workflow 是私仓,AtomGit 这边的 reviewer 没权限点,暴露也无价值。
@@ -163,7 +168,7 @@ const prBody = [
   `<hr>`,
   ``,
   `## 自动化校验`,
-  `- Build smoke: ${stateBuild.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
+  `- Build smoke: ${state.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
   `- 单元测试: ${testStatusLabel(testResults)}`,
 ].join('\n');
 
@@ -306,11 +311,19 @@ function testStatusLabel(text) {
 }
 
 // 推断 commit / PR 的 type 前缀(feat/fix/docs/test/refactor/chore/style/perf)。
-// 顺序:
-//   1) issue labels 上有明确语义的 → 直接用(维护者打的最权威)
-//   2) diff 文件路径全 doc 或全 test → docs / test
-//   3) 默认 feat(fix vs feat 仅靠 diff 不可靠区分;让维护者打 bug label 即可)
-function inferCommitType({ stat, issue }) {
+// 顺序(高 → 低):
+//   1) changeType — requirement-analyst 从 issue 语义抽出来的(权威)
+//      stage 1 把它写到 state.json,这里通过参数透传;命中即返回
+//   2) issue labels — 维护者人工打的(次权威)
+//   3) diff 文件路径全 doc 或全 test → docs / test
+//   4) 默认 feat
+// 历史背景:以前只走 2/3,缺陷修复 issue 没打 label 时被默认归成 feat;
+// TODO #15 从 stage 1 引入 change_type 后,这种误判由 requirement-analyst 在源头消除。
+const VALID = new Set(['feat', 'fix', 'docs', 'refactor', 'test', 'chore', 'style', 'perf']);
+
+function inferCommitType({ stat, issue, changeType }) {
+  if (changeType && VALID.has(changeType)) return changeType;
+
   const labels = (issue.labels || [])
     .map((l) => (typeof l === 'string' ? l : l && l.name) || '')
     .map((s) => s.toLowerCase());

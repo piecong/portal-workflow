@@ -167,15 +167,6 @@
 
 ---
 
-### #15 `inferCommitType` 启发式 fix vs feat 的硬伤
-
-- **现状**:[scripts/stages/06-push-pr.js:321-353](scripts/stages/06-push-pr.js#L321-L353) 评论已经承认"fix vs feat 仅靠 diff 不可靠区分"
-- **症状**:默认 `feat`,所有 bug 修复也变成 `feat: xxx`
-- **建议**:在 [requirement-analyst agent](.github/agents/requirement-analyst.md) 输出 schema 加 `change_type: feat|fix|docs|refactor`,从源头拿到语义,不再从 diff 反推
-- **影响面**:`requirement-analyst.md` 加 schema 段;`06-push-pr.js` 优先读 state 里的 change_type
-
----
-
 ### #16 一些"幽灵"参数和不必要的 fallback
 
 - **现状**:
@@ -215,4 +206,15 @@
 
 ## Done
 
+### #15 `inferCommitType` 启发式 fix vs feat 的硬伤 — 2026-05-25
+
+- **现状**:`06-push-pr.js inferCommitType` 默认 feat,bug 修复也变成 `feat: xxx`
+- **方案**:从源头拿语义。新增 `**Change Type**: <feat|fix|docs|...>` marker 到
+  requirement-analyst 输出,stage 1 抽取写入 `state.change_type`,stage 6
+  `inferCommitType` 以 state.change_type 为 1 优先级(label 次之,diff 启发式兜底)。
+- **改动文件**:
+  - [scripts/lib/stage-common.js](scripts/lib/stage-common.js) 加 `extractChangeType` + `VALID_CHANGE_TYPES`
+  - [.github/agents/requirement-analyst.md](.github/agents/requirement-analyst.md) 加 marker + 取值规则段
+  - [scripts/stages/01-analyze-requirement.js](scripts/stages/01-analyze-requirement.js) 抽取并持久化
+  - [scripts/stages/06-push-pr.js](scripts/stages/06-push-pr.js) `inferCommitType` 加 changeType 参数 + 合并 state 读取
 <!-- 改完一项 → 把该 section 整段移到这里,加完成日期 -->
