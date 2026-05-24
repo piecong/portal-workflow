@@ -43,7 +43,7 @@ const branch = `feature/issue-${env.issueNumber}`;
 //      → 误报 "没有任何 diff" 跳过 PR)
 // 任一情况都走 recoverFeatureBranch:fresh clone(或复用 cache)+ 显式 refspec fetch
 // feature 分支 + checkout。后续 commitAll 的 reset --mixed 把 commit 退回 working tree,
-// cleanWorkflowArtifacts 清 opencode 副产物,重新提单一干净 commit。
+// 重新提单一干净 commit(主流程不做副产物盲清,详见 ADR-0017)。
 const gitDirExists = await fs.access(path.join(portalDir, '.git')).then(() => true).catch(() => false);
 let onFeatureBranch = false;
 if (gitDirExists) {

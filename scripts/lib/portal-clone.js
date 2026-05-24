@@ -251,30 +251,14 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true }) {
   }
 }
 
-// 删掉 opencode / agent 落在 portal 根目录的副产物,避免被 git add -A 带进 commit:
-//   - opencode-prompt-*.txt / opencode-*.log  ← opencode-run.js 的 prompt dump / 日志
-//     (新版已改写到 work/<issue>/,但旧 cache 上残留还得清)
-//   - .claude/                                ← opencode 首次启动会把 ~/.claude/skills 物化到 cwd
-//                                              (上一轮 1239 文件 PR 里 91 个 skill 文件来自这里)
-//   - .geo/                                   ← developer agent 偶尔 freelance,把 vitepress 内容
-//                                              改写成 per-page JSON(geo-develop 风格),portal master
-//                                              .gitignore 没列这俩目录,所以一旦落地就会被 add -A 抓走
-async function cleanWorkflowArtifacts(dir) {
-  try {
-    await runCmd('bash', ['-c', 'rm -rf opencode-prompt-*.txt opencode-*.log .claude .geo'], { cwd: dir });
-  } catch (e) {
-    log(`(cleanWorkflowArtifacts 失败,继续: ${e.message})`);
-  }
-}
-
 export async function commitAll({ dir, message, defaultBranch = 'master', author = 'portal-workflow-bot <bot@portal-workflow.local>' }) {
   const [name, ...rest] = author.split('<');
   const email = (rest.join('<').match(/<([^>]+)>/) || [null, 'bot@portal-workflow.local'])[1];
   const cleanName = name.trim();
 
   // 兜底:若 HEAD 已偏离 origin/<default>(上次 stage 6 已 commit 但 push 后挂掉,/retry-pr 重跑),
-  // 先 reset --mixed 把 commit 撤回(改动留在 working tree),然后清副产物 + 重新 commit + force-push。
-  // 这样既能让 cleanWorkflowArtifacts 生效,也避免把上次的脏 commit 重新 push。
+  // 先 reset --mixed 把 commit 撤回(改动留在 working tree),再重新 commit + force-push,
+  // 避免把上次的脏 commit 重新 push。
   try {
     const headSha = await runCmd('git', ['rev-parse', 'HEAD'], { cwd: dir, captureStdout: true });
     const baseSha = await runCmd('git', ['rev-parse', `origin/${defaultBranch}`], { cwd: dir, captureStdout: true });
@@ -286,7 +270,10 @@ export async function commitAll({ dir, message, defaultBranch = 'master', author
     log(`(HEAD/origin 比对失败,跳过 reset: ${e.message})`);
   }
 
-  await cleanWorkflowArtifacts(dir);
+  // 注:主流程不对 .claude/ / .geo/ / opencode-* 做任何盲清(ADR-0017)。
+  // 这些 path 可能是 developer agent 解决 geo 类需求时合法写的内容,也可能已被合进
+  // portal master,主流程没有判断哪些是脏数据的语义。维护者偶发想清 working tree
+  // 时,直接 SSH 上 runner / 本地 cd 进 portal 仓手动 rm + 起独立 PR。
 
   await runCmd('git', ['-c', `user.name=${cleanName}`, '-c', `user.email=${email}`,
     'add', '-A'], { cwd: dir });

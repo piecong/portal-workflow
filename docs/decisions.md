@@ -267,7 +267,9 @@
 ## ADR-0013: runner-side 数据目录单一权威 + 三层 PR 净化 + 旧布局自动迁移
 
 - 日期: 2026-05-22
-- 状态: 已采纳
+- 状态: 已采纳;**防线 1(cleanWorkflowArtifacts)已被 ADR-0017 取代**(`.claude/.geo/`
+  可能是合法 tracked 在 portal master 上的内容,主流程 `rm -rf` 会把合法文件当 deletion
+  收进 commit;主流程不再做盲清,偶发需要清理由维护者手工 rm)
 - 关联: scripts/lib/work-context.js (DATA_ROOT / PORTAL_CACHE_ROOT / WORK_ROOT),
   scripts/lib/portal-clone.js (migrateLegacyCache / cleanWorkflowArtifacts),
   scripts/lib/opencode-run.js (logDir 参数),
@@ -482,3 +484,62 @@
       15 min 阈值已经够稀疏,先观察再加限流
     - 把 `mirror-self-heal` 这个 source 在 portal-self-service 的失败评论里露出来,
       方便提交者一眼分辨"是 mirror 救回来的还是首次跑的"—— 后续优化
+
+## ADR-0017: 副产物清理从主流程移除,清理动作完全交给维护者
+
+- 日期: 2026-05-24
+- 状态: 已采纳;取代 ADR-0013 防线 1(cleanWorkflowArtifacts)
+- 关联: scripts/lib/portal-clone.js (commitAll 移除 cleanWorkflowArtifacts 调用 + 函数本身),
+  scripts/stages/06-push-pr.js (头部注释更新)
+- 上下文: ADR-0013 防线 1 在 `commitAll` 里 `rm -rf .claude .geo opencode-prompt-*.txt
+  opencode-*.log`,然后再 `git add -A`。其前提假设是"这几个 path 一定是工作流副产物
+  污染,清掉总没错"。但**这个假设是错的**:`.claude/` 和 `.geo/` 是 developer agent
+  解决某些 portal 需求(例如 geo-develop 风格的多语言 per-page JSON、agent skill 复用)
+  时合法可以写、且可能已经被合进 portal master 的目录。
+  当 portal master **本来就有** `.claude/` / `.geo/`(被合并的合法内容)时,清理脚本
+  的盲目 rm 会把"合法 tracked 文件"当成"应清污染",问题链:
+  1. workflow 从 origin/master 检出 feature 分支,working tree 自带这俩目录(合法)
+  2. `cleanWorkflowArtifacts` `rm -rf` 把它们从 working tree 抹掉
+  3. `git add -A` 看到 "tracked 文件不见了" → 全部记成 deletion
+  4. stage 6 commit 多出大量 `delete mode 100644 .claude/...` 行
+  5. 推到 AtomGit 的 PR 把这些"清理操作"当成需求改动的一部分,reviewer 看到一大堆
+     莫名的 delete
+
+  实测:本周一次 run stage 6 commit 出现 **1177 个 `delete mode`** 行,污染 PR diff
+  且**删了 portal master 上的合法文件**。本质问题:防线 1 把"清理副产物"和"判定哪些
+  内容是副产物"两件事混在主流程里做了 —— 后者根本不该由 CI 自动决策,只能由维护者
+  case-by-case 看。
+- 选项:
+  - A. 修 cleanWorkflowArtifacts 让它先 `git check-ignore` / `git ls-files` 区分
+    tracked 与 untracked,只删 untracked → 治标,但还是把"是否该清"的语义判断写死在
+    CI 里,未来 portal 团队把 `.claude/` 加进 master 的 tracked 文件后仍会误判
+  - B. 直接移除主流程的副产物清理。CI 不再假设任何 path 是"必清的污染";维护者偶发
+    需要清(例如某次 issue 跑废了想恢复一个干净 working tree),自己 SSH 上 runner
+    或本地 cd 进 portal 仓手动 rm 即可,不在本仓提供脚本
+  - C. 在 portal 仓里把 `.claude/.geo/` 加进 `.gitignore`,并删掉 master 上的版本
+    —— 这是反向操作:假设这俩目录不该 tracked。但 developer agent 解决 geo 问题时
+    本来就该能写,加 ignore 会让真实改动看不见,不可行
+- 决定: B(纯移除,不提供替代脚本)。曾考虑提供一个独立 CLI 脚本封装清理动作,但维护者
+  指出"维护者真的想清就直接 rm,够了,不必为偶发动作维护一个新脚本"。
+- 后果:
+  - **scripts/lib/portal-clone.js**:删 `cleanWorkflowArtifacts` 函数 + commitAll 里
+    的调用;留 reset --mixed 兜底逻辑不变。`git add -A` 现在严格按 working tree 当前
+    内容 + tracked 状态记差异,跟 origin/master 的对比恢复"只反映 developer agent
+    的真实改动",**不再误删 portal master 的合法文件**
+  - **stage 6 头部注释更新**:之前提到 "cleanWorkflowArtifacts 清 opencode 副产物" 的
+    描述改成 "主流程不做副产物盲清,详见 ADR-0017"
+  - **ADR-0013 防线 1 取代,防线 2/3 含义需修正**:
+    - 防线 2(opencode logDir 隔离 prompt dump / log)仍然有效且必要 —— 这些是真正的
+      CI 工件,不该进 portal cwd
+    - 防线 3 的"单 PR 改动 ~30 文件硬上限"仍然合理(防 LLM freelance 大重构);但其中
+      "developer.md 禁列 `.claude/.geo/.opencode/` 隐藏目录"这一条**应去除** ——
+      developer agent 解决 geo 类需求时合法可以写这些目录,禁掉等于禁了某类需求
+  - **历史 1239 文件 PR 的回溯**:那次 PR 的根因不是"agent 写错地方了",而是 LLM
+    freelance 把现有 vitepress 体系**整个改写**成 per-page JSON。防线 3 的 30 文件
+    上限是针对这个真实问题的;`.claude/.geo/` 是症状不是病因
+  - **不在本 ADR 范围**:
+    - developer.md 中"禁列 `.claude/.geo/.opencode/` 隐藏目录"那一行的修订 —— 单独
+      改 prompt,本 ADR 只提需求方向
+    - 维护者偶发想清 portal working tree 时:SSH 上 self-hosted runner 或本地 cd
+      进 portal clone,直接 `rm -rf <path>` 并视情况起一个独立 chore PR 上 atomgit。
+      本仓不提供封装
