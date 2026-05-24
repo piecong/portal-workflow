@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mirror AtomGit "已接纳" issue 到 GitHub 协调仓 + 自动 /accept (ADR-0014)
+// Mirror AtomGit "已接纳" issue 到 GitHub 协调仓 + 触发主链路 (ADR-0014 / 0015 / 0016)
 //
 // 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
 // 接纳信号(两个都支持):
@@ -7,7 +7,12 @@
 //   - fallback: atomgit issue 任一评论顶格 `/accept`
 // 去重:GitHub mirror issue body 嵌 `<!-- mirror-of: owner/repo#N -->` marker;
 //      新一轮 poll 扫本仓 label=mirror:atomgit 的 open issue 解析 marker,已 mirror 的跳过。
-// 失败容忍:单条 mirror 失败不抛,下一轮继续重试。
+// 触发主链路:用 repository_dispatch(type=mirror-accepted)而不是 /accept 评论 —— GitHub 规定
+//      内置 GITHUB_TOKEN 产生的事件不再触发其他 workflow,/accept 评论会被静默丢弃(ADR-0015)。
+// 自愈:已有 mirror issue 但**没有任何 stage:* 标签 + 非 failed + 创建超过 15 分钟**,认为
+//      上一次 dispatch 没成功落地(可能 portal-self-service 没启动 / 临时 runner 挂),重派
+//      一次 mirror-accepted。详见 needsRedispatch + ADR-0016。
+// 失败容忍:单条 mirror / redispatch 失败不抛,下一轮 cron 继续重试。
 import {
   listIssues,
   listIssueComments as atomgitListIssueComments,
@@ -15,7 +20,6 @@ import {
 } from './lib/atomgit-api.js';
 import {
   createIssue,
-  addIssueComment,
   listOpenIssuesByLabel,
   dispatchEvent,
 } from './lib/github-api.js';
@@ -29,6 +33,11 @@ const PORTAL_REPO = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
 const MIRROR_LABEL = process.env.MIRROR_LABEL || 'auto-mirror';
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
+
+// 自愈阈值:mirror 创建后多久内不重派(避免跟刚 dispatch 出去、还没起步的 run 抢)。
+// stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
+// 给 15 min 缓冲;cron 是 30 min,本次跳过下次还会再判,稳。
+const REDISPATCH_FRESH_THRESHOLD_MS = 15 * 60 * 1000;
 
 function mirrorMarker(atomgitOwner, atomgitRepo, atomgitNumber) {
   return `<!-- mirror-of: ${atomgitOwner}/${atomgitRepo}#${atomgitNumber} -->`;
@@ -46,6 +55,54 @@ function commentMatchesAccept(body) {
   if (!body) return false;
   const firstLine = body.split('\n')[0].trim();
   return firstLine.startsWith('/accept');
+}
+
+function issueLabelNames(issue) {
+  return (issue.labels || [])
+    .map((l) => (typeof l === 'string' ? l : l && l.name))
+    .filter(Boolean);
+}
+
+// 已有 mirror issue 是否需要"自愈"重派 mirror-accepted dispatch。
+// 决策树(详见 ADR-0016):
+//   - 有任意 stage:* label  → 主链路至少跑到了 stage 1,不重派
+//   - 有 failed label       → 用户在 /retry 流程里,不重派(避免抢 retry)
+//   - 创建 < FRESH 阈值     → 上一轮 cron 刚 dispatch,等下一轮再看,不重派
+//   - 其它                  → 卡住了(dispatch 丢了 / workflow 没启动 / 配置漏了),重派
+function needsRedispatch(mirrorIssue) {
+  const names = issueLabelNames(mirrorIssue);
+  if (names.some((n) => n.startsWith('stage:'))) return { redispatch: false, reason: 'has stage:* label' };
+  if (names.includes('failed')) return { redispatch: false, reason: 'has failed label (manual /retry)' };
+  const createdAt = mirrorIssue.created_at ? new Date(mirrorIssue.created_at).getTime() : 0;
+  if (createdAt && Date.now() - createdAt < REDISPATCH_FRESH_THRESHOLD_MS) {
+    return { redispatch: false, reason: 'fresh mirror (< 15min)' };
+  }
+  return { redispatch: true, reason: 'no stage label and not fresh' };
+}
+
+async function redispatchExisting(mirrorIssue, atomgitRef) {
+  if (DRY_RUN) {
+    console.log(
+      `[mirror][DRY] would re-dispatch mirror-accepted for GH #${mirrorIssue.number} (← atomgit ${atomgitRef})`
+    );
+    return;
+  }
+  await dispatchEvent({
+    owner,
+    repo,
+    event_type: 'mirror-accepted',
+    client_payload: {
+      issue_number: mirrorIssue.number,
+      source: 'mirror-self-heal',
+      atomgit_owner: PORTAL_OWNER,
+      atomgit_repo: PORTAL_REPO,
+      atomgit_issue: atomgitRef.number,
+      reason: 'no stage label observed, redispatching',
+    },
+  });
+  console.log(
+    `[mirror] ↻ redispatch(mirror-accepted) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+  );
 }
 
 async function loadExistingMirrors() {
@@ -177,15 +234,31 @@ async function main() {
   const candidates = await collectAccepted();
   console.log(`[mirror] atomgit 已接纳候选: ${candidates.length}`);
 
-  const todo = candidates.filter(({ issue }) => {
+  const todo = [];
+  const toRedispatch = []; // 已有 mirror 但卡住的(无 stage 标签 + 非 failed + 非 fresh)
+  for (const { issue, reason } of candidates) {
     const key = `${PORTAL_OWNER}/${PORTAL_REPO}#${issue.number}`;
-    if (existing.has(key)) {
-      console.log(`[mirror] · ${key} 已有 GH mirror #${existing.get(key).number},跳过`);
-      return false;
+    const existed = existing.get(key);
+    if (!existed) {
+      todo.push({ issue, reason });
+      continue;
     }
-    return true;
-  });
-  console.log(`[mirror] 新增待 mirror: ${todo.length}`);
+    const verdict = needsRedispatch(existed);
+    if (verdict.redispatch) {
+      console.log(
+        `[mirror] · ${key} 已有 GH mirror #${existed.number},但 ${verdict.reason} → 自愈重派`
+      );
+      toRedispatch.push({
+        mirrorIssue: existed,
+        atomgitRef: { owner: PORTAL_OWNER, repo: PORTAL_REPO, number: issue.number },
+      });
+    } else {
+      console.log(
+        `[mirror] · ${key} 已有 GH mirror #${existed.number},${verdict.reason},跳过`
+      );
+    }
+  }
+  console.log(`[mirror] 新增待 mirror: ${todo.length}  自愈待重派: ${toRedispatch.length}`);
 
   let ok = 0;
   let fail = 0;
@@ -199,7 +272,24 @@ async function main() {
     }
   }
 
-  const summary = `mirror done; new=${todo.length} ok=${ok} fail=${fail} skipped=${candidates.length - todo.length}`;
+  let healOk = 0;
+  let healFail = 0;
+  for (const { mirrorIssue, atomgitRef } of toRedispatch) {
+    try {
+      await redispatchExisting(mirrorIssue, atomgitRef);
+      healOk++;
+    } catch (e) {
+      console.error(
+        `[mirror] ✗ 自愈重派 GH #${mirrorIssue.number} 失败: ${e.message}`
+      );
+      healFail++;
+    }
+  }
+
+  const skipped = candidates.length - todo.length - toRedispatch.length;
+  const summary =
+    `mirror done; new=${todo.length} ok=${ok} fail=${fail} ` +
+    `heal=${toRedispatch.length} healOk=${healOk} healFail=${healFail} skipped=${skipped}`;
   console.log(`[mirror] ${summary}`);
 
   if (process.env.GITHUB_STEP_SUMMARY) {

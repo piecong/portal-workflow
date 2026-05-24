@@ -428,3 +428,57 @@
   - **未在本 ADR 范围**:mirror issue #3 是当时实验产物,可由维护者手工评论 `/accept`
     (真实账号发,不是 bot)续跑,或手工 `gh api ... -X POST .../dispatches -f
     event_type=mirror-accepted -f client_payload[issue_number]=3` 重跑
+    (这条已在 ADR-0016 通过自愈机制覆盖)
+
+## ADR-0016: mirror 脚本自愈:已有 mirror 但卡住时自动重派 dispatch
+
+- 日期: 2026-05-24
+- 状态: 已采纳
+- 关联: scripts/mirror-accepted-issues.js (needsRedispatch / redispatchExisting),
+  observed run 26353974025 (实验产物 #3 卡住,人工补救)
+- 上下文: ADR-0015 把"mirror 后触发主链路"从 `/accept` 评论改成 `repository_dispatch` 之后,
+  端到端走第一次时遇到一个新边界:**mirror issue 已经存在但主链路从来没启动过**。
+  实验产物 issue #3 就是这种情况 —— 它是用旧的 `/accept` 评论实现版本创建的,评论被
+  GITHUB_TOKEN 规则丢弃,portal-self-service 没跑。下一轮 cron 进来时,mirror 脚本只看到
+  "有 marker = 已 mirror = 跳过",并不知道主链路其实**根本没启动**。
+  类似情况未来也会出现:
+  - dispatch 接口偶发 5xx 没重派成功
+  - portal-self-service.yml 改坏被 yml lint 拒绝 → run 不创建
+  - self-hosted runner 临时下线 / 标签错配,run 排队后 timeout
+  - 或人工 `gh api ... dispatches` 救援漏跑某条
+  共同表现:GH mirror issue 存在 + 没有任何 `stage:*` 标签 + 没有 `failed` 标签(failed 是
+  跑过但失败,跟"从没跑"是两件事)。需要 mirror 脚本自己识别并补一发 dispatch。
+- 选项:
+  - A. 不做自愈:卡住的 mirror 永远要人工干预(写命令 / 评论 /retry),透明度高
+    但每次都得维护者出手,违反 ADR-0014 "提交者全程在 atomgit" 的设计意图
+  - B. 自愈但激进:任何已存在 mirror 只要 candidate 还在 atomgit 端命中,就 redispatch
+    → 每 30 min 都会派一次,跟正在跑的 60min job concurrency 排队,白白吃 LLM 额度
+  - C. 自愈但保守:仅当 mirror **没有任何 stage:* label + 没有 failed label + 创建超过
+    15 分钟** 才 redispatch
+- 决定: C
+- 后果:
+  - **三层守门**(needsRedispatch 函数内):
+    1. 有任意 `stage:*` label → 主链路至少跑到了 stage 1 setStageLabel 那一行,不重派
+       (重派要么排队浪费 LLM,要么干扰正在跑的状态)
+    2. 有 `failed` label → 用户在 /retry 流程里,自愈不能跟 retry 抢
+    3. mirror issue 创建 < 15 min → 上一轮 cron 刚 dispatch,stage 1 setStageLabel 还没
+       落到 GH(实测 dispatch → stage label 之间 30-60s,留 15 min 缓冲);本轮跳过,
+       下轮 cron(30 min 后)若仍无 stage label 再补
+  - **redispatch payload 标记 source: 'mirror-self-heal'**,跟首次 `source: 'mirror'`
+    区分,方便后续 portal-self-service.yml 在 Parse step / failure summary 里识别
+    (本期未消费,留作 telemetry)
+  - **redispatch 不重建 issue / 不再回评 atomgit**:只补一发 dispatchEvent,语义干净;
+    回评只在"首次 mirror"那一刻发(已在 atomgit 原 issue 上能看到 GH mirror 链接)
+  - **不依赖 workflow run API 做判定**:本来可以查 `actions/runs?event=repository_dispatch`
+    交叉验证有没有 run 跑过,但那个 API 量大、分页烦、依赖 token 范围。"看 issue 上有没有
+    stage:* label"是更可靠的、与主链路同处一个数据源的信号
+  - **30 min cron + 15 min 阈值的搭配**:正常路径下(dispatch 几秒后开始跑,30-60s 落
+    stage 1 label),阈值生效前主链路已经标记,自愈不会误触发。只有真正卡住超过 15 min
+    的 mirror 才会被救一次,且每 30 min cron 周期最多救一次
+  - **干跑(MIRROR_DRY_RUN=1)同样支持**:redispatchExisting 也尊重 DRY_RUN,只 log
+    不实际调 dispatch,方便排查"哪些 mirror 会被自愈"
+  - **不在本 ADR 范围**:
+    - 自愈次数上限 / 退避(同一 mirror 被多次自愈仍不跑,N 次后告警)—— 30 min 一次 +
+      15 min 阈值已经够稀疏,先观察再加限流
+    - 把 `mirror-self-heal` 这个 source 在 portal-self-service 的失败评论里露出来,
+      方便提交者一眼分辨"是 mirror 救回来的还是首次跑的"—— 后续优化

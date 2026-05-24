@@ -124,8 +124,9 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 3. 用 `repository_dispatch`(`type=mirror-accepted`,payload 带 `issue_number`)触发 portal-self-service.yml 主链路,等价于一条 `/accept` 评论
    - 不用 `/accept` 评论是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow(GitHub 平台规则,详见 ADR-0015)
 4. 在 atomgit 原 issue 回评一条 mirror GitHub 链接
+5. **自愈**:若本仓已有 mirror issue 但**没有任何 `stage:*` 标签 + 不是 `failed` + 创建超过 15 分钟**(说明上一轮 dispatch 没成功落地),自动补一发 `mirror-accepted` dispatch。详见 ADR-0016
 
-提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014 / ADR-0015。
+提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014 / ADR-0015 / ADR-0016。
 
 ### 2. 接纳需求
 
