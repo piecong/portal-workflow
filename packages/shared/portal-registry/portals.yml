@@ -28,7 +28,7 @@ portals:
   - alias: openeuler
     display_name: openEuler 社区官网
     atomgit:
-      owner: openeuler
+      owner: gzbang
       repo: openEuler-portal
       default_branch: master
     website_url: https://www.openeuler.org/
