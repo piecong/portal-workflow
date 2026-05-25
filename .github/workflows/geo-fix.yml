@@ -220,8 +220,10 @@ jobs:
               > "$ISSUES_FILE"
 
             # single 模式:用 jq filter 到目标 issue
+            # AtomGit API 把 issue.number 返回成字符串("3" 而非 3),所以 jq 用 --arg + tostring
+            # 做字符串比较,不能用 --argjson(会拿到 int 3,跟 string "3" 严格类型比较失败)
             if [ "$MODE" = "single" ] && [ -n "$ONLY_ISSUE" ]; then
-              jq --argjson n "$ONLY_ISSUE" '.issues |= map(select(.number == $n))' \
+              jq --arg n "$ONLY_ISSUE" '.issues |= map(select((.number | tostring) == $n))' \
                 "$ISSUES_FILE" > "$ISSUES_FILE.tmp"
               mv "$ISSUES_FILE.tmp" "$ISSUES_FILE"
             fi
