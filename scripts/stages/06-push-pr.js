@@ -358,9 +358,11 @@ function testStatusLabel(text) {
 //   4) 默认 feat
 // 历史背景:以前只走 2/3,缺陷修复 issue 没打 label 时被默认归成 feat;
 // TODO #15 从 stage 1 引入 change_type 后,这种误判由 requirement-analyst 在源头消除。
-const VALID = new Set(['feat', 'fix', 'docs', 'refactor', 'test', 'chore', 'style', 'perf']);
-
 function inferCommitType({ stat, issue, changeType }) {
+  // 内联 set:之前在模块底部用 `const VALID = new Set(...)` 声明 + 顶部第 134 行的
+  // `inferCommitType(...)` 调用,top-level 顺序执行进 TDZ → ReferenceError。
+  // 函数局部声明就没这个坑(且 inferCommitType 只在这里调用一次,作用域一致更直观)。
+  const VALID = new Set(['feat', 'fix', 'docs', 'refactor', 'test', 'chore', 'style', 'perf']);
   if (changeType && VALID.has(changeType)) return changeType;
 
   const labels = (issue.labels || [])
