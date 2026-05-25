@@ -118,7 +118,7 @@ flowchart TB
 | `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit issue 评论,白名单账号顶格 `/accept` → dispatch `mirror-accepted`;`/accept-geo` → dispatch `geo-fix-requested`(命令本身是路由权威,见 §1B / ADR-0024) |
 | `repository_dispatch` (type=geo-fix-requested) | mirror 派发(`/accept-geo` 评论) | geo-fix.yml | 跑 SEO/GEO 修复 2 agent 链路(scan → build-tasks → execute-fix → comment) |
 | `issue_comment.created` + `kind:geo` label | `/accept-geo` / `/retry-geo` | geo-fix.yml | 单 issue 重跑 GEO 修复(从 mirror marker 反解 atomgit ref) |
-| `schedule` (cron 4h, :41) | - | geo-fix.yml | 兜底扫所有 portal 的 `[GEO]` open issue(标题前缀仅作扫窗过滤,不参与路由) |
+| `workflow_dispatch`(不传 owner/repo) | - | geo-fix.yml | 全量兜底:扫所有 portal 的 `[GEO]` open issue(标题前缀仅作扫窗过滤,不参与路由) |
 
 ## 用法
 

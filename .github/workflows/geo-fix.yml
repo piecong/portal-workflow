@@ -11,11 +11,8 @@ run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inp
 #   - issue_comment 上 `/accept-geo` | `/retry-geo`:GH-side fallback,仅当 issue 带
 #       kind:geo label 时跑。从 mirror 协调 issue body 反解
 #       <!-- mirror-of: <owner>/<repo>#<N> --> marker 拿到 atomgit ref。
-#   - schedule:每 4 小时一次扫所有注册 portal 的 [GEO] 开放 issue 兜底
-#       (atomgit 没 webhook,新 issue 必须 mirror cron 才进来;这里多兜一层防 mirror 漏掉)。
-#       注意:scan-geo-issues.js 仍用 `[GEO]` 标题前缀过滤,这是社区**软约定**(肉眼可见
-#       的视觉信号),不参与主路径路由(主路径走 /accept-geo 评论命令,ADR-0024)。
-#   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo
+#   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo;不传 owner/repo 即
+#       走 all-portals 兜底(等价于以前的 cron 全量扫,需要时手动跑一次即可)。
 #
 # 设计上等价于老 geo-fix 仓的 geo-auto-fix.yml,但:
 #   1) 跟 portal-self-service 共 runner(portal-ci-x86,monorepo Step 3)
@@ -29,9 +26,6 @@ on:
     types: [geo-fix-requested]
   issue_comment:
     types: [created]
-  schedule:
-    # 偏 :41 分,避开 mirror :23/:53 + poll-pr :17
-    - cron: '41 */4 * * *'
   workflow_dispatch:
     inputs:
       atomgit_owner:
@@ -53,7 +47,7 @@ on:
 
 concurrency:
   # 同一 atomgit 仓的 GEO 修复串行,避免并发 push 同分支冲突。
-  # repository_dispatch / issue_comment 走 atomgit_owner+repo;cron / 手动跑全部走固定 group。
+  # repository_dispatch / issue_comment 走 atomgit_owner+repo;workflow_dispatch 跑全部走固定 group。
   group: >
     geo-fix-${{
       github.event.client_payload.atomgit_owner ||
@@ -84,10 +78,9 @@ jobs:
     #   - issue_comment → 必须 kind:geo + 命令是 geo 路径(/accept-geo / /retry-geo),排除 PR
     #     ADR-0024:geo 路径的 GH-side fallback 命令显式带 `-geo` 后缀,
     #     避免 startsWith('/accept') 跨路径误命中(portal-self-service.yml 也排除了它)
-    #   - schedule / workflow_dispatch → 无条件跑
+    #   - workflow_dispatch → 无条件跑(手动兜底)
     if: >-
       github.event_name == 'repository_dispatch' ||
-      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request == null &&
@@ -151,11 +144,9 @@ jobs:
               ISSUE=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/[^#]+#([0-9]+) -->/\1/')
               GH_MIRROR="$GH_ISSUE" ;;
             workflow_dispatch)
+              # owner/repo/issue 留空 → 下游走 portal registry 全量循环(all-portals 模式)
+              # 此路径没有 GH 协调 issue,GH_MIRROR 保持空 → 下游 stage-comment / progress-board 自动 no-op
               OWNER="$IN_OWNER"; REPO="$IN_REPO"; ISSUE="$IN_ISSUE" ;;
-            schedule)
-              # cron 兜底:owner/repo 留空,下游 step 走 portal registry 循环
-              # cron 路径没有 GH 协调 issue(mirror 是另一个 workflow 异步建的),GH_MIRROR 保持空 → 下游 stage-comment 自动 no-op
-              ;;
           esac
           echo "owner=$OWNER" >> $GITHUB_OUTPUT
           echo "repo=$REPO" >> $GITHUB_OUTPUT
@@ -206,7 +197,7 @@ jobs:
           cat "${{ steps.prepare.outputs.run_dir }}/portals.json"
 
       # 进度板:仿 self-service,在 GH 协调 mirror issue 上贴一条可持续 update 的 4 步进度评论
-      # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(cron / portal-all /
+      # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(portal-all /
       # all-portals 模式天然跳过,不需要 if guard 复述)。
       - name: Init geo progress board
         if: github.event.inputs.dry_run != 'true'
@@ -301,7 +292,7 @@ jobs:
                 > "$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json"
 
               # 仅 single 模式 + 有 GH mirror 才发 scan-done 阶段评论(打 stage:geo-scanned label):
-              # portal-all/all-portals(cron / workflow_dispatch 全量)下 GH_MIRROR_ISSUE 为空,
+              # portal-all/all-portals(workflow_dispatch 全量)下 GH_MIRROR_ISSUE 为空,
               # helper 自身也会 no-op
               if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
                 STAGE_BODY=$(printf '## 🔍 GEO 扫描完成\n\n- 目标:atomgit `%s/%s#%s`\n- 标题:%s\n- 待修复问题:%s 个\n- AtomGit issue:%s\n\n下一步:agent 自动修复。运行日志:%s' \
@@ -382,7 +373,7 @@ jobs:
 
       - name: Comment failure summary
         # 任一前序 step 抛出 → 把 GH 协调 issue 切到 stage:geo-failed 并发评论 + 进度板对应步标 ❌。
-        # 只在有 GH mirror 时跑(cron / 全量 dispatch 没 mirror 可评)。
+        # 只在有 GH mirror 时跑(全量 workflow_dispatch 没 mirror 可评)。
         # 用 comment-geo-stage.js 而不是 gh CLI:统一通过 self-service github-api.js 走,
         # setStageLabel + addIssueComment 原子化(helper 自己永远 exit 0,不会再级联失败)。
         # `mark --stage=current` 读 board.json 的 current 字段反解最后 in_progress 的步;
