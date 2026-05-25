@@ -1,0 +1,13 @@
+# geo-fix 进度板步骤定义(对应 .github/workflows/geo-fix.yml 单 issue 模式 4 步)
+# 只放 id + label_zh — geo 的 stage:* label 是终态(pr-created/no-changes/failed/...),
+# 不是线性进展,跟"步 1/2/3/4 在跑"不重叠,所以这里**不**配 stage_label。
+# stage label 仍由 comment-geo-stage.js / comment-geo-result.js 按运行结果打。
+stages:
+  - id: parse
+    label_zh: 解析 GEO 问题
+  - id: build_tasks
+    label_zh: 构建修复任务
+  - id: execute
+    label_zh: agent 自动修复 + critic 校验
+  - id: report
+    label_zh: 结果回评

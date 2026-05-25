@@ -205,6 +205,24 @@ jobs:
           echo "--- target portals ---"
           cat "${{ steps.prepare.outputs.run_dir }}/portals.json"
 
+      # 进度板:仿 self-service,在 GH 协调 mirror issue 上贴一条可持续 update 的 4 步进度评论
+      # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(cron / portal-all /
+      # all-portals 模式天然跳过,不需要 if guard 复述)。
+      - name: Init geo progress board
+        if: github.event.inputs.dry_run != 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # /accept-geo 是主路径触发命令;/retry-geo 路径同样初始化一条新板(旧的就成历史评论)。
+          # helper 自身永远 exit 0(失败仅 stderr log),不会阻断后续 step。
+          node scripts/lib/geo-progress-board.js init \
+            --run-url="$RUN_URL" \
+            --command=/accept-geo
+
       - name: Scan + fix each portal
         if: github.event.inputs.dry_run != 'true'
         shell: bash
@@ -213,8 +231,9 @@ jobs:
           MODE: ${{ steps.target.outputs.mode }}
           ONLY_ISSUE: ${{ steps.target.outputs.issue }}
           # GH 协调仓 mirror issue 号(仅 single 模式下有值),下面 export 成 GH_MIRROR_ISSUE
-          # 透传给 comment-geo-stage.js / comment-geo-result.js,用于 self-service 风格的 stage label + 阶段评论。
-          # 空值时所有下游 GH 评论 helper 自动 no-op。
+          # 透传给 comment-geo-stage.js / comment-geo-result.js / geo-progress-board.js
+          # (self-service 风格的 stage label + 阶段评论 + 进度板)。
+          # 空值时所有下游 GH 评论 helper 自动 no-op,portal-all / all-portals 模式不需要 if guard。
           GH_MIRROR: ${{ steps.target.outputs.gh_mirror }}
         run: |
           set -euo pipefail
@@ -236,6 +255,13 @@ jobs:
             echo "[geo-fix] scanning $OWNER/$REPO (alias=$ALIAS mode=$MODE)"
             echo "================================================"
 
+            # ─── 步 1:解析 GEO 问题(scan + jq filter 到目标 issue)
+            node scripts/lib/geo-progress-board.js mark --stage=1 --state=in_progress || true
+            if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
+              gh issue comment "$GH_MIRROR_ISSUE" --repo "$GITHUB_REPOSITORY" --body \
+                $'🔄 **[1/4] 解析 GEO 问题** 进行中…\n\n- 实时日志: '"$RUN_URL" || true
+            fi
+
             # scan: 列 atomgit 全部 [GEO] open issue + checkIssueSkipStatus 过滤
             node scripts/scan-geo-issues.js \
               --owner="$OWNER" \
@@ -255,6 +281,10 @@ jobs:
             COMMUNITY=$(jq -r '.community' "$ISSUES_FILE")
             echo "[geo-fix] $OWNER/$REPO → $ISSUE_COUNT issue 待处理(community=$COMMUNITY)"
 
+            # 步 1 完成:scan + filter 都成功。若 ISSUE_COUNT=0,后面 continue 跳到下一个 portal,
+            # 板上 1 ✅ 其它 ⬜(在 single 模式下就是"目标 issue 已被 skip / 已 close"状态)
+            node scripts/lib/geo-progress-board.js mark --stage=1 --state=done || true
+
             if [ "$ISSUE_COUNT" -eq 0 ]; then
               continue
             fi
@@ -270,8 +300,9 @@ jobs:
               echo "$ISSUE" | jq -c --arg c "$COMMUNITY" '. + {community: $c}' \
                 > "$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json"
 
-              # 仅 single 模式 + 有 GH mirror 才发 scan-done 阶段评论:portal-all/all-portals
-              # (cron / workflow_dispatch 全量)下 GH_MIRROR_ISSUE 为空,helper 自身也会 no-op
+              # 仅 single 模式 + 有 GH mirror 才发 scan-done 阶段评论(打 stage:geo-scanned label):
+              # portal-all/all-portals(cron / workflow_dispatch 全量)下 GH_MIRROR_ISSUE 为空,
+              # helper 自身也会 no-op
               if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
                 STAGE_BODY=$(printf '## 🔍 GEO 扫描完成\n\n- 目标:atomgit `%s/%s#%s`\n- 标题:%s\n- 待修复问题:%s 个\n- AtomGit issue:%s\n\n下一步:agent 自动修复。运行日志:%s' \
                   "$OWNER" "$REPO" "$NUM" "$TITLE" "$PROBLEM_COUNT" "$URL" "$RUN_URL") \
@@ -279,16 +310,56 @@ jobs:
                   node scripts/comment-geo-stage.js || true
               fi
 
-              if node scripts/build-fix-tasks.js --input="$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json" \
-                | node scripts/execute-fix-runs.js \
-                | tee "$RUN_DIR/result-${SAFE_KEY}-${NUM}.json" \
-                | node scripts/comment-geo-result.js --owner="$OWNER" --repo="$REPO"; then
-                echo "[geo-fix] <<< $OWNER/$REPO#$NUM done"
-                TOTAL_PROCESSED=$((TOTAL_PROCESSED + 1))
-              else
-                echo "::warning::[geo-fix] $OWNER/$REPO#$NUM 处理失败,继续下一条"
-                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+              TASKS_FILE="$RUN_DIR/tasks-${SAFE_KEY}-${NUM}.json"
+              RESULT_FILE="$RUN_DIR/result-${SAFE_KEY}-${NUM}.json"
+
+              # ─── 步 2:构建修复任务(原来是 unix pipe 的第一段,拆成独立调用 + 中间文件中转)
+              node scripts/lib/geo-progress-board.js mark --stage=2 --state=in_progress || true
+              if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
+                gh issue comment "$GH_MIRROR_ISSUE" --repo "$GITHUB_REPOSITORY" --body \
+                  $'🔄 **[2/4] 构建修复任务** 进行中…\n\n- 实时日志: '"$RUN_URL" || true
               fi
+              if ! node scripts/build-fix-tasks.js \
+                   --input="$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json" \
+                   > "$TASKS_FILE"; then
+                echo "::warning::[geo-fix] $OWNER/$REPO#$NUM build-fix-tasks 失败"
+                node scripts/lib/geo-progress-board.js mark --stage=2 --state=failed || true
+                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+                continue
+              fi
+              node scripts/lib/geo-progress-board.js mark --stage=2 --state=done || true
+
+              # ─── 步 3:agent fix + critic + push(execute-fix-runs);最长一步(10-30 min)
+              node scripts/lib/geo-progress-board.js mark --stage=3 --state=in_progress || true
+              if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
+                gh issue comment "$GH_MIRROR_ISSUE" --repo "$GITHUB_REPOSITORY" --body \
+                  $'🔄 **[3/4] agent 自动修复 + critic 校验** 进行中…\n\n- 这步通常 10–30 分钟,无回响请看实时日志\n- 实时日志: '"$RUN_URL" || true
+              fi
+              if ! node scripts/execute-fix-runs.js --input="$TASKS_FILE" > "$RESULT_FILE"; then
+                echo "::warning::[geo-fix] $OWNER/$REPO#$NUM execute-fix-runs 失败"
+                node scripts/lib/geo-progress-board.js mark --stage=3 --state=failed || true
+                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+                continue
+              fi
+              node scripts/lib/geo-progress-board.js mark --stage=3 --state=done || true
+
+              # ─── 步 4:结果回评 atomgit issue + 设终态 stage label(comment-geo-result.js 内部做)
+              node scripts/lib/geo-progress-board.js mark --stage=4 --state=in_progress || true
+              if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
+                gh issue comment "$GH_MIRROR_ISSUE" --repo "$GITHUB_REPOSITORY" --body \
+                  $'🔄 **[4/4] 结果回评** 进行中…\n\n- 实时日志: '"$RUN_URL" || true
+              fi
+              if ! node scripts/comment-geo-result.js \
+                   --input="$RESULT_FILE" --owner="$OWNER" --repo="$REPO"; then
+                echo "::warning::[geo-fix] $OWNER/$REPO#$NUM comment-geo-result 失败"
+                node scripts/lib/geo-progress-board.js mark --stage=4 --state=failed || true
+                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+                continue
+              fi
+              node scripts/lib/geo-progress-board.js mark --stage=4 --state=done || true
+
+              echo "[geo-fix] <<< $OWNER/$REPO#$NUM done"
+              TOTAL_PROCESSED=$((TOTAL_PROCESSED + 1))
             done
           done
 
@@ -310,10 +381,12 @@ jobs:
           done
 
       - name: Comment failure summary
-        # 任一前序 step 抛出 → 把 GH 协调 issue 切到 stage:geo-failed 并发评论。
+        # 任一前序 step 抛出 → 把 GH 协调 issue 切到 stage:geo-failed 并发评论 + 进度板对应步标 ❌。
         # 只在有 GH mirror 时跑(cron / 全量 dispatch 没 mirror 可评)。
         # 用 comment-geo-stage.js 而不是 gh CLI:统一通过 self-service github-api.js 走,
-        # setStageLabel + addIssueComment 原子化(helper 自己永远 exit 0,不会再级联失败)
+        # setStageLabel + addIssueComment 原子化(helper 自己永远 exit 0,不会再级联失败)。
+        # `mark --stage=current` 读 board.json 的 current 字段反解最后 in_progress 的步;
+        # board / current 缺失 → helper 自身 no-op,不会再二次失败。
         if: failure() && steps.target.outputs.gh_mirror != ''
         shell: bash
         env:
@@ -324,3 +397,4 @@ jobs:
           RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           STAGE_BODY=$(printf '## ❌ GEO 修复 workflow 失败\n\n请查看运行日志:%s\n\n可在本 issue 评论 `/retry` 重新触发。' "$RUN_URL") \
             node scripts/comment-geo-stage.js || true
+          node scripts/lib/geo-progress-board.js mark --stage=current --state=failed || true
