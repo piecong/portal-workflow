@@ -93,4 +93,4 @@
   目录与栈由下游 architect 进仓后(`ls` + 看 `package.json` / `*.config.{ts,js}` /
   `pnpm-workspace.yaml`)确认。本文档"影响范围"段写到目录层级即可,文件级路径让 architect 决定
 - 文档要简短(≤ 60 行),提交者能在 issue 评论里一眼读完
-- 末尾**必须**有 `**Decision**: ...` 段(单行,放在文末,会被 decision-log 自动抽取追加到 ADR)
+- 末尾**必须**有 `**Decision**: ...` 段(单行,放在文末,在 issue 评论里展示给提交者 / reviewer)

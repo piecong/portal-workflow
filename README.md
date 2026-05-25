@@ -242,7 +242,7 @@ GitHub。维护者评估后,在 atomgit 那条 issue 上做以下**任一**动�
 | code-reviewer | `.github/agents/code-reviewer.md` | 评 git diff 是否符合设计 | ✅ |
 | tester | `.github/agents/tester.md` | 补 vitest 用例 + 跑测 | - |
 
-每个 agent 的输出末尾会有 `**Decision**: ...` 段,被 [scripts/lib/decision-log.js](scripts/lib/decision-log.js) 自动捕获并追加到 [docs/decisions.md](docs/decisions.md) ADR 编号制,可追溯。
+每个 agent 输出末尾的 `**Decision**: ...` 段仅在 issue 评论里展示给提交者 / reviewer 阅读,**不自动追加到 [docs/decisions.md](docs/decisions.md)**(ADR-0013)。ADR 是跨需求长期生效的架构决策,由维护者人工写入。
 
 ## 仓库结构
 
@@ -267,7 +267,6 @@ portal-workflow/
 │   │   ├── work-context.js              /tmp 工作目录 + state.json
 │   │   ├── opencode-run.js              opencode 调用 + 超时 + log
 │   │   ├── review-verdict.js            评审循环 + verdict marker 解析
-│   │   ├── decision-log.js              ADR 追加 + Decision 抽取
 │   │   ├── stage-common.js              stage 脚本通用工具
 │   │   ├── kubectl.js                   k8s 子进程 (移植自 openEuler-portal-mirror)
 │   │   ├── render.js                    ${...} 模板渲染
@@ -349,8 +348,6 @@ GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js
 ## 架构决策 (ADR)
 
 完整 ADR 在 [docs/decisions.md](docs/decisions.md)。所有架构 / 流程变更以 ADR 形式追溯,README 只描述**当前状态**,不解释"为什么"。
-
-agent 在执行中产生的关键技术决策会被 `**Decision**: ...` 段自动捕获并追加到 ADR,issue 评论里也有对应 ADR id 回链。
 
 ## 参考
 

@@ -139,18 +139,6 @@
 
 ---
 
-### #14 `**Decision**` 抽取范围过宽
-
-- **现状**:[scripts/lib/decision-log.js:74-82](scripts/lib/decision-log.js#L74-L82) 全局正则扫所有 markdown
-- **症状**:
-  - reviewer 输出里举例时也常写 `**Decision**:` → 误抽
-  - 当前架构靠"stage-common 不在某些阶段调 harvestDecisions"绕开
-  - [scripts/stages/02-design-architecture.js:143](scripts/stages/02-design-architecture.js#L143) 已注释"不自动入 ADR" → 死代码风险
-- **建议**:要么彻底去掉自动 ADR 入库(ADR-0013 事实上已禁用),要么把抽取限定在"最后一个 H2 段落 + 末尾"
-- **影响面**:`decision-log.js` 改正则范围,或彻底删除 `harvestDecisions`
-
----
-
 ### #16 一些"幽灵"参数和不必要的 fallback
 
 - **现状**:
@@ -189,6 +177,15 @@
 ---
 
 ## Done
+
+### #14 `**Decision**` 抽取范围过宽 — 2026-05-25
+
+- **方案**:走"彻底删除"路线。`harvestDecisions` / `extractDecisionsFromMarkdown`
+  / `appendAdr` 全是死代码(ADR-0013 早已禁用自动入库),保留只会让后续维护者
+  误以为还在工作。
+- **改动**:删 [scripts/lib/decision-log.js](scripts/lib/decision-log.js)
+  整文件;stage-common 删 `harvestDecisions` + 相关 import;同步清理
+  README + requirement-analyst.md 里"自动捕获 / 自动追加 ADR"的过时描述。
 
 ### #4 每个 stage 重复构造 `portalContext` — 2026-05-25
 

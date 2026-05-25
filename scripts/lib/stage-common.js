@@ -4,7 +4,6 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addIssueComment } from './github-api.js';
-import { appendAdr, extractDecisionsFromMarkdown } from './decision-log.js';
 import { findByAlias, defaultPortal } from './portals.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -128,24 +127,6 @@ export async function commentAgentOutput({ owner, repo, issue_number, outputFile
   const md = await fs.readFile(outputFile, 'utf8');
   const body = heading ? `${heading}\n\n${md}` : md;
   return addIssueComment({ owner, repo, issue_number, body });
-}
-
-// 扫一份 agent 输出里的 Decision,追加到 ADR
-export async function harvestDecisions({ outputFile, title, issueRef }) {
-  const md = await fs.readFile(outputFile, 'utf8');
-  const decisions = extractDecisionsFromMarkdown(md);
-  const adrs = [];
-  for (const d of decisions) {
-    const adr = await appendAdr({
-      title,
-      context: `Issue ${issueRef} 自动化流程,agent 在 ${title} 阶段产出的实施决策`,
-      decision: d,
-      consequences: '由 portal-workflow 自动捕获,后续 review / 实施细节见对应 issue 评论。',
-      issueRef,
-    });
-    adrs.push(adr);
-  }
-  return adrs;
 }
 
 // 从 requirement-analyst 输出里抽 `**Change Type**: <type>` marker。
