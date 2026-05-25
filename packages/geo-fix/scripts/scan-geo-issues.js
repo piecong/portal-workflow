@@ -32,11 +32,13 @@ function inferCommunity(owner, repo, explicitCommunity) {
   throw new Error(`无法推断 community: owner=${owner}, repo=${repo}`);
 }
 
-async function checkIssueSkipStatus(owner, repo, community, issueNumber) {
+async function checkIssueSkipStatus(owner, repo, community, issue) {
+  const issueNumber = issue.number;
   try {
     const comments = await listIssueComments({ owner, repo, issue_number: issueNumber });
-    
+
     let markerType = null;
+    let markerComment = null;
     for (const c of comments) {
       const body = c.body || '';
       if (body.includes('GEO 自动修复失败')) {
@@ -44,22 +46,35 @@ async function checkIssueSkipStatus(owner, repo, community, issueNumber) {
       }
       if (body.includes(GEO_SKIP_NO_PROBLEMS)) {
         markerType = 'skip_no_problems';
+        markerComment = c;
         break;
       }
       if (body.includes(GEO_SKIP_NO_URLS)) {
         markerType = 'skip_no_urls';
+        markerComment = c;
         break;
       }
       if (body.includes(GEO_PROCESSED_MARKER)) {
         markerType = 'processed';
+        markerComment = c;
         break;
       }
     }
-    
+
     if (markerType === 'skip_no_problems' || markerType === 'skip_no_urls') {
-      return { 
-        shouldSkip: true, 
-        reason: markerType === 'skip_no_problems' ? '无匹配问题(已跳过)' : '未涉及官网页面(已跳过)' 
+      // skip marker stale 检测:用户在 marker 评论之后编辑了 issue body
+      // (典型场景:第一次跑判 "未涉及官网页面" 落 marker,随后用户补了带 URL 的
+      // q_NNN,issue.updated_at 推进过 marker.created_at → 当初的 skip 依据已失效,
+      // 放行重跑;processed marker 不参与该比较,PR 是否需要重跑由下方 /retest-geo 信号决定)
+      const markerCreatedAt = new Date(markerComment.created_at).getTime();
+      const issueUpdatedAt = new Date(issue.updated_at).getTime();
+      if (issueUpdatedAt > markerCreatedAt) {
+        log(`  ♻️ skip marker(${markerComment.created_at})已被后续 issue 编辑(${issue.updated_at})覆盖,放行重跑`);
+        return { shouldSkip: false, reason: 'skip marker 已被 issue 编辑覆盖', needReprocess: true };
+      }
+      return {
+        shouldSkip: true,
+        reason: markerType === 'skip_no_problems' ? '无匹配问题(已跳过)' : '未涉及官网页面(已跳过)'
       };
     }
     
@@ -160,7 +175,7 @@ async function main() {
       continue;
     }
 
-    const status = await checkIssueSkipStatus(owner, repo, community, num);
+    const status = await checkIssueSkipStatus(owner, repo, community, issue);
     if (status.shouldSkip) {
       log(`  ⏭ 跳过: ${status.reason}`);
       skipped.push({ number: num, reason: status.reason, pr_url: status.prUrl });
