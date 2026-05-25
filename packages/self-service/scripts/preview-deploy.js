@@ -22,7 +22,6 @@ import { addIssueComment as ghAddIssueComment } from './lib/github-api.js';
 
 const NAMESPACE = process.env.PREVIEW_NAMESPACE || 'portal-preview';
 const DOMAIN = process.env.PREVIEW_DOMAIN || 'ai.test.osinfra.cn';
-const SLUG = process.env.PREVIEW_SLUG || 'portal';
 const IMAGE = process.env.PREVIEW_IMAGE || 'ghcr.io/opensourceways-test/opencode-dev:latest';
 const INGRESS_CLASS = process.env.PREVIEW_INGRESS_CLASS || 'nginx';
 const TLS_SECRET = process.env.PREVIEW_TLS_SECRET || '';
@@ -30,6 +29,23 @@ const HEALTH_PORT = process.env.PREVIEW_PORT || '5173';
 const HEALTH_PATH = process.env.PREVIEW_HEALTH_PATH || '/';
 const PORTAL_OWNER = process.env.PORTAL_OWNER || 'gzbang';
 const PORTAL_REPO = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
+
+// 把 owner / repo 转成 DNS-1123 兼容片段(lowercase + 非 [a-z0-9-] 折叠成 -)。
+// k8s ingress host / resource name 都要求小写 + 受限字符集,owner=`openEuler-portal` 这种含大写
+// 的会被 ingress controller 拒掉,得规范化。
+function sanitize(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// 预览实例 ID:owner-repo-pr-N(全小写)。同时用作 ingress host 第一段、k8s 资源名后缀、
+// `instance` label 值,3 处一致,便于 kubectl -l instance=<key> 一发命中。
+function previewKey(owner, repo, pr) {
+  return `${sanitize(owner)}-${sanitize(repo)}-pr-${pr}`;
+}
 
 // VitePress allowedHosts 注入 — pod 内修改 app/.vitepress/config.ts 的 vite.server.allowedHosts,
 // 避免预览 host 被 vite 拒绝;改完 git update-index --skip-worktree 防 git reset --hard 还原。
@@ -51,9 +67,9 @@ async function dumpResult(file, extra) {
   }
 }
 
-function previewSelector(slug, issue) { return `app=preview,repo=${slug},pr=${issue}`; }
-function resourceName(slug, issue) { return `preview-${slug}-issue-${issue}`; }
-function ingressHost(slug, issue) { return `${slug}-issue-${issue}.${DOMAIN}`; }
+function previewSelector(key) { return `app=preview,instance=${key}`; }
+function resourceName(key) { return `preview-${key}`; }
+function ingressHost(key) { return `${key}.${DOMAIN}`; }
 
 async function resolvePortalPr({ owner, repo, prNumber }) {
   const info = await atomgitGetPullRequest({ owner, repo, number: prNumber });
@@ -66,14 +82,8 @@ async function resolvePortalPr({ owner, repo, prNumber }) {
   return { branch, sha, cloneUrl };
 }
 
-function parseIssueFromBranch(branch, fallback) {
-  const m = /^feature\/issue-(\d+)$/.exec(branch || '');
-  if (m) return m[1];
-  return String(fallback);
-}
-
-async function collectFailure(ns, name, slug, issue) {
-  const sel = previewSelector(slug, issue);
+async function collectFailure(ns, name, key) {
+  const sel = previewSelector(key);
   const parts = [`### 🔻 部署失败诊断 — \`${name}\` (ns=\`${ns}\`, selector \`${sel}\`)`];
   let r = await kubectl(['get', 'pods', '-l', sel, '-o', 'wide'], { ns });
   if (r.stdout.trim()) parts.push('```\n' + r.stdout.trim() + '\n```');
@@ -93,8 +103,8 @@ async function collectFailure(ns, name, slug, issue) {
   return parts.join('\n\n');
 }
 
-async function waitHealthy(ns, slug, issue, { tries = 90, interval = 5 } = {}) {
-  const sel = previewSelector(slug, issue);
+async function waitHealthy(ns, key, { tries = 90, interval = 5 } = {}) {
+  const sel = previewSelector(key);
   for (let i = 1; i <= tries; i++) {
     const r = await kubectl(
       ['get', 'pods', '-l', sel, '--field-selector=status.phase=Running',
@@ -120,8 +130,8 @@ async function waitHealthy(ns, slug, issue, { tries = 90, interval = 5 } = {}) {
   return false;
 }
 
-async function devPodIncrementalUpdate(ns, name, branch, slug, issue) {
-  const sel = previewSelector(slug, issue);
+async function devPodIncrementalUpdate(ns, name, branch, key) {
+  const sel = previewSelector(key);
   const r = await kubectl(
     ['get', 'pods', '-l', sel, '--field-selector=status.phase=Running',
       '-o', 'jsonpath={.items[*].metadata.name}'],
@@ -153,10 +163,12 @@ async function devPodIncrementalUpdate(ns, name, branch, slug, issue) {
 
 async function cmdDeploy(args) {
   const prInfo = await resolvePortalPr({ owner: args.portalOwner, repo: args.portalRepo, prNumber: args.pr });
-  const issue = parseIssueFromBranch(prInfo.branch, args.pr);
-  const name = resourceName(SLUG, issue);
-  const host = ingressHost(SLUG, issue);
+  const key = previewKey(args.portalOwner, args.portalRepo, args.pr);
+  const name = resourceName(key);
+  const host = ingressHost(key);
   const previewUrl = `https://${host}/`;
+  const ownerLc = sanitize(args.portalOwner);
+  const repoLc = sanitize(args.portalRepo);
 
   ghaNotice(`deploy ${args.portalOwner}/${args.portalRepo}#${args.pr} branch=${prInfo.branch} -> ${name}`);
 
@@ -166,7 +178,7 @@ async function cmdDeploy(args) {
   if (cloneToken) {
     const sy =
       `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${cloneSecret}\n  namespace: ${NAMESPACE}\n` +
-      `  labels:\n    app: preview\n    repo: "${SLUG}"\n    pr: "${issue}"\n    managed-by: portal-workflow\n` +
+      `  labels:\n    app: preview\n    instance: "${key}"\n    portal-owner: "${ownerLc}"\n    portal-repo: "${repoLc}"\n    pr: "${args.pr}"\n    managed-by: portal-workflow\n` +
       `type: Opaque\nstringData:\n  token: "${cloneToken}"\n`;
     const r = await kubectl(['apply', '-f', '-'], { ns: NAMESPACE, input: sy });
     log(r.stdout + r.stderr);
@@ -178,8 +190,10 @@ async function cmdDeploy(args) {
   const mapping = {
     NAME: name,
     NAMESPACE,
-    SLUG,
-    ISSUE: issue,
+    INSTANCE_KEY: key,
+    PORTAL_OWNER_LC: ownerLc,
+    PORTAL_REPO_LC: repoLc,
+    PR: String(args.pr),
     REPO_FULL: `${args.portalOwner}/${args.portalRepo}`,
     BRANCH: prInfo.branch,
     SHA: prInfo.sha,
@@ -206,14 +220,15 @@ async function cmdDeploy(args) {
   }
 
   // 3) 增量更新 (如果已 running)
-  await devPodIncrementalUpdate(NAMESPACE, name, prInfo.branch, SLUG, issue);
+  await devPodIncrementalUpdate(NAMESPACE, name, prInfo.branch, key);
 
   // 4) 等健康
-  const ready = await waitHealthy(NAMESPACE, SLUG, issue);
+  const ready = await waitHealthy(NAMESPACE, key);
   await sleep(3000);
   setResult('ready', ready ? 'true' : 'false');
   setResult('preview_url', previewUrl);
-  setResult('issue', issue);
+  setResult('pr', String(args.pr));
+  setResult('instance', key);
   setResult('name', name);
 
   if (ready) {
@@ -222,39 +237,34 @@ async function cmdDeploy(args) {
     setResult('report', report);
     return 0;
   }
-  const sel = previewSelector(SLUG, issue);
+  const sel = previewSelector(key);
   const report =
     `⚠️ 预览 pod 健康检查未通过 (\`${name}\`, 期望 ${previewUrl})\n\n` +
-    (await collectFailure(NAMESPACE, name, SLUG, issue)) +
+    (await collectFailure(NAMESPACE, name, key)) +
     `\n\n排查: \`kubectl -n ${NAMESPACE} get pod,svc,ingress -l '${sel}'\``;
   setResult('report', report);
   return 1;
 }
 
 async function cmdStatus(args) {
-  const prInfo = await resolvePortalPr({ owner: args.portalOwner, repo: args.portalRepo, prNumber: args.pr });
-  const issue = parseIssueFromBranch(prInfo.branch, args.pr);
-  const sel = previewSelector(SLUG, issue);
+  // status 不再调 atomgit API:只需 owner/repo/pr 算 key,资源命名就够;PR 不存在也不影响 kubectl 探活
+  const key = previewKey(args.portalOwner, args.portalRepo, args.pr);
+  const sel = previewSelector(key);
   const r = await kubectl(['get', 'deploy,svc,ingress,pod', '-l', sel, '-o', 'wide'], { ns: NAMESPACE });
   process.stdout.write(r.stdout || r.stderr);
-  const url = `https://${ingressHost(SLUG, issue)}/`;
+  const url = `https://${ingressHost(key)}/`;
   process.stdout.write(`preview_url=${url}\n`);
   setResult('preview_url', url);
-  setResult('issue', issue);
+  setResult('pr', String(args.pr));
+  setResult('instance', key);
   return 0;
 }
 
 async function cmdCleanup(args) {
-  let issue;
-  try {
-    const prInfo = await resolvePortalPr({ owner: args.portalOwner, repo: args.portalRepo, prNumber: args.pr });
-    issue = parseIssueFromBranch(prInfo.branch, args.pr);
-  } catch (e) {
-    log(`(取 PR 信息失败, 用 PR 号: ${e.message})`);
-    issue = String(args.pr);
-  }
-  const name = resourceName(SLUG, issue);
-  const sel = previewSelector(SLUG, issue);
+  // cleanup 也不依赖 atomgit API(PR 可能已被关 / 仓库可能已不可访问),直接按 (owner, repo, pr) 算 key
+  const key = previewKey(args.portalOwner, args.portalRepo, args.pr);
+  const name = resourceName(key);
+  const sel = previewSelector(key);
   for (const kind of ['ingress', 'deployment', 'service', 'job', 'pod', 'secret']) {
     const r = await kubectl(['delete', kind, '-l', sel, '--ignore-not-found', '--timeout=60s'], { ns: NAMESPACE });
     log(r.stdout + r.stderr);
@@ -263,10 +273,11 @@ async function cmdCleanup(args) {
     await kubectl(['delete', kind, name, '--ignore-not-found', '--timeout=60s'], { ns: NAMESPACE });
   }
   await kubectl(['delete', 'secret', `${name}-clone`, '--ignore-not-found', '--timeout=60s'], { ns: NAMESPACE });
-  ghaNotice(`cleanup done: ${args.portalOwner}/${args.portalRepo}#${args.pr} issue=${issue} (${sel})`);
+  ghaNotice(`cleanup done: ${args.portalOwner}/${args.portalRepo}#${args.pr} key=${key} (${sel})`);
   setResult('ready', 'cleanup');
   setResult('preview_url', '');
-  setResult('issue', issue);
+  setResult('pr', String(args.pr));
+  setResult('instance', key);
   setResult('report', `🧹 已清理预览资源 \`${name}\` (selector \`${sel}\`)`);
   return 0;
 }

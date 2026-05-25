@@ -89,7 +89,7 @@ flowchart TB
         S7["[9] push 到 AtomGit feature/issue-N<br/>+ [10] createPullRequest"]
     end
 
-    PREVIEW["preview-deploy.yml<br/>workflow_dispatch 手动触发 (ADR-0009 过渡期)<br/>k8s 部署 vite-dev pod<br/>https://portal-issue-N.${DOMAIN}/"]
+    PREVIEW["preview-deploy.yml<br/>workflow_dispatch 手动触发 (ADR-0009 过渡期)<br/>k8s 部署 vite-dev pod<br/>https://${owner}-${repo}-pr-${PR}.${DOMAIN}/"]
     POLL["poll-pr-status.yml<br/>cron 4h<br/>查 AtomGit PR 合并 + close issue"]
 
     USER --> ACCEPT --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7

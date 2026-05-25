@@ -68,7 +68,6 @@ jobs:
       PREVIEW_NAMESPACE: ${{ vars.PREVIEW_NAMESPACE || 'portal-preview' }}
       PREVIEW_INGRESS_CLASS: ${{ vars.PREVIEW_INGRESS_CLASS || 'nginx' }}
       PREVIEW_TLS_SECRET: ${{ vars.PREVIEW_TLS_SECRET || '' }}
-      PREVIEW_SLUG: ${{ vars.PREVIEW_SLUG || 'portal' }}
       PREVIEW_IMAGE: ${{ vars.PREVIEW_IMAGE || 'ghcr.io/opensourceways-test/opencode-dev:latest' }}
       PORTAL_OWNER: ${{ github.event.client_payload.portal_owner || github.event.inputs.portal_owner || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ github.event.client_payload.portal_repo || github.event.inputs.portal_repo || 'openEuler-portal' }}

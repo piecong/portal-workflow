@@ -41,7 +41,7 @@ portals:
       - gzbang
 
   - alias: mindspore
-    display_name: 昇思 MindSpore 社区官网
+    display_name: MindSpore 社区官网
     atomgit:
       owner: gzbang
       repo: mindspore-portal
