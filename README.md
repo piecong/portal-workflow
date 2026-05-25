@@ -5,7 +5,7 @@ runner(`portal-ci-x86`):
 
 | 子工作流 | 触发 issue | 包 | 详细文档 |
 | --- | --- | --- | --- |
-| **portal-self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/self-service/`](packages/self-service/) | 见本 README 下文 |
+| **self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/self-service/`](packages/self-service/) | 见本 README 下文 |
 | **geo-fix** (2 agent) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,fix + critic 双护栏 → PR | [`packages/geo-fix/`](packages/geo-fix/) | [packages/geo-fix/README.md](packages/geo-fix/README.md) |
 
 mirror cron 30 分钟扫一次注册 portal 的 atomgit 仓,按维护者**评论命令**分流:
@@ -78,7 +78,7 @@ flowchart TB
     USER[/"提交者在本仓提 issue 描述需求/缺陷"/]
     ACCEPT[/"维护者评论 /accept<br/>(唯一手动触发点)"/]
 
-    subgraph chain["portal-self-service.yml 单 job 10 步"]
+    subgraph chain["self-service.yml 单 job 10 步"]
         direction TB
         S1["[1] requirement-analyst<br/>→ requirements.md"]
         S2["[2] architect<br/>+ [3] design-reviewer 循环 ≤3"]
@@ -109,9 +109,9 @@ flowchart TB
 
 | 触发 | 命令/事件 | Workflow | 行为 |
 | --- | --- | --- | --- |
-| `issue_comment.created` | `/accept` | portal-self-service.yml | 全 10 步串联跑完 |
-| `issue_comment.created` | `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` | portal-self-service.yml | 从指定 stage 续跑 |
-| `repository_dispatch` (type=mirror-accepted) | 由 mirror-issues.yml 派发(见 §1B,ADR-0015) | portal-self-service.yml | 等价于在 mirror issue 上 /accept |
+| `issue_comment.created` | `/accept` | self-service.yml | 全 10 步串联跑完 |
+| `issue_comment.created` | `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` | self-service.yml | 从指定 stage 续跑 |
+| `repository_dispatch` (type=mirror-accepted) | 由 mirror-issues.yml 派发(见 §1B,ADR-0015) | self-service.yml | 等价于在 mirror issue 上 /accept |
 | `repository_dispatch` (type=preview-deploy) | 由 stage 6 自动 dispatch | preview-deploy.yml | k8s 部署预览,回评 PR + 协调 issue |
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
@@ -188,7 +188,7 @@ GitHub。维护者评估后,在 atomgit 那条 issue 顶格评论以下命令之
 2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `kind:portal` /
    `kind:geo` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
 3. **按命令派发**:
-   - `/accept` → `repository_dispatch type=mirror-accepted` → **portal-self-service.yml**
+   - `/accept` → `repository_dispatch type=mirror-accepted` → **self-service.yml**
    - `/accept-geo` → `repository_dispatch type=geo-fix-requested` → **geo-fix.yml**
    - 不用回评 `/accept` 是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow
      (GitHub 平台规则,详见 ADR-0015)
@@ -284,7 +284,7 @@ ADR-0023 workflow 命名)。
 portal-workflow/
 ├── .github/                                  GHA 入口(根级是 GHA 唯一认可的位置)
 │   ├── workflows/
-│   │   ├── portal-self-service.yml           portal 6 stage 主链路 (/accept 触发)
+│   │   ├── self-service.yml           portal 6 stage 主链路 (/accept 触发)
 │   │   ├── preview-deploy.yml                k8s 预览 (repository_dispatch / workflow_dispatch)
 │   │   ├── poll-pr-status.yml                cron 4h 轮询 portal PR 合并 + cleanup
 │   │   ├── mirror-issues.yml                 cron 30min mirror + 按 /accept|/accept-geo 评论分流

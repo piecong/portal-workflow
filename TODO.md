@@ -14,14 +14,14 @@
 
 ### #1 单体 60min job 是最大的结构性风险
 
-- **现状**:[.github/workflows/portal-self-service.yml:50-326](.github/workflows/portal-self-service.yml#L50-L326) 把 10 步塞进同一个 job
+- **现状**:[.github/workflows/self-service.yml:50-326](.github/workflows/self-service.yml#L50-L326) 把 10 步塞进同一个 job
 - **症状**:
   - 失败必须靠 `/retry-<stage>` 二次触发,丢失 GitHub Actions 原生 step-level 缓存与重试
   - 60min timeout 是硬上限,大仓 + LLM 重排队就会撞顶
   - 可并行 step(测试 + build smoke)被强制串行
   - 跨 issue 也被 self-hosted runner 卡成串行
 - **建议**:拆成 reusable workflow + 多 job,用 needs 链 + workflow_call 保留"一次评论跑全流程"
-- **影响面**:`portal-self-service.yml` 重写;stage 脚本几乎不动;需要 outputs 在 job 间传递 issue/portal context
+- **影响面**:`self-service.yml` 重写;stage 脚本几乎不动;需要 outputs 在 job 间传递 issue/portal context
 
 ---
 
@@ -36,7 +36,7 @@
 - **建议**:每 issue 用 `git worktree add` 独立 working tree,共享 `.git/objects`,clone 一次后续 worktree 几秒
   - 布局:`<DATA_ROOT>/<repo>/`(main,常驻 default 分支)+ `<DATA_ROOT>/<repo>-issue-<N>/`(per-issue worktree)
   - 清理:[scripts/poll-pr-status.js](scripts/poll-pr-status.js) 关 issue 时调 `git worktree remove`
-- **影响面**:`portal-clone.js` 重写 `prepareWorkingCopy` / `recoverFeatureBranch`,加 `removeWorktree`;`work-context.js` 加 `issueWorktreeDir`;`poll-pr-status.js` 加清理钩子;`portal-self-service.yml` 三处 inline PORTAL_DIR fallback 改新路径
+- **影响面**:`portal-clone.js` 重写 `prepareWorkingCopy` / `recoverFeatureBranch`,加 `removeWorktree`;`work-context.js` 加 `issueWorktreeDir`;`poll-pr-status.js` 加清理钩子;`self-service.yml` 三处 inline PORTAL_DIR fallback 改新路径
 
 ---
 
@@ -117,7 +117,7 @@
   `should_run_stage_1..6` 6 个布尔输出。后面 18 处 step 级 `if:` 统一改成
   `steps.decide.outputs.should_run_stage_N == 'true'`,新增 stage 只改 decide
   case 一处。
-- **改动**:[.github/workflows/portal-self-service.yml](.github/workflows/portal-self-service.yml)
+- **改动**:[.github/workflows/self-service.yml](.github/workflows/self-service.yml)
   在 `Parse command` 后加 `Decide` step;`grep -c "should_run_stage"` = 23 处
   (1 decide step 内部 + 18 stage 级 if 条件 + 4 注释引用)。js-yaml 解析验证通过。
 
@@ -133,7 +133,7 @@
   - [progress-board.js](scripts/lib/progress-board.js) 改从 stages-config 读 label,不再 inline
   - [work-context.js](scripts/lib/work-context.js) 删 dead `STAGES` / `stageIndex` /
     `nextStageOf`(无任何外部 import)
-  - [portal-self-service.yml](.github/workflows/portal-self-service.yml) /retry case 分支
+  - [self-service.yml](.github/workflows/self-service.yml) /retry case 分支
     加注释声明 retry_suffix 是 stages.yml 的 contract,改一处同步另一处
 - **待办**:workflow YAML 的 case 分支因 yaml 不能 import 仍需手工同步;后续可加
   `node scripts/check-stages-config.js` 校验脚本(待 TODO #11 测试基建上线后做)。

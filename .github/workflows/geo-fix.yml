@@ -15,7 +15,7 @@ run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inp
 #       走 all-portals 兜底(等价于以前的 cron 全量扫,需要时手动跑一次即可)。
 #
 # 设计上等价于老 geo-fix 仓的 geo-auto-fix.yml,但:
-#   1) 跟 portal-self-service 共 runner(portal-ci-x86,monorepo Step 3)
+#   1) 跟 self-service 共 runner(portal-ci-x86,monorepo Step 3)
 #   2) repository_dispatch + label 路由(ADR-0019,与 portal 主链路统一)
 #   3) /accept 接纳信号(原先是 cron 全自动)
 #
@@ -77,7 +77,7 @@ jobs:
     #   - repository_dispatch → 已经按 event_type 收敛,无条件跑
     #   - issue_comment → 必须 kind:geo + 命令是 geo 路径(/accept-geo / /retry-geo),排除 PR
     #     ADR-0024:geo 路径的 GH-side fallback 命令显式带 `-geo` 后缀,
-    #     避免 startsWith('/accept') 跨路径误命中(portal-self-service.yml 也排除了它)
+    #     避免 startsWith('/accept') 跨路径误命中(self-service.yml 也排除了它)
     #   - workflow_dispatch → 无条件跑(手动兜底)
     if: >-
       github.event_name == 'repository_dispatch' ||

@@ -12,7 +12,7 @@
 // **不参与代码路由判断**。
 //
 // 命令(精确单词匹配 — 把 body 内所有空白 / 换行 strip 掉后等值比较):
-//   /accept       → portal 路由 → dispatch mirror-accepted    → portal-self-service.yml
+//   /accept       → portal 路由 → dispatch mirror-accepted    → self-service.yml
 //   /accept-geo   → geo    路由 → dispatch geo-fix-requested  → geo-fix.yml
 //
 // 本次去除的历史路径(详见 ADR-0024):
@@ -29,7 +29,7 @@
 //      而不是发 `/accept` 评论 — GitHub 规定 GITHUB_TOKEN 产生的事件不再触发其他
 //      workflow(ADR-0015),评论会被静默丢弃。
 // 自愈:已有 mirror issue 但**没有任何 stage:* 标签 + 非 failed + 创建超过 15 分钟**,
-//      认为上一次 dispatch 没成功落地(可能 portal-self-service 没启动 / 临时
+//      认为上一次 dispatch 没成功落地(可能 self-service 没启动 / 临时
 //      runner 挂),重派对应事件。详见 needsRedispatch + ADR-0016。
 // 失败容忍:单条 mirror / redispatch 失败不抛,下一轮 cron 继续重试。
 //      单个 portal 整体失败也不抛,继续跑下一个 portal。
@@ -54,7 +54,7 @@ const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 
 // 命令 → 路由表。路由分两条主链路(ADR-0024):
 //   - portal: GitHub mirror issue 打 `kind:portal` label,派发 `mirror-accepted` 事件,
-//             portal-self-service.yml 接;
+//             self-service.yml 接;
 //   - geo:    GitHub mirror issue 打 `kind:geo`    label,派发 `geo-fix-requested` 事件,
 //             geo-fix.yml 接。
 // `kind:*` label 留在 GH mirror 上是为了:
@@ -249,7 +249,7 @@ async function mirrorOne({ portal, atomgitIssue, reason, route }) {
   console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label})`);
 
   // 触发主链路 — event_type 即 workflow 的 routing key:
-  //   mirror-accepted     → portal-self-service.yml(6 stage)
+  //   mirror-accepted     → self-service.yml(6 stage)
   //   geo-fix-requested   → geo-fix.yml(2 agent)
   // 不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
   // 再触发其他 workflow,会被静默丢弃(详见 ADR-0015)。改用 repository_dispatch。

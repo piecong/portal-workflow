@@ -6,7 +6,7 @@ run-name: "Mirror ← ${{ github.event_name }}${{ github.event.inputs.dry_run ==
 
 # 30 分钟一次,扫 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal 的 atomgit 仓:
 #   - 接纳信号(ADR-0024): atomgit issue 上有评论(strip 空白后精确等于):
-#       /accept       → 派发 mirror-accepted    → portal-self-service.yml
+#       /accept       → 派发 mirror-accepted    → self-service.yml
 #       /accept-geo   → 派发 geo-fix-requested  → geo-fix.yml
 #     评论人必须在 portal.accept_users 白名单。详见 ADR-0024。
 #   - 在本仓建 [mirror] issue + repository_dispatch 触发主链路

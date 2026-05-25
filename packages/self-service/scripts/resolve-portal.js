@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Resolve portal step:在 portal-self-service.yml 的 install 阶段后跑。
+// Resolve portal step:在 self-service.yml 的 install 阶段后跑。
 //
 // 输入:
 //   $GITHUB_REPOSITORY (owner/repo of 协调仓)

@@ -2,7 +2,7 @@
   "name": "portal-workflow-monorepo",
   "private": true,
   "type": "module",
-  "description": "openEuler / MindSpore 等社区官网自助工作流 monorepo(portal-self-service 6 stage + geo-fix 2 agent)",
+  "description": "openEuler / MindSpore 等社区官网自助工作流 monorepo(self-service 6 stage + geo-fix 2 agent)",
   "workspaces": [
     "packages/*"
   ],

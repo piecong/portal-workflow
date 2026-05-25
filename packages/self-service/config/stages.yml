@@ -3,7 +3,7 @@
 # 唯一权威来源:这个文件。其他地方都从这里读 / 引用,而不是各自复制 enum:
 #   - scripts/lib/stages-config.js     加载 + 暴露给 progress-board / 其他脚本
 #   - scripts/lib/progress-board.js    渲染 board(label_zh + 完成度)
-#   - .github/workflows/portal-self-service.yml  /retry-<retry_suffix> 解析(yaml 不能 import,
+#   - .github/workflows/self-service.yml  /retry-<retry_suffix> 解析(yaml 不能 import,
 #                                                必须手动同步;改这里 → 改 workflow YAML 的 case 分支)
 #
 # state.json 里 stage 取 id 字段值;stage:* GitHub label 取 stage_label 字段值。

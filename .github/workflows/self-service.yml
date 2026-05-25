@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 60
     concurrency:
       # 同 issue 的多次评论 / dispatch 串行,避免并发改 state
-      group: portal-self-service-${{ github.event.issue.number || github.event.client_payload.issue_number }}
+      group: self-service-${{ github.event.issue.number || github.event.client_payload.issue_number }}
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
