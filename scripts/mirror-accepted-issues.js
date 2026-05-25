@@ -41,6 +41,27 @@ const MIRROR_LABEL = process.env.MIRROR_LABEL || 'auto-mirror';
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 
+// kind 路由 — 两条主链路按 atomgit issue 标题前缀分流:
+//   - 标题以 [GEO] 开头(大小写不敏感) → kind:geo,走 SEO/GEO 修复链路(geo-fix.yml)
+//   - 其它                               → kind:portal,走 portal 自助 6 stage(portal-self-service.yml)
+//
+// 体现在两个维度,两边必须一致才不会路由错:
+//   1) GitHub mirror issue label:`kind:portal` / `kind:geo`
+//      — 给 issue_comment 入口(/retry 等手动评论)用,workflow 在 if: 里查 issue.labels
+//   2) repository_dispatch event_type:`mirror-accepted`(portal) / `geo-fix-requested`(geo)
+//      — workflow 的 `on.repository_dispatch.types` 是天然 routing key,
+//        不能用 client_payload 字段,因为它无法出现在 workflow 的 `on:` 级别的过滤里
+//
+// 检测口子集中在 mirror 脚本 — 提交者标题前缀是唯一权威,下游只看 label / event_type,
+// 不重新解析标题。
+const GEO_TITLE_RE = /^\s*\[GEO\]/i;
+function pickRoute(atomgitTitle) {
+  if (GEO_TITLE_RE.test(atomgitTitle || '')) {
+    return { kind: 'geo', label: 'kind:geo', eventType: 'geo-fix-requested' };
+  }
+  return { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted' };
+}
+
 // atomgit issue.issue_state 是 portal 自己的工作流状态(中文),实测取值:
 //   "待办的" / "进行中" / "已完成" / ...(详见 atomgit API 响应)
 // 默认 "进行中" 等价于 maintainer 在 atomgit web 上把 issue 推进到执行阶段 — 用作
@@ -82,23 +103,42 @@ function needsRedispatch(mirrorIssue) {
   return { redispatch: true, reason: 'no stage label and not fresh' };
 }
 
+// 自愈重派同样按 kind 走对应 event_type:
+//   - 已经打了 kind:geo label → geo-fix-requested(老的 geo mirror 续命)
+//   - 其它(包括 kind:portal / 历史无 kind label 的)→ mirror-accepted
+// 历史无 label 的 mirror 默认按 portal 路由 — 本次改动落地前所有 mirror 都是 openEuler,
+// 走 portal 链路天然正确,不强求老 issue 补 label。
+function routeFromExisting(mirrorIssue, fallbackTitle) {
+  const names = issueLabelNames(mirrorIssue);
+  if (names.includes('kind:geo')) {
+    return { kind: 'geo', label: 'kind:geo', eventType: 'geo-fix-requested' };
+  }
+  if (names.includes('kind:portal')) {
+    return { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted' };
+  }
+  // 旧 mirror 没 kind:* label,按标题前缀兜底(本仓 mirror title = `[mirror] <原 atomgit title>`)
+  return pickRoute(fallbackTitle);
+}
+
 async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
+  const route = routeFromExisting(mirrorIssue, mirrorIssue.title);
   if (DRY_RUN) {
     console.log(
-      `[mirror][${portal.alias}][DRY] would re-dispatch mirror-accepted for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+      `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
     );
     return;
   }
   await dispatchEvent({
     owner,
     repo,
-    event_type: 'mirror-accepted',
+    event_type: route.eventType,
     client_payload: {
       issue_number: mirrorIssue.number,
-      // issue_title 仅用于 portal-self-service.yml 的 run-name 展示(Actions 列表
-      // 不用点进 run 就能看出处理的是哪条需求)。truncate 80 字符,避免 run-name 过长
+      // issue_title 仅用于 workflow run-name 展示(Actions 列表不用点进 run 就能看处理哪条)。
+      // truncate 80 字符避免 run-name 过长。
       issue_title: (mirrorIssue.title || '').slice(0, 80),
       source: 'mirror-self-heal',
+      kind: route.kind,
       atomgit_owner: portal.atomgit.owner,
       atomgit_repo: portal.atomgit.repo,
       atomgit_issue: atomgitRef.number,
@@ -106,7 +146,7 @@ async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
     },
   });
   console.log(
-    `[mirror][${portal.alias}] ↻ redispatch(mirror-accepted) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+    `[mirror][${portal.alias}] ↻ redispatch(${route.eventType}) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
   );
 }
 
@@ -206,34 +246,38 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
     return null;
   }
 
+  const route = pickRoute(atomgitIssue.title);
   const created = await createIssue({
     owner,
     repo,
     title,
     body,
-    labels: [MIRROR_TRACK_LABEL],
+    labels: [MIRROR_TRACK_LABEL, route.label],
   });
-  console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key}`);
+  console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label})`);
 
-  // 触发 portal-self-service.yml 主链路。
-  // 注意:不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
+  // 触发主链路 — kind 决定派发哪个事件,事件类型即 workflow 的 routing key:
+  //   mirror-accepted     → portal-self-service.yml(6 stage)
+  //   geo-fix-requested   → geo-fix.yml(2 agent)
+  // 不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
   // 再触发其他 workflow,会被静默丢弃(详见 ADR-0015)。改用 repository_dispatch。
   await dispatchEvent({
     owner,
     repo,
-    event_type: 'mirror-accepted',
+    event_type: route.eventType,
     client_payload: {
       issue_number: created.number,
-      // issue_title 仅用于 portal-self-service.yml 的 run-name 展示;truncate 80 字符
+      // issue_title 仅用于 workflow run-name 展示;truncate 80 字符
       issue_title: (created.title || '').slice(0, 80),
       source: 'mirror',
+      kind: route.kind,
       atomgit_owner: portalOwner,
       atomgit_repo: portalRepo,
       atomgit_issue: atomgitIssue.number,
       reason,
     },
   });
-  console.log(`[mirror][${portal.alias}] ✓ dispatch(mirror-accepted) → GH #${created.number}`);
+  console.log(`[mirror][${portal.alias}] ✓ dispatch(${route.eventType}) → GH #${created.number}`);
 
   // 回评 atomgit 原 issue。失败不抛 — mirror 主链路已启动,回评只是通知。
   // 故意不暴露协调仓 URL:协调仓对提交者是黑盒。
