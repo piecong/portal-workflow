@@ -770,3 +770,65 @@
     issue_comment 触发,issue 在私仓,permission 已经天然 gated 在仓成员)
   - 后续若要更细粒度(例如"任何标星该 portal repo 的账号都能 /accept"),不改 yml
     schema,加新 path D 即可
+
+## ADR-0022: portal-workflow 与 geo-develop 合并为 monorepo + 用 mirror 统一入口分流
+
+- 日期: 2026-05-25
+- 状态: Accepted
+- 背景:
+  - 原本有两个独立仓:`portal-workflow`(本仓,portal 6 stage 主链路)与
+    `geo-develop`(标题以 `[GEO]` 开头的 SEO/GEO 修复链路)
+  - 两个仓共用 ATOMGIT_TOKEN / 同一 portal 注册表概念 / 同一 self-hosted runner
+    (`portal-ci-x86` 与 `portal-x86` 是**同一台物理机**)/ 同一组 atomgit-api 客户端
+    / 同一份"mirror atomgit issue 到 GitHub 协调仓"的逻辑
+  - 两边各自维护 portal owner/repo 列表(community-map.js vs portals.yml),
+    新增 portal(如 MindSpore)需要双倍改动,容易漂移
+  - 触发方式不一致:portal 链路是 `/accept` 评论 + mirror dispatch,GEO 是单纯
+    cron 全量扫,提交者不知道自己的 issue 什么时候被处理
+- 选项:
+  - A. 两个仓继续独立,只共享 portals.yml(symlink / 跨仓 fetch)。简单但漂移风险高
+  - B. **portal-workflow 作为唯一协调仓,geo-develop 进 packages/geo-develop/ 成为
+    monorepo 一员;mirror 按标题前缀分流到不同 workflow**
+  - C. 把 GEO 链路改写成 portal-self-service 的第 7 个 stage(在已有 6 stage 后串)。
+    实现成本高 + 阶段语义不一致(GEO 不需要 design review),拒绝
+- 决定: B
+- 后果:
+  - **目录结构**: `packages/portal-workflow/`(本仓原内容)+ `packages/geo-develop/`
+    (从原 geo-develop 仓 cp 进来,不保留 git history,由用户授权放弃)+ 根级
+    `.github/`(GHA 只识根级 workflows / actions,不能下沉)+ `pnpm-workspace.yaml`
+    + root `package.json`(workspace 元数据,无业务 deps)
+  - **路径解析**:
+    - workflow 用 `defaults.run.working-directory: packages/<pkg>/` 让 `run:` 步骤
+      CWD 落到正确包。`defaults` **不影响** `uses:` 里的相对路径(`./.github/actions/...`
+      始终从 repo root 看)
+    - composite action 拿绝对路径用 `${{ github.workspace }}/packages/<pkg>/scripts/...`,
+      不能用 `${{ github.action_path }}/../../../scripts/...` 之类的相对跳出,
+      因为 action 本身放在根级 `.github/actions/`,跳出去走到 repo root,与脚本所在
+      包不在同一层
+    - scripts 内部 `__dirname` 相对路径自动跟随移动,无需修改(`scripts/lib/foo.js`
+      引用 `../../config/portals.yml` 仍解析到包内 `config/portals.yml`)
+  - **mirror 分流**(本 ADR 的关键收益):
+    - 标题前缀 `[GEO]` → label `kind:geo` + `repository_dispatch type=geo-fix-requested`
+      → `geo-fix.yml`
+    - 其他 → label `kind:portal` + `repository_dispatch type=mirror-accepted`
+      → `portal-self-service.yml`
+    - `event_type` 即 workflow `on.repository_dispatch.types` 的路由 key,**无需 if
+      gate**;label 仅用于自愈重派 / 人工查阅区分
+    - 自愈逻辑同步按 `kind:*` label 选择重派事件
+  - **runner 单点**: 两条链路共跑 `portal-ci-x86`(原 geo-develop 仓用的
+    `portal-x86` 是同一台物理机别名),保留单 runner 模型,不引入第二个 self-hosted
+    runner。GEO 链路 timeout 60min 与 portal 链路对齐,真撞了 concurrency group
+    会按 atomgit_owner+repo 串行
+  - **概念统一**:
+    - GEO 链路也接 `/accept` / `/retry` 评论(限 `kind:geo` label),与 portal 链路
+      触发口一致;提交者体验对齐
+    - GEO 链路 community-map.js 的 owner 字段对齐 `gzbang`(ADR-0021 / Step 1b),
+      跟 portals.yml 同步演进
+  - **不做的事**:
+    - 不抽 packages/shared/(token / api client 客户端虽然概念相同,但 portal 链路
+      与 GEO 链路依赖的 atomgit-api 内部细节不完全一致,强抽出来要先做 contract
+      对齐,得不偿失。本期保留各包独立的 lib/atomgit-api.js,等真出现要同步改的
+      时候再合)
+    - 不合 poll-pr-status.js 与 poll-portal-status.js(后者目前在 geo-develop 仓
+      暂未启用,合并是空操作;留待真启用 GEO PR 轮询时再做)
+    - geo-develop 老仓不保留 git history(用户授权放弃)
