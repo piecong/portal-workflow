@@ -196,6 +196,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[1/6] 需求分析** 进行中…\n\n- agent: `requirement-analyst`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 1: requirement-analyst'
+        id: stage1
         if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         run: node scripts/stages/01-analyze-requirement.js
@@ -212,6 +213,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤3 轮)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 2: architect + design-reviewer'
+        id: stage2
         if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         run: node scripts/stages/02-design-architecture.js
@@ -246,6 +248,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[4/6] 代码开发 + 评审** 进行中…\n\n- agent: `developer` → `code-reviewer`(循环 ≤3 轮)\n- 大仓 grep + LLM 思考可能耗时 5–15 分钟,无回响请看实时日志\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3: developer + code-reviewer'
+        id: stage3
         if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         env:
@@ -264,6 +267,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[5/6] 测试** 进行中…\n\n- agent: `tester`(补 vitest 用例 + 跑 `pnpm test:unit`)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 4: tester'
+        id: stage4
         if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         env:
@@ -324,6 +328,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$BRANCH_ISSUE"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 6: push branch + create PR'
+        id: stage6
         if: steps.decide.outputs.should_run_stage_6 == 'true'
         shell: bash
         env:
@@ -358,8 +363,51 @@ jobs:
       - name: Comment failure summary
         if: failure()
         shell: bash
+        env:
+          # 各 stage step 的 outcome(success/failure/skipped/cancelled)。
+          # 取最早 outcome=failure 的那个就是真正失败的 stage —
+          # 后续 stage 因 fail-fast 不会执行,outcome 会是 skipped 或空。
+          # clone 也带 id,把"拉取 portal 仓"独立报出来(纯网络/磁盘问题,
+          # 跟 developer agent 失败不是一回事)。
+          OUTCOME_STAGE1: ${{ steps.stage1.outcome }}
+          OUTCOME_STAGE2: ${{ steps.stage2.outcome }}
+          OUTCOME_CLONE: ${{ steps.clone.outcome }}
+          OUTCOME_STAGE3: ${{ steps.stage3.outcome }}
+          OUTCOME_STAGE4: ${{ steps.stage4.outcome }}
+          OUTCOME_STAGE6: ${{ steps.stage6.outcome }}
         run: |
+          set -euo pipefail
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY=$'❌ 自动化流程失败。\n\n- 命令: `${{ steps.parse.outputs.command }}`\n- 起始阶段: `${{ steps.parse.outputs.start_stage }}`\n- run: '"$RUN_URL"$'\n\n请查看 run 日志定位失败 stage,修正后用对应 `/retry-<stage>` 续跑。'
+
+          # 映射:第一个 outcome=failure 的 stage → (人读阶段名, retry 命令)
+          # Stage 1 没有专属 retry-init 命令,失败只能 /accept 全跑 — 因为
+          # 需求分析的产物会被 stage 2/3 依赖,跳过它无意义
+          # Stage 5 (build smoke) 永远 success(|| echo 兜底),不会进这里
+          if   [ "$OUTCOME_STAGE1" = "failure" ]; then STAGE='[1/6] 需求分析';    RETRY='/accept'         ; AGENT='requirement-analyst'
+          elif [ "$OUTCOME_STAGE2" = "failure" ]; then STAGE='[2/6] 架构设计 + 评审'; RETRY='/retry-design'   ; AGENT='architect + design-reviewer'
+          elif [ "$OUTCOME_CLONE"  = "failure" ]; then STAGE='[3/6] 拉取 portal 仓'; RETRY='/retry-develop'  ; AGENT='clone-portal action'
+          elif [ "$OUTCOME_STAGE3" = "failure" ]; then STAGE='[4/6] 代码开发 + 评审'; RETRY='/retry-develop'  ; AGENT='developer + code-reviewer'
+          elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE='[5/6] 测试';        RETRY='/retry-test'     ; AGENT='tester'
+          elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE='[6/6] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr'; AGENT='push-pr'
+          else                                         STAGE='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry'; AGENT='-'
+          fi
+
+          # 不用 heredoc:body 里有三反引号(``` ),即便 EOF 不加引号,
+          # bash 也会把它当命令替换 → 评论会缺一对反引号或塞进随机输出。
+          # 直接用双引号字符串 + \` 转义,保留 ${VAR} 展开能力。
+          BODY="❌ 自动化流程失败 — **${STAGE}**
+
+          - 失败环节: \`${AGENT}\`
+          - 触发命令: \`${{ steps.parse.outputs.command }}\` (起始阶段: \`${{ steps.parse.outputs.start_stage }}\`)
+          - 实时日志: ${RUN_URL}
+
+          ### 续跑命令
+          修正后在本 issue 评论:
+
+          \`\`\`
+          ${RETRY}
+          \`\`\`
+
+          > 也可以 \`/retry\` 让流程自己决定从哪一步续跑(读 \`state.json\`)。"
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
           gh issue edit $ISSUE_NUMBER --repo ${{ github.repository }} --add-label "failed" || true
