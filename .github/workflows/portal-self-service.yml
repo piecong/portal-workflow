@@ -146,6 +146,35 @@ jobs:
           esac
           echo "start_stage=$START" >> $GITHUB_OUTPUT
 
+      - name: Decide which stages to run
+        # 一次性根据 start_stage 算出 6 个 stage 的 should_run_stage_N 布尔值,
+        # 后续每个 stage step 的 if: 直接读 steps.decide.outputs.should_run_stage_N。
+        # 替代旧的 `if: contains(fromJSON('[...]'), steps.parse.outputs.start_stage)`
+        # 18 处手写枚举 — 加新 stage 只改这一处(TODO #3)。
+        id: decide
+        shell: bash
+        env:
+          START: ${{ steps.parse.outputs.start_stage }}
+        run: |
+          set -euo pipefail
+          # 规则:start_stage 是入口 stage,从它开始往后所有 stage 都跑。
+          # auto:/retry 占位,目前 workflow 不读 state.json,按"全跑"兜底
+          # (这是历史行为,见 ADR-0004 注释里 "/retry → 读 state.json 决定" 的未完成实现)。
+          declare -A RUN
+          for i in 1 2 3 4 5 6; do RUN[$i]=false; done
+          case "$START" in
+            init|auto)  for i in 1 2 3 4 5 6; do RUN[$i]=true; done ;;
+            design)     for i in 2 3 4 5 6; do RUN[$i]=true; done ;;
+            implement)  for i in 3 4 5 6; do RUN[$i]=true; done ;;
+            tested)     for i in 4 5 6; do RUN[$i]=true; done ;;
+            push-pr)    RUN[6]=true ;;
+            *)          echo "unknown start_stage: $START" >&2; exit 1 ;;
+          esac
+          for i in 1 2 3 4 5 6; do
+            echo "should_run_stage_$i=${RUN[$i]}" >> $GITHUB_OUTPUT
+          done
+          echo "decide: start=$START → run 1=${RUN[1]} 2=${RUN[2]} 3=${RUN[3]} 4=${RUN[4]} 5=${RUN[5]} 6=${RUN[6]}"
+
       - name: Ack on issue (init progress board)
         shell: bash
         run: |
@@ -166,46 +195,46 @@ jobs:
           echo "url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> $GITHUB_OUTPUT
 
       - name: '[1/6] 🔄 需求分析 — 开始'
-        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=1 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[1/6] 需求分析** 进行中…\n\n- agent: `requirement-analyst`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 1: requirement-analyst'
-        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         run: node scripts/stages/01-analyze-requirement.js
       - name: '[1/6] ✅ 需求分析 — 完成'
-        if: contains(fromJSON('["init"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=1 --state=done
 
       - name: '[2/6] 🔄 架构设计 + 评审 — 开始'
-        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=2 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤3 轮)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 2: architect + design-reviewer'
-        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         run: node scripts/stages/02-design-architecture.js
       - name: '[2/6] ✅ 架构设计 + 评审 — 完成'
-        if: contains(fromJSON('["init","design"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=2 --state=done
 
       - name: '[3/6] 🔄 拉取 portal 仓 — 开始'
-        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         run: |
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[3/6] 拉取 portal 仓** 进行中…\n\n- 首次约 3 分钟(浅克隆 ~4GB),缓存命中 ~10s\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3 prep: clone portal'
         id: clone
-        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         uses: ./.github/actions/clone-portal
         with:
           owner: ${{ steps.resolve.outputs.portal_owner }}
@@ -216,32 +245,32 @@ jobs:
           feature_branch: feature/issue-${{ steps.resolve.outputs.portal_issue_number || env.ISSUE_NUMBER }}
 
       - name: '[4/6] 🔄 代码开发 + 评审 — 开始'
-        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=3 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[4/6] 代码开发 + 评审** 进行中…\n\n- agent: `developer` → `code-reviewer`(循环 ≤3 轮)\n- 大仓 grep + LLM 思考可能耗时 5–15 分钟,无回响请看实时日志\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 3: developer + code-reviewer'
-        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: node scripts/stages/03-implement-feature.js
       - name: '[4/6] ✅ 代码开发 + 评审 — 完成'
-        if: contains(fromJSON('["init","design","implement"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=3 --state=done
 
       - name: '[5/6] 🔄 测试 — 开始'
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=4 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[5/6] 测试** 进行中…\n\n- agent: `tester`(补 vitest 用例 + 跑 `pnpm test:unit`)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 4: tester'
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
@@ -260,19 +289,19 @@ jobs:
           fi
           node scripts/stages/04-test.js
       - name: '[5/6] ✅ 测试 — 完成'
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=4 --state=done
 
       - name: '🔄 Build smoke — 开始(best-effort,不阻塞)'
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=5 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **Build smoke** 进行中(best-effort,失败不阻塞)…\n\n- `pnpm install` + `pnpm build`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 5: build smoke (best-effort)'
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
@@ -285,12 +314,12 @@ jobs:
           node scripts/stages/05-build-smoke.js || echo "(build smoke 失败,继续)"
       - name: '✅ Build smoke — 完成'
         # build smoke 自身永远 success(失败已 || 兜底),done 标记直接落
-        if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=5 --state=done
 
       - name: '[6/6] 🔄 push 分支 + 提 PR — 开始'
-        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_6 == 'true'
         shell: bash
         env:
           # 分支名用 portal 仓上的 atomgit issue 号(给 atomgit reviewer 看的)。
@@ -301,7 +330,7 @@ jobs:
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
             $'🔄 **[6/6] 推 AtomGit 分支 + 提 PR** 进行中…\n\n- 分支: `feature/issue-'"$BRANCH_ISSUE"$'`\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 6: push branch + create PR'
-        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_6 == 'true'
         shell: bash
         env:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
@@ -314,7 +343,7 @@ jobs:
           echo "PORTAL_DIR=$PORTAL_DIR HOME=$HOME"
           node scripts/stages/06-push-pr.js
       - name: '[6/6] ✅ push 分支 + 提 PR — 完成'
-        if: contains(fromJSON('["init","design","implement","tested","push-pr"]'), steps.parse.outputs.start_stage)
+        if: steps.decide.outputs.should_run_stage_6 == 'true'
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=6 --state=done
 

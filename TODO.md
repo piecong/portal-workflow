@@ -25,15 +25,6 @@
 
 ---
 
-### #3 workflow YAML 里手写的 stage gate 极易出 bug
-
-- **现状**:[.github/workflows/portal-self-service.yml:158-302](.github/workflows/portal-self-service.yml#L158-L302) 每 stage 重复 `if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)`
-- **症状**:6 stage × 3 step(开始 / 执行 / 完成) = 18 处手写枚举,新增 stage 必漏
-- **建议**:加 `Decide stages` step,一次输出 `should_run_stage_N=true/false`,后面 step 统一 `if: steps.decide.outputs.should_run_stage_2 == 'true'`
-- **影响面**:`portal-self-service.yml` 一处;可与 #1 合并改造
-
----
-
 ### #5 self-hosted runner 单点 + cache 共享 = 隐性数据竞争
 
 - **现状**:[scripts/lib/portal-clone.js:124-147](scripts/lib/portal-clone.js#L124-L147) 的 `refreshCache` 对同一 portal 仓的 `$HOME/portal-workflow-data/<repo>/` 做 `git reset --hard`
@@ -126,6 +117,16 @@
 ---
 
 ## Done
+
+### #3 workflow stage gate 改 decide step — 2026-05-25
+
+- **方案**:加 `Decide which stages to run` step,从 start_stage 一次性算出
+  `should_run_stage_1..6` 6 个布尔输出。后面 18 处 step 级 `if:` 统一改成
+  `steps.decide.outputs.should_run_stage_N == 'true'`,新增 stage 只改 decide
+  case 一处。
+- **改动**:[.github/workflows/portal-self-service.yml](.github/workflows/portal-self-service.yml)
+  在 `Parse command` 后加 `Decide` step;`grep -c "should_run_stage"` = 23 处
+  (1 decide step 内部 + 18 stage 级 if 条件 + 4 注释引用)。js-yaml 解析验证通过。
 
 ### #2 三套状态机的 enum 统一到 config/stages.yml — 2026-05-25
 
