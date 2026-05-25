@@ -316,7 +316,7 @@
     新的污染模式(例如 opencode 升级换了 `~/.claude/` 物化路径)
   - **stage 3 必须传 logDir**:任何**未来新增的会改 portal 代码**的 agent stage,opencode
     调用都必须 `workDir: portalDir + logDir: workDirOf(issue)`;不传 logDir = 走 workDir
-    = 把日志写进 git tree → 重蹈污染。在 [opencode-run.js](scripts/lib/opencode-run.js)
+    = 把日志写进 git tree → 重蹈污染。在 [opencode-run.js](../packages/self-service/scripts/lib/opencode-run.js)
     JSDoc 里写明这个约束。
   - **不需要 PR 大小自动拒绝**:developer.md 的 30 文件硬上限 + reviewer 评审循环是软约束,
     够用了。再加机器阈值会增加假阴性 reject 真实改动的风险。
@@ -1071,10 +1071,10 @@
   ADR-0024(命令路由)+ ADR-0025(portal-registry 抽出)
 - 上下文:
   - ADR-0022 后,geo-fix 跟 self-service 同处一个 monorepo,但流水线设计差异巨大:
-    - **self-service**:6 stage 状态机([config/stages.yml](packages/self-service/config/stages.yml))
+    - **self-service**:6 stage 状态机([config/stages.yml](../packages/self-service/config/stages.yml))
       requirement → design → implement → tested → built → push-pr,每 stage 独立脚本
       + state.json 持久化 + `/retry-<stage>` 精细化重试 + `stage:*` label 标识
-    - **geo-fix**:**单 job monolithic**,[execute-fix-runs.js](packages/geo-fix/scripts/execute-fix-runs.js)
+    - **geo-fix**:**单 job monolithic**,[execute-fix-runs.js](../packages/geo-fix/scripts/execute-fix-runs.js)
       一个文件里黑盒跑"clone → opencode → verify → critic → PR" 7 phase,失败兜底
       回到第 1 步重跑(已写好的代码改动 + 已构建的 dist 全丢)
   - 实际暴露的问题:
@@ -1124,7 +1124,7 @@
     自动覆盖 geo 流;`failed` label 也跟 self-service 一样**叠加**(`gh issue edit
     --add-label failed`,不替换 stage:* — 保留原阶段以便定位在哪炸)
   - **agent 自探 build**(不在 portal-registry 配 build 命令):
-    复用现成 [portal-build.js](packages/geo-fix/scripts/lib/portal-build.js) 的 detect
+    复用现成 [portal-build.js](../packages/geo-fix/scripts/lib/portal-build.js) 的 detect
     策略(pm:pnpm-lock > yarn.lock > package-lock;build script:build:geo > build
     > docs:build > ...;output dir:dist > app/.vitepress/dist > .output/public > ...
     挑 build 后修改时间最新的)。符合 ADR-0018 "portal-workflow 不预定义上游层级"。

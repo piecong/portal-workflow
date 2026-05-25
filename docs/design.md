@@ -1,0 +1,596 @@
+# Portal Workflow 设计文档
+
+本文档介绍 portal-workflow monorepo 的整体技术架构、两条主链路(self-service / geo-fix)的内部
+流程、agent 编排细节、以及共享基础设施(mirror / preview / poll / portal-registry)。
+
+> 想要快速跑通 → 看 [根 README](../README.md)。想看为什么这么设计(架构决策历史)→ 看 [decisions.md](decisions.md)。
+
+## 目录
+
+- [整体架构](#整体架构)
+- [Agent 编排流程](#agent-编排流程)
+- [self-service 链路(6 stage)](#self-service-链路6-stage)
+- [geo-fix 链路(5 stage)](#geo-fix-链路5-stage)
+- [共享基础设施](#共享基础设施)
+- [仓库结构](#仓库结构)
+- [配置参考](#配置参考)
+- [本地调试](#本地调试)
+- [范围与限制](#范围与限制)
+
+## 整体架构
+
+跨平台两层 + 两条主链路 + 三个共享基础设施。
+
+- **平台两层**:上游 portal 仓托管在 **AtomGit**(atomgit.com);本仓(`gzbang/portal-workflow`)
+  是 issue 池 + GitHub Actions 触发中枢,托管在 **GitHub**。
+- **主链路两条**:`self-service`(6 stage,通用需求/缺陷)+ `geo-fix`(5 stage,SEO/GEO 修复)。
+  分别由 `/accept` 和 `/accept-geo` 评论命令路由(ADR-0024)。
+- **共享基础设施**:`mirror-issues`(30 分钟扫 atomgit + 评论分流派发)+ `preview-deploy`
+  (PR 创建后 k8s 部署 vite-dev pod)+ `poll-pr-status`(4 小时轮询 PR 合并 + close issue)。
+
+```mermaid
+flowchart TB
+    USER[/"提交者在 atomgit portal 仓提 issue"/]
+    ACCEPT[/"维护者顶格评论<br/>/accept · /accept-geo"/]
+    MIRROR["mirror-issues.yml<br/>cron 30min<br/>扫评论 + 白名单分流"]
+    GHISSUE[("GH 协调 mirror issue<br/>kind:portal · kind:geo<br/>+ stage:* label")]
+
+    subgraph chains["主链路(两条)"]
+        direction LR
+        SS["self-service.yml<br/>6 stage<br/>requirement → design →<br/>implement → built →<br/>tested → push-pr"]
+        GF["geo-fix.yml<br/>5 stage<br/>parse → implement →<br/>built → tested → push-pr"]
+    end
+
+    PR["AtomGit portal 仓 PR<br/>feature/issue-N · geo/fix-..."]
+    PREVIEW["preview-deploy.yml<br/>k8s vite-dev pod<br/>仅 openEuler"]
+    POLL["poll-pr-status.yml<br/>cron 4h<br/>查 PR 合并 + close issue"]
+    DONE[/"PR 合并 → issue 关闭<br/>预览资源 cleanup"/]
+
+    USER --> ACCEPT --> MIRROR --> GHISSUE
+    GHISSUE -- "kind:portal · /accept" --> SS
+    GHISSUE -- "kind:geo · /accept-geo" --> GF
+    SS --> PR
+    GF --> PR
+    PR -- "self-service only" --> PREVIEW
+    PREVIEW -- "预览 URL 评论回 mirror issue" --> GHISSUE
+    PR --> POLL --> DONE
+
+    classDef trigger fill:#fef3c7,stroke:#92400e
+    classDef chain fill:#dbeafe,stroke:#1e40af
+    classDef infra fill:#dcfce7,stroke:#166534
+    class USER,ACCEPT trigger
+    class SS,GF chain
+    class MIRROR,PREVIEW,POLL infra
+```
+
+**关键点**:
+
+- `kind:portal` / `kind:geo` label 在 mirror 阶段就贴好,workflow `if` guard 按 label 分流;
+  共享阶段(`implement` / `built` / `tested` / `push-pr`)直接共用 `stage:*` label,
+  geo 专属阶段才用 `stage:geo-*` 前缀(ADR-0026)
+- 任意 stage 失败 → 叠加 `failed` label(不替换原 `stage:*`,保留失败位置信息)+ 评论失败摘要
+- `repository_dispatch` event_type(`mirror-accepted` / `geo-fix-requested`)本身即 workflow 路由 key
+  (ADR-0024 + ADR-0015)
+
+## Agent 编排流程
+
+self-service 6 agent + geo-fix 2 agent,均由 opencode CLI 驱动,共用 state.json 持久化 +
+progress board 进度可视化。
+
+```mermaid
+flowchart TB
+    subgraph ss["self-service · packages/self-service/.github/agents/"]
+        direction TB
+        A1["requirement-analyst<br/>issue → requirements.md"]
+        A2["architect<br/>→ architecture-design.md"]
+        A3{{"design-reviewer<br/>verdict gate"}}
+        A4["developer<br/>改 portal 代码"]
+        A5{{"code-reviewer<br/>verdict gate"}}
+        A6["tester<br/>补 vitest + 跑测"]
+        A1 --> A2 --> A3
+        A3 -- PASSED --> A4
+        A3 -- NEEDS_ADJUSTMENT<br/>(≤3 轮) --> A2
+        A3 -- FAILED · 超 3 轮 --> X1[("失败 → failed label")]
+        A4 --> A5
+        A5 -- PASSED --> A6
+        A5 -- NEEDS_ADJUSTMENT<br/>(≤3 轮) --> A4
+        A5 -- FAILED · 超 3 轮 --> X1
+    end
+
+    subgraph gf["geo-fix · packages/geo-fix/.github/agents/"]
+        direction TB
+        B1["geo-developer<br/>按 tasks.json 修 SEO/GEO"]
+        B2{{"geo-code-reviewer<br/>verdict gate(单轮)"}}
+        B1 --> B2
+        B2 -- pass · warn --> B3[("继续 build → test → PR")]
+        B2 -- block --> X2[("失败 → failed label")]
+    end
+
+    STATE[("state.json<br/>$HOME/portal-workflow-data/<br/>work/&lt;issue&gt;/ · geo-work/&lt;community&gt;-&lt;issue&gt;/")]
+    BOARD[("progress board<br/>GH mirror issue 评论<br/>6 槽位 / 5 槽位")]
+
+    A1 -.写产物路径.-> STATE
+    A4 -.写产物路径.-> STATE
+    B1 -.写产物路径.-> STATE
+    ss -.每 stage 起止.-> BOARD
+    gf -.每 stage 起止.-> BOARD
+
+    classDef agent fill:#dbeafe,stroke:#1e40af
+    classDef verdict fill:#fef3c7,stroke:#92400e
+    classDef fail fill:#fecaca,stroke:#991b1b
+    classDef store fill:#e9d5ff,stroke:#6b21a8
+    class A1,A2,A4,A6,B1 agent
+    class A3,A5,B2 verdict
+    class X1,X2 fail
+    class STATE,BOARD store
+```
+
+**verdict 协议**(reviewer 输出末尾必须有的字段):
+
+- self-service 三档:`PASSED` / `NEEDS_ADJUSTMENT` / `FAILED`,前两档触发 review loop ≤3 轮,
+  最后一档或超轮直接 fail-fast
+- geo-fix 三档:`pass` / `warn` / `block`,**单轮**判定,无 review loop(geo 当前实现,
+  ADR-0026 后续 followup 再考虑 ≤3 轮)
+
+**状态持久化**:
+
+- `state.json` 记录每个 stage 的产物绝对路径(requirements.md / architecture-design.md /
+  diff / build summary / test report / pr url 等),per-stage retry 时下游 stage 读它就能续跑
+- progress board 是 GH mirror issue 上的一条 sticky 评论,workflow 用 `progress-board.js`
+  helper 在每个 stage 起止 mark in_progress / done,reviewer 在 issue 页就能看实时进度
+
+## self-service 链路(6 stage)
+
+### 触发器
+
+| 触发 | 命令/事件 | 行为 |
+| --- | --- | --- |
+| `issue_comment.created` | `/accept` | 全 6 stage 串联跑完 |
+| `issue_comment.created` | `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` | 从指定 stage 续跑(`/retry` auto 读 state 判断) |
+| `repository_dispatch` (type=mirror-accepted) | 由 mirror 派发(`/accept` atomgit 评论) | 等价 mirror issue 上 /accept |
+| `repository_dispatch` (type=preview-deploy) | 由 push-pr stage 自动 dispatch | 触发预览部署 |
+
+### 6 stage 详解
+
+```text
+[1] requirement-analyst    读 issue → /tmp/.../requirements.md → 评论
+[2] architect              requirements → architecture-design.md
+    + design-reviewer 循环 ≤3 (verdict=PASSED 进下一阶段;NEEDS_ADJUSTMENT 修正;FAILED/3 轮失败)
+[3] clone-portal           持久 cache,checkout feature/issue-N(基于 origin/<portal default_branch>)
+[4] developer              改 portal 代码(在 portal working copy 里直接 Edit)
+    + code-reviewer 循环 ≤3 (读 git diff,verdict 同上)
+[5] tester                 补 vitest 用例 + pnpm test:unit
+[6] build smoke            pnpm install + pnpm build(best-effort,失败不阻塞)
+[7] push branch + createPR git push feature/issue-N + AtomGit createPR/updatePR fallback
+                           dispatch preview-deploy
+```
+
+> stage **编号** 与 GH 协调 issue 上的 `stage:*` label 一一对应(`requirement` / `design` /
+> `implement` / `built` / `tested` / `pr-created`);build 是 best-effort 无单独 retry 命令
+> (失败不阻塞),其他每个 stage 都有对应 `/retry-<suffix>`(详见 ADR-0026)。
+
+### state.json schema(self-service)
+
+存储路径:`$HOME/portal-workflow-data/work/<issue>/state.json`
+
+```json
+{
+  "stage": "requirement|design|implement|built|tested|push-pr",
+  "issue_number": 42,
+  "portal_owner": "openeuler",
+  "portal_repo": "openEuler-portal",
+  "portal_default_branch": "master",
+  "branch_name": "feature/issue-42",
+  "requirements_md": "/abs/path/requirements.md",
+  "design_md": "/abs/path/architecture-design.md",
+  "diff_summary": "...",
+  "test_report": "...",
+  "pr_url": "https://atomgit.com/.../pulls/123",
+  "ts_started": "...",
+  "ts_updated": "..."
+}
+```
+
+由 [`packages/self-service/scripts/lib/work-context.js`](../packages/self-service/scripts/lib/work-context.js)
+的 `readState` / `writeState` 读写。
+
+## geo-fix 链路(5 stage)
+
+### 流程图
+
+```mermaid
+flowchart TB
+    USER[/"atomgit issue<br/>标题 [GEO](社区软约定)"/]
+    ACCEPT[/"维护者评论 /accept-geo<br/>(mirror cron 30min 扫)"/]
+    MIRROR["mirror-issues.yml<br/>dispatch type=geo-fix-requested"]
+
+    subgraph chain["geo-fix.yml 5 stage"]
+        direction TB
+        S1["[1/5] parse<br/>scan + build-fix-tasks → tasks.json"]
+        S2["[2/5] implement<br/>clone portal + geo-developer + geo-code-reviewer"]
+        S3["[3/5] built<br/>agent 自探 build → dist"]
+        S4["[4/5] tested<br/>SEO 静态校验(TDK / schema / sitemap / static-render)"]
+        S5["[5/5] push-pr<br/>git push + createPR(verify summary 进 PR body)"]
+    end
+
+    POLL["poll-pr-status.yml<br/>(由 self-service 兜底关 issue)"]
+
+    USER --> ACCEPT --> MIRROR --> S1 --> S2 --> S3 --> S4 --> S5
+    S5 -- "PR 合并" --> POLL
+
+    classDef trigger fill:#fef3c7,stroke:#92400e
+    classDef stage fill:#dbeafe,stroke:#1e40af
+    class USER,ACCEPT,MIRROR trigger
+    class S1,S2,S3,S4,S5 stage
+```
+
+每个 stage 跑前/后都更新 GH 协调 issue 的 `stage:*` label + 进度板评论(`geo-progress-board.js`),
+并把 stage 产物路径写进 `$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`。
+
+### Retry 命令
+
+GH 协调 issue 评论支持以下命令(必须带 `kind:geo` label,否则被 self-service workflow 抢走):
+
+| 命令 | 起始 stage | 用途 |
+| --- | --- | --- |
+| `/accept-geo` | parse | 全跑 5 stage |
+| `/retry-geo` | auto | 读 state.json 续跑(对应失败兜底场景) |
+| `/retry-develop` | implement | 重跑 geo-developer + geo-code-reviewer |
+| `/retry-build` | built | 重跑 build(geo 专属,self-service 没有) |
+| `/retry-test` | tested | 重跑 SEO 静态校验 |
+| `/retry-pr` | push-pr | 重跑 push + createPR |
+
+stage 同名 retry 命令跟 self-service 共享,workflow 按 `kind:geo` label 分流(详见 ADR-0024 / ADR-0026)。
+
+### 核心脚本
+
+5 stage 主链路(`packages/geo-fix/scripts/stages/`):
+
+| 脚本 | Stage | 用途 |
+| --- | --- | --- |
+| `stages/01-parse.js` | parse | scan atomgit [GEO] issue → questions.json → tasks.json |
+| `stages/02-implement.js` | implement | clone portal + geo-developer 自动修复 + geo-code-reviewer 评审 |
+| `stages/03-build.js` | built | 调 `portal-build.buildPortal(workDir)` 自探 pm + build script + output dir |
+| `stages/04-test.js` | tested | 调 `verifyFixesInWorkDir(...)` 在 dist 上跑 SEO 静态校验 |
+| `stages/05-push-pr.js` | push-pr | git commit + push + createPR(verify summary + critic 评审进 PR body) |
+
+辅助脚本:
+
+| 脚本 | 用途 |
+| --- | --- |
+| `scan-geo-issues.js` | 列 atomgit `[GEO]` open issue + 过滤已处理(被 01-parse 调用) |
+| `build-fix-tasks.js` | 从 issue 抽 problem_ids,查 questions.json,构建 tasks(被 01-parse 调用) |
+| `comment-geo-stage.js` | GH 协调 issue 切 stage 标签 + 阶段评论 |
+| `comment-geo-result.js` | GH 协调 issue 终态评论(stage 化主链路不走;execute-fix-runs.js / dry-run 兜底用) |
+| `execute-fix-runs.js` | (legacy)旧 monolithic 修复脚本,5 stage 稳定后下一轮删 |
+| `poll-portal-status.js` | (暂未启用)轮询 portal PR 合并 + 关 issue,目前借 self-service 的 `poll-pr-status` 兜底 |
+
+### state.json schema(geo-fix)
+
+存储路径:`$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`(跟 self-service
+的 `work/<issue>/` 隔离,避免 issue 号撞 namespace)。
+
+```json
+{
+  "stage": "parse|implement|built|tested|push-pr",
+  "geo_issue_number": 123,
+  "gh_mirror_issue": 45,
+  "portal_owner": "openeuler",
+  "portal_repo": "openEuler-portal",
+  "portal_default_branch": "master",
+  "community": "openEuler",
+  "branch_name": "geo/fix-openeuler-123",
+  "parse_result": "/abs/path/tasks.json",
+  "implement_result": "/abs/path/fix-result.json",
+  "build_result": { "ok": true, "output_dir": "...", "pm": "pnpm" },
+  "test_result": "/abs/path/verify.json",
+  "ts_started": "...",
+  "ts_updated": "..."
+}
+```
+
+### SEO 静态校验维度(tested 阶段)
+
+| 维度 | 检查 | 实现 |
+| --- | --- | --- |
+| 静态化(SSG/SSR) | HTTP 抓 vs Browser 抓,内容差异判 SPA | `packages/geo-fix/scripts/checks/static-render.js` |
+| Schema(JSON-LD) | 解析 `<script type=application/ld+json>` + 字段 | `packages/geo-fix/scripts/checks/schema.js` |
+| TDK | `<title>` 10-60 字符 / `<meta description>` 50-160 字符 | `packages/geo-fix/scripts/checks/tdk.js` |
+| Sitemap 包含性 | 拉 sitemap.xml(支持 sitemapindex 递归) | `packages/geo-fix/scripts/checks/sitemap-inclusion.js` |
+
+顶层入口 `verifyFixesInWorkDir(...)` 在
+[`packages/geo-fix/scripts/checks/post-fix-verify.js`](../packages/geo-fix/scripts/checks/post-fix-verify.js)。
+
+### Community 配置
+
+定义在 [`packages/geo-fix/scripts/lib/community-map.js`](../packages/geo-fix/scripts/lib/community-map.js):
+
+| Community | Portal 仓 | 官网域 |
+| --- | --- | --- |
+| openEuler | openeuler/openEuler-portal | www.openeuler.org, www.openeuler.openatom.cn |
+| MindSpore | mindspore/mindspore-portal | www.mindspore.cn |
+
+### Issue 格式要求
+
+标题:必须以 `[GEO]` 开头(社区软约定,仅作扫窗过滤,不参与路由)。
+
+Body 必须包含 `## 涉及问题` 表格:
+
+```markdown
+## 涉及问题
+| 问题ID | 问题 | 引用率 | 已引用平台 |
+| --- | --- | --- | --- |
+| q_074 | openEuler Compass-CI... | 15% | ChatGPT, Perplexity |
+| q_123 | ... | 8% | Gemini |
+```
+
+第一列 `问题ID`(q_xxx 格式)用于匹配 questions.json 数据。
+
+### 防重复处理机制
+
+**双重检查**:
+
+1. **评论标记检查**:检查 issue 评论是否已有 `<!-- geo-processed v1 -->` 标记
+2. **PR 分支检查**:检查 portal 仓库是否已有 `geo/fix-{community}-{issue_number}` 分支的 open PR
+   - 若 PR 存在,进一步检查 PR 评论是否包含 `/retest-geo`
+   - 有 `/retest-geo` 且 PR 未更新 → 继续处理(重新修复)
+   - 无 `/retest-geo` 或 PR 已更新 → 跳过
+
+**跳过逻辑**:
+
+- 无问题 ID → 跳过
+- issue 评论有"GEO 自动修复失败" → 继续处理(上次失败)
+- issue 评论有跳过标记(无问题 / 无官网 URL) → 跳过
+- issue 评论有成功标记 + 无 PR → 继续处理(可能上次没创建成功)
+- issue 评论有成功标记 + 有 PR + PR 评论无 `/retest-geo` → 跳过
+- issue 评论有成功标记 + 有 PR + PR 评论有 `/retest-geo` + PR 已更新 → 跳过
+- issue 评论有成功标记 + 有 PR + PR 评论有 `/retest-geo` + PR 未更新 → 继续处理
+
+## 共享基础设施
+
+### portal-registry(`packages/shared/portal-registry/`)
+
+权威 portal 注册表,workspace 内部 deps(ADR-0025)。
+
+- [`portals.yml`](../packages/shared/portal-registry/portals.yml):alias / atomgit owner+repo+branch /
+  website_url / accept_users 白名单
+- [`portals.js`](../packages/shared/portal-registry/portals.js):8 个 export — `loadPortals` /
+  `findByAtomgit` / `findByMirrorMarker` / `defaultPortal` / `mirrorMarker` / `parseMirrorMarker` 等
+- mirror marker:`<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->`,贴在 GH mirror issue
+  body 末尾,反查时解析 owner/repo 得到 portal alias
+
+### mirror 流(`packages/self-service/scripts/mirror-accepted-issues.js`)
+
+`mirror-issues.yml` 30 分钟跑一次,遍历 portals.yml 注册的每个 portal:
+
+1. 扫 atomgit 上所有 open issue 的评论,按 `/accept` / `/accept-geo` 命令 + `accept_users` 白名单
+   筛出接纳候选(评论需精确单词匹配,strip 全部空白 / 换行后等值比较)
+2. 在本仓自动建一个 `[mirror] <原标题>` 的 GH mirror issue(带 `mirror:atomgit` + `kind:portal` /
+   `kind:geo` label + mirror marker)
+3. 贴一条来源 metadata 评论(portal alias / 源 issue URL / 路由 kind / 接纳人,用反引号包裹用户名
+   避免 GitHub ghost-mention)
+4. **按命令派发**:
+   - `/accept` → `repository_dispatch type=mirror-accepted` → `self-service.yml`
+   - `/accept-geo` → `repository_dispatch type=geo-fix-requested` → `geo-fix.yml`
+5. 在 atomgit 原 issue 回评 mirror 启动通知(不暴露协调仓 URL)
+6. **自愈**:若本仓已有 mirror issue 但**无任何 `stage:*` label + 非 failed + 创建超过 15 分钟**,
+   自动按 `kind:*` label 补一发对应 event_type 的 dispatch(ADR-0016)
+
+> `GITHUB_TOKEN` 触发的评论不会再触发其他 workflow(GitHub 平台规则),所以必须用
+> `repository_dispatch` 而不是发 `/accept` 评论(ADR-0015)。
+
+### preview-deploy(`preview-deploy.yml`)
+
+PR 创建后,push-pr stage 自动 `dispatch type=preview-deploy`,触发 `preview-deploy.yml`
+的 k8s 部署 vite-dev pod:
+
+- 域名:`https://${owner}-${repo}-pr-${PR}.${PREVIEW_DOMAIN}/`(默认 `ai.test.osinfra.cn`)
+- 部署完成后评论 PR + 协调 issue
+- 当前**只接 openEuler**(ADR-0009 过渡期),其他 portal 暂不自动预览
+- cleanup:由 `poll-pr-status` 检测到 PR merged → dispatch `preview-cleanup` 清掉 k8s 资源
+
+### poll-pr-status(`poll-pr-status.yml`)
+
+4 小时跑一次:
+
+1. 扫本仓 `stage:pr-created` open issue
+2. 对每条 issue,解 mirror marker 拿 portal 信息,查 AtomGit 上对应 PR 的合并状态
+3. merged → 关闭本仓协调 issue + dispatch `preview-cleanup`
+
+> `stage:pr-created` 是 self-service / geo-fix **共享** label,所以 poll-pr-status 一个 cron
+> 同时覆盖两条主链路(ADR-0026)。
+
+### stage label 共享语义
+
+| label | self-service | geo-fix |
+| --- | --- | --- |
+| `stage:requirement` | ✅ | — |
+| `stage:design` | ✅ | — |
+| `stage:geo-parse` | — | ✅(geo 专属) |
+| `stage:implement` | ✅ | ✅(共享) |
+| `stage:built` | ✅ | ✅(共享) |
+| `stage:tested` | ✅ | ✅(共享) |
+| `stage:pr-created` | ✅ | ✅(共享) |
+| `stage:pushed-empty` | ✅ | ✅(共享) |
+| `stage:geo-skipped` | — | ✅(geo 专属) |
+| `failed` | ✅ 叠加 | ✅ 叠加 |
+
+- 共享阶段直接共用,只有 geo 独有阶段加 `geo-` 前缀
+- 失败 label 是 `failed`,**叠加**而非替换原 `stage:*`,保留失败位置信息便于精准 retry
+- `kind:portal` / `kind:geo` label 在 workflow `if` guard 分流,避免共享 retry 命令(
+  `/retry-develop` / `/retry-test` / `/retry-pr`)被错路由抢走(ADR-0024)
+
+## 仓库结构
+
+monorepo(pnpm workspace),根目录只放 GHA workflow / actions 入口 + workspace 元数据;真正的
+代码 / agent prompt / 配置都在 `packages/*/` 里(详见 ADR-0022 monorepo 合并 + ADR-0023 workflow
+命名 + ADR-0025 portal-registry 抽出)。
+
+```text
+portal-workflow/
+├── .github/                                  GHA 入口(根级是 GHA 唯一认可的位置)
+│   ├── workflows/
+│   │   ├── self-service.yml                  portal 6 stage 主链路 (/accept 触发)
+│   │   ├── preview-deploy.yml                k8s 预览 (repository_dispatch / workflow_dispatch)
+│   │   ├── poll-pr-status.yml                cron 4h 轮询 portal PR 合并 + cleanup
+│   │   ├── mirror-issues.yml                 cron 30min mirror + 按 /accept|/accept-geo 评论分流
+│   │   └── geo-fix.yml                       GEO 5 stage 链路 (geo-fix-requested / /accept-geo)
+│   └── actions/
+│       ├── setup/                            checkout + pnpm install(workflow 复用)
+│       ├── run-agent/                        通用 opencode 调用器(scripts 在 packages/self-service/)
+│       ├── clone-portal/                     持久缓存 clone atomgit portal 仓
+│       └── atomgit-pr/                       AtomGit push + createPR 封装
+├── docs/                                     项目级文档
+│   ├── design.md                             本文档(技术全景 + 流程图)
+│   └── decisions.md                          ADR 历史(26 条决策记录)
+├── packages/
+│   ├── shared/                               跨包共享(workspace 内部 deps)
+│   │   └── portal-registry/                  纳管 portal 注册表(权威唯一)
+│   │       ├── portals.yml                   alias / atomgit owner+repo+branch / website_url / accept_users
+│   │       ├── portals.js                    loader + mirror marker 解析(8 个 export)
+│   │       └── package.json                  name=portal-registry, deps=js-yaml
+│   ├── self-service/                         portal 主链路(6 stage)
+│   │   ├── .github/agents/                   6 个 agent prompt
+│   │   ├── scripts/
+│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / stage-common ...
+│   │   │   ├── stages/01..06-*.js            6 stage 脚本(含 review loop)
+│   │   │   ├── preview-deploy.js             k8s 部署 (deploy/cleanup/status)
+│   │   │   ├── poll-pr-status.js             cron: 查 portal PR + cleanup + close issue
+│   │   │   ├── resolve-portal.js             workflow step: mirror marker → portal-registry
+│   │   │   ├── mirror-accepted-issues.js     cron: 多 portal 循环 mirror,按评论命令分流
+│   │   │   └── templates/vite-dev.yaml       k8s manifest 模板
+│   │   ├── config/stages.yml                 stage enum(发评论 / 打 label / retry)单一权威
+│   │   └── package.json                      axios / dotenv / js-yaml / portal-registry(workspace)
+│   └── geo-fix/                              GEO 修复链路(5 stage)
+│       ├── .github/agents/                   geo-developer.md + geo-code-reviewer.md
+│       ├── scripts/
+│       │   ├── lib/                          atomgit-api / community-map / geo-stage-common / geo-state / portal-build ...
+│       │   ├── stages/                       geo 5 stage 脚本(01-parse / 02-implement / 03-build / 04-test / 05-push-pr)
+│       │   ├── checks/                       SEO 静态校验(tdk / schema / sitemap / static-render / post-fix-verify)
+│       │   ├── scan-geo-issues.js            列 atomgit [GEO] open issue + 过滤已处理
+│       │   ├── build-fix-tasks.js            issue → fix-task 队列(含 questions.json)
+│       │   ├── execute-fix-runs.js           (legacy / dry-run 兜底)
+│       │   ├── comment-geo-result.js         GH mirror 结果评论 + stage 终态 label
+│       │   └── poll-portal-status.js         (暂未启用)
+│       ├── config/communities.yml            geo 专属(site_hosts / sitemap_url),按 alias 关联 portal-registry
+│       ├── config/stages.yml                 geo 5 stage enum,单一权威
+│       └── package.json                      axios / jsdom / playwright-core / yaml / portal-registry(workspace)
+├── pnpm-workspace.yaml                       packages/* + packages/shared/* 声明
+├── package.json                              workspace root(name=portal-workflow-monorepo,无 deps)
+├── TODO.md                                   持续维护的 followup 清单
+└── README.md                                 使用说明(小白入口)
+```
+
+> GHA 只识别根级的 `.github/workflows/` 和 `.github/actions/`,所以这两个目录不能下沉到
+> `packages/`。workflow 用 `defaults.run.working-directory: packages/<pkg>/` 让所有 `run:` 步骤
+> CWD 落到正确的包;composite action 通过 `${{ github.workspace }}/packages/<pkg>/scripts/...`
+> 拿绝对路径(`defaults` 不影响 `uses:`)。
+
+## 配置参考
+
+### Secrets(必填,本仓 Settings → Secrets)
+
+| 名称 | 用途 |
+| --- | --- |
+| `GITHUB_TOKEN` | 内置,GHA 自动注入,本仓 issue / label |
+| `ATOMGIT_TOKEN` | AtomGit token:clone / push / createPR / 评论 / mirror 扫 issue(所有 portal 共用一个,单 token 模型,ADR-0020) |
+| `PREVIEW_KUBECONFIG_B64` | k8s 预览部署(base64 编码 kubeconfig) |
+| `PREVIEW_CLONE_TOKEN` | (可选)pod 内 clone portal 用,留空则复用 `ATOMGIT_TOKEN` |
+| `GEO_GITHUB_TOKEN` | (geo-fix only)访问 geo-workflow 仓获取 questions.json |
+
+### Variables(repo variables,可调整默认)
+
+| 名称 | 默认 | 用途 |
+| --- | --- | --- |
+| `AI_MODEL` | `alibaba-cn/glm-5.1` | opencode model |
+| `AI_AGENT` | `build` | opencode agent |
+| `AI_EXTRA_ARGS` | `--dangerously-skip-permissions` | CI 必需 |
+| `GIT_AUTHOR_NAME` | (必填) | commit author 名;必须是 atomgit 平台任一注册账号的用户名(推荐机器人账号如 `w-robot`) |
+| `GIT_AUTHOR_EMAIL` | (必填) | commit author 邮箱;必须是 atomgit 平台**已注册账号**的邮箱,否则服务端 hook 会 reject |
+| `PREVIEW_DOMAIN` | `ai.test.osinfra.cn` | 预览域名 |
+
+### 可选环境变量
+
+| 名称 | 用途 |
+| --- | --- |
+| `OPENCODE_TIMEOUT_MS` | opencode 单次超时,默认 25min |
+| `GEO_BUILD_DISABLE` | 设 `1` 跳过 geo-fix 的 baseline + post-agent build |
+| `CRITIC_DISABLE` | 设 `1` 跳过 geo-fix critic 评审 |
+
+### portal-registry 注册
+
+详见 [根 README §新增 portal](../README.md#新增-portal)。
+
+### Runner 依赖
+
+self-hosted runner `portal-ci-x86` 需预装:
+
+- node 20+ + pnpm
+- opencode CLI(`which opencode` 能找到)
+- git + kubectl + curl + jq
+
+## 本地调试
+
+monorepo 用 pnpm workspace,根目录 `pnpm install` 同时装两包依赖。
+
+```bash
+pnpm install
+export GITHUB_TOKEN=$(grep '^GITHUB_TOKEN' .env | sed 's/.*=[[:space:]]*//' | tr -d ' \r\n')
+export ATOMGIT_TOKEN=$(grep '^ATOMGIT_TOKEN' .env | sed 's/.*=[[:space:]]*//' | tr -d ' \r\n')
+
+# === portal 链路(packages/self-service/) ===
+cd packages/self-service
+
+# 跑某个 stage(需要先有上一阶段产物 $HOME/portal-workflow-data/work/<N>/...)
+ISSUE_NUMBER=42 GITHUB_REPOSITORY=gzbang/portal-workflow \
+  node scripts/stages/01-analyze-requirement.js
+
+# 检查 portal-registry 解析 + mirror marker 反查
+# (CWD 在 packages/self-service,workspace symlink 让 import('portal-registry') 解到 shared 包)
+node -e "import('portal-registry').then(m => {
+  console.log('portals:', m.loadPortals().map(p => p.alias));
+  console.log('marker:', m.findByMirrorMarker('<!-- mirror-of: mindspore/mindspore-portal#42 -->')?.alias);
+})"
+
+# 跑预览部署(需要 KUBECONFIG)
+KUBECONFIG=~/.kube/config \
+PREVIEW_DOMAIN=preview.example.com \
+node scripts/preview-deploy.js deploy --pr=123 --portal-owner=openeuler --portal-repo=openEuler-portal
+
+# 跑 PR poll(不会真的关 issue,可以 dry-run 看 stdout)
+GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js
+
+# === GEO 链路(packages/geo-fix/) ===
+cd ../geo-fix
+
+# scan 某 portal 的 [GEO] open issue(stdout JSON)
+node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal | jq .
+
+# 单 issue dry-run(把 scan 结果 jq 到目标 issue 后串 build-fix-tasks)
+node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal \
+  | jq '.issues |= map(select(.number == 123))' \
+  | jq '.issues[0] + {community: .community}' \
+  | node scripts/build-fix-tasks.js
+```
+
+## 范围与限制
+
+- 纳管多个 portal,清单见 [`portal-registry/portals.yml`](../packages/shared/portal-registry/portals.yml)
+  (当前: openEuler、MindSpore)
+- 不预定义 portal 框架 / 目录:agent 进仓后自己探(看 `package.json` scripts / `pnpm-workspace.yaml` /
+  `*.config.{ts,js}`)。如果探不出来,优先看是不是上游 portal 仓的目录 / scripts 命名需要规范化,
+  而**不是**在 portal-workflow 这边硬编码(ADR-0018)
+- 需求改动**小到中**(< 5 个文件,< 200 行 diff);大改动建议人工介入
+- agent 不会改 `.github/`, `Dockerfile`, CI 配置(硬约束)
+- 当前不接 webhook,AtomGit PR 状态靠 cron 4h 轮询(滞后最多 4 小时)
+- 预览部署当前**只接 openEuler**(ADR-0009 过渡期),其他 portal 暂不自动预览
+- GEO 链路目前只跑 fix + critic + push PR,**不接预览**(SEO 改动通常在 robots.txt / sitemap.xml /
+  meta 级别,预览意义有限),PR 合并通过 portal 链路的 `poll-pr-status` 兜底关 issue
+- self-hosted runner `portal-ci-x86` 是单点,长时间任务并发能力有限(portal 链路 60min /
+  GEO 链路 60min)
+
+## 参考
+
+- [架构决策历史(26 条 ADR)](decisions.md)
+- [根 README · 使用说明](../README.md)
+- [TODO · followup 清单](../TODO.md)

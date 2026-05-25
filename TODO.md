@@ -222,8 +222,8 @@
   - 改 [geo-progress-board.js](packages/geo-fix/scripts/lib/geo-progress-board.js) 适配 5 槽位模板
   - 剥离 [comment-geo-result.js](packages/geo-fix/scripts/comment-geo-result.js) 内 atomgit 上游回评段
     (信息进 PR 描述,跟 self-service 对齐)
-  - 文档:根 [README.md](README.md) + [packages/geo-fix/README.md](packages/geo-fix/README.md) 同步,
-    [packages/self-service/docs/decisions.md](packages/self-service/docs/decisions.md) 追加 ADR-0026
+  - 文档:根 [README.md](README.md) + [docs/design.md](docs/design.md) 同步,
+    [docs/decisions.md](docs/decisions.md) 追加 ADR-0026
 - **后续**:
   - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict)
   - 删 `execute-fix-runs.js` / `comment-geo-result.js`(5 stage 稳定 1-2 轮生产后)
