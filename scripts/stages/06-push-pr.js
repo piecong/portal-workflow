@@ -324,9 +324,20 @@ await setStageLabel({
   newStage: 'stage:pr-created',
 });
 
+// Markdown-safe 截断:取前 N 行,若结尾正好把 ``` 围栏切断,自动补一行收尾。
+// 旧版直接 slice(0, N) 在 fenced code block 中间断,AtomGit 渲染整页崩坏(TODO #9)。
+// 检测规则:从头到截断点遍历每一行,行首匹配 /^\s*```/ 计数(开 / 关交替),
+// 累计奇数 → 在 code block 内 → 截断处需补 ```;偶数 → 完整,不补。
+// 不解析 inline ``,不解析 fenced 内嵌套(规范 markdown 不允许),够用。
 function excerpt(md, lines) {
   if (!md) return '_(空)_';
-  return md.split('\n').slice(0, lines).join('\n');
+  const head = md.split('\n').slice(0, lines);
+  let fenceOpen = false;
+  for (const line of head) {
+    if (/^\s*```/.test(line)) fenceOpen = !fenceOpen;
+  }
+  if (fenceOpen) head.push('```');
+  return head.join('\n');
 }
 
 function testStatusLabel(text) {

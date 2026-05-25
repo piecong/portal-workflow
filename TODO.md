@@ -81,15 +81,6 @@
 
 ---
 
-### #9 PR body 暴力截断破坏 Markdown 结构
-
-- **现状**:[scripts/stages/06-push-pr.js:303-306](scripts/stages/06-push-pr.js#L303-L306) `md.split('\n').slice(0, lines).join('\n')`
-- **症状**:若 requirements / design 文档前 60 行落在 fenced code block 中间,PR body 出现未闭合 ``` → AtomGit 渲染全乱
-- **建议**:遇到未闭合 ``` 自动补一行 ``` 收尾,或换"提取第一个 H2 段落"的语义截断
-- **影响面**:`06-push-pr.js` 改 `excerpt`
-
----
-
 ### #10 mirror 30min cron + 15min self-heal = 用 polling 弥补缺失的 webhook
 
 - **现状**:[scripts/mirror-accepted-issues.js](scripts/mirror-accepted-issues.js) + [.github/workflows/mirror-issues.yml](.github/workflows/mirror-issues.yml)
@@ -168,6 +159,13 @@
 ---
 
 ## Done
+
+### #9 PR body 暴力截断破坏 Markdown 结构 — 2026-05-25
+
+- **方案**:`excerpt` 截断后扫描所有 ``` 围栏开 / 关计数;奇数则在末尾补一行 ```
+  补全 fence,避免 AtomGit 渲染崩坏。不解析嵌套(规范 markdown 不允许),够用。
+- **改动**:[scripts/stages/06-push-pr.js](scripts/stages/06-push-pr.js) `excerpt` 改写,
+  smoke test 覆盖 4 个 case(fence 未闭合 / 闭合 / 无 fence / 空)。
 
 ### #17 集中 parser 到 `agent-output-parser.js` — 2026-05-25
 
