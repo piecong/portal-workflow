@@ -72,15 +72,6 @@
 
 ---
 
-### #7 `progress-board.js` 用 `gh` CLI 而非 `github-api.js`
-
-- **现状**:[scripts/lib/progress-board.js:72-82](scripts/lib/progress-board.js#L72-L82) 走 shell 进程 + JSON.parse;[scripts/lib/github-api.js](scripts/lib/github-api.js) 已经有完整 axios 客户端 + 重试
-- **症状**:两套 HTTP 路径不一致,future 移植 / 测试都困难;`gh` CLI 不可用时静默挂掉
-- **建议**:加 `updateIssueComment({ owner, repo, comment_id, body })` 到 `github-api.js`,`progress-board.js` 改用它
-- **影响面**:`github-api.js` 加一个 export;`progress-board.js` 替换 gh 调用
-
----
-
 ### #10 mirror 30min cron + 15min self-heal = 用 polling 弥补缺失的 webhook
 
 - **现状**:[scripts/mirror-accepted-issues.js](scripts/mirror-accepted-issues.js) + [.github/workflows/mirror-issues.yml](.github/workflows/mirror-issues.yml)
@@ -147,6 +138,13 @@
 ---
 
 ## Done
+
+### #7 `progress-board.js` 用 `gh` CLI 改走 github-api.js — 2026-05-25
+
+- **方案**:[scripts/lib/github-api.js](scripts/lib/github-api.js) 加
+  `updateIssueComment({ owner, repo, comment_id, body })`,
+  [scripts/lib/progress-board.js](scripts/lib/progress-board.js) 的 init/mark 全部走 axios,
+  不再 spawn `gh` CLI(去掉 `spawnSync`、`--input -` 两层 shell 转义、JSON.parse stdout)。
 
 ### #16 幽灵参数和不必要的 fallback — 2026-05-25
 

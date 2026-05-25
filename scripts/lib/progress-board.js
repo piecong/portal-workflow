@@ -14,14 +14,16 @@
 //
 // 状态文件:$HOME/portal-workflow-data/work/<issue>/board.json(含 comment_id,后续 mark 命令读)
 //
-// init 用 gh api POST 拿评论 JSON 解析 id;mark 用 gh api PATCH /repos/.../comments/{id}
-// 通过 --input - 传 JSON body,避免 -f 对换行/特殊字符的转义坑
+// init/mark 走 axios 客户端(github-api.js),不再 spawn `gh` CLI:
+//   - 不依赖 runner 上装 gh
+//   - 与本仓其他 API 调用一致的重试 / 错误信息
+//   - 避免之前 `gh api --input -` 对 JSON body 的两层 shell 转义
 
 import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { workDir as workDirOf } from './work-context.js';
+import { addIssueComment, updateIssueComment } from './github-api.js';
 
 const STAGES = [
   '需求分析',
@@ -69,21 +71,16 @@ function render(state) {
   return lines.join('\n');
 }
 
-function gh(args, { input } = {}) {
-  const result = spawnSync('gh', args, {
-    input,
-    encoding: 'utf8',
-    env: process.env,
-  });
-  if (result.status !== 0) {
-    throw new Error(`gh ${args.join(' ')} failed (exit ${result.status}): ${result.stderr}`);
-  }
-  return result.stdout;
+function parseRepoEnv() {
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo) throw new Error('GITHUB_REPOSITORY not set');
+  const [owner, name] = repo.split('/');
+  if (!owner || !name) throw new Error(`GITHUB_REPOSITORY 格式错误: ${repo}`);
+  return { owner, repo: name };
 }
 
 async function cmdInit({ issue, command, startStage, runUrl }) {
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!repo) throw new Error('GITHUB_REPOSITORY not set');
+  const { owner, repo } = parseRepoEnv();
 
   const skipUpto = SKIP_UPTO[startStage] ?? 0;
   const stages = STAGES.map((label, i) => ({
@@ -93,22 +90,17 @@ async function cmdInit({ issue, command, startStage, runUrl }) {
   const state = { command, start_stage: startStage, run_url: runUrl, stages };
   const body = render(state);
 
-  const out = gh(
-    ['api', '-X', 'POST', `/repos/${repo}/issues/${issue}/comments`, '--input', '-'],
-    { input: JSON.stringify({ body }) },
-  );
-  const parsed = JSON.parse(out);
-  if (!parsed.id) throw new Error(`gh api 没返回 comment id: ${out}`);
-  state.comment_id = parsed.id;
+  const created = await addIssueComment({ owner, repo, issue_number: Number(issue), body });
+  if (!created || !created.id) throw new Error(`addIssueComment 没返回 comment id: ${JSON.stringify(created)}`);
+  state.comment_id = created.id;
 
   await fs.mkdir(path.dirname(boardFile(issue)), { recursive: true });
   await fs.writeFile(boardFile(issue), JSON.stringify(state, null, 2));
-  console.error(`board init: comment_id=${parsed.id}`);
+  console.error(`board init: comment_id=${created.id}`);
 }
 
 async function cmdMark({ issue, stage, newState }) {
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!repo) throw new Error('GITHUB_REPOSITORY not set');
+  const { owner, repo } = parseRepoEnv();
   if (!MARK[newState]) throw new Error(`未知 state: ${newState}`);
 
   let state;
@@ -128,10 +120,7 @@ async function cmdMark({ issue, stage, newState }) {
   state.stages[idx].state = newState;
 
   const body = render(state);
-  gh(
-    ['api', '-X', 'PATCH', `/repos/${repo}/issues/comments/${state.comment_id}`, '--input', '-'],
-    { input: JSON.stringify({ body }) },
-  );
+  await updateIssueComment({ owner, repo, comment_id: state.comment_id, body });
   await fs.writeFile(boardFile(issue), JSON.stringify(state, null, 2));
   console.error(`board mark: stage=${stage} (${state.stages[idx].label}) → ${newState}`);
 }

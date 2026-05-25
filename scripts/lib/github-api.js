@@ -56,6 +56,20 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   }, `addIssueComment(${owner}/${repo}#${issue_number})`);
 }
 
+// 改一条已发布的 issue 评论(progress-board 持续更新进度条用)。
+// GitHub API: PATCH /repos/{owner}/{repo}/issues/comments/{comment_id} —
+// 注意 endpoint 是 /issues/comments/{id},不是 /issues/{n}/comments/{id}(easy mistake)。
+export async function updateIssueComment({ owner, repo, comment_id, body }) {
+  return retry(async () => {
+    const res = await client().patch(
+      `/repos/${owner}/${repo}/issues/comments/${comment_id}`,
+      { body }
+    );
+    reject4xx(res, 'updateIssueComment');
+    return res.data;
+  }, `updateIssueComment(${owner}/${repo} comment=${comment_id})`);
+}
+
 export async function getIssue({ owner, repo, issue_number }) {
   return retry(async () => {
     const res = await client().get(`/repos/${owner}/${repo}/issues/${issue_number}`);
