@@ -132,7 +132,11 @@ const issue = await getIssue({
 //   - 之前只走 2/3,fix 缺陷会被默认归成 feat;从 stage 1 引入 change_type 后修掉
 const state = (await readState(env.issueNumber)) || {};
 const commitType = inferCommitType({ stat, issue, changeType: state.change_type });
-const commitMsg = `${commitType}: ${issue.title}`;
+// mirror 出来的 GH issue title 是 `[mirror] <atomgit 原标题>`,但 commit / PR 推回 atomgit
+// 后,原始提交者看不懂 [mirror](那是 portal-workflow 协调侧的内部标记),要剥掉。
+// 非 mirror 路径(手工开的 GH issue)走原标题不变。
+const cleanTitle = issue.title.replace(/^\s*\[mirror\]\s*/i, '').trim();
+const commitMsg = `${commitType}: ${cleanTitle}`;
 
 const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultBranch: env.portalDefaultBranch });
 if (!committed) {
@@ -161,7 +165,7 @@ const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 // PR title / body 都不能出现 "portal-workflow" 字样、不能链回协调 issue 的 GitHub URL —
 // portal-workflow 是私仓,AtomGit 这边的 reviewer 没权限点,暴露也无价值。
 // 段落之间用 <hr> 分隔以便 AtomGit web 上阅读时区块边界清晰。
-const prTitle = `${commitType}: ${issue.title}`;
+const prTitle = `${commitType}: ${cleanTitle}`;
 const prBody = [
   `## 需求摘要`,
   excerpt(requirements, 60),
