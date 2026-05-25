@@ -87,14 +87,8 @@ jobs:
       GIT_COMMITTER_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
       ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue_number }}
     steps:
-      - name: Checkout coordinator repo
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Install deps
-        shell: bash
-        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Setup (checkout + pnpm install)
+        uses: ./.github/actions/setup
 
       - name: Resolve portal from mirror marker
         # 从 mirror issue body 的 <!-- mirror-of: <owner>/<repo>#<N> --> 反查

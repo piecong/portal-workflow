@@ -78,19 +78,6 @@
 
 ## P2 — 可优化(6 项)
 
-### #12 workflow 步骤前置代码重复
-
-- **现状**:4 个 workflow([portal-self-service.yml](.github/workflows/portal-self-service.yml) / [preview-deploy.yml](.github/workflows/preview-deploy.yml) / [mirror-issues.yml](.github/workflows/mirror-issues.yml) / [poll-pr-status.yml](.github/workflows/poll-pr-status.yml))都有:
-  ```yaml
-  - uses: actions/checkout@v4
-    with: { fetch-depth: 1 }
-  - run: pnpm install --frozen-lockfile || pnpm install
-  ```
-- **建议**:抽成 composite action `.github/actions/setup/`
-- **影响面**:新增 1 个 composite action,4 个 workflow 各替换 1 处
-
----
-
 ### #13 `stdbuf` 在非 Linux runner 不可用
 
 - **现状**:[scripts/lib/opencode-run.js:150](scripts/lib/opencode-run.js#L150) hardcode `stdbuf -oL -eL`
@@ -117,6 +104,12 @@
 ---
 
 ## Done
+
+### #12 workflow 步骤前置代码重复 — 2026-05-25
+
+- **方案**:[.github/actions/setup/action.yml](.github/actions/setup/action.yml) composite action,
+  封装 checkout (fetch-depth 默认 1)+ pnpm install (--frozen-lockfile 失败降级)。
+  4 个 workflow 各替换 1 处:`- uses: ./.github/actions/setup`。
 
 ### #3 workflow stage gate 改 decide step — 2026-05-25
 

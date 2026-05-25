@@ -27,10 +27,7 @@ jobs:
       PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Install deps
-        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Setup (checkout + pnpm install)
+        uses: ./.github/actions/setup
       - name: Poll PR status
         run: node scripts/poll-pr-status.js

@@ -1,0 +1,20 @@
+name: 'Setup portal-workflow'
+description: 'checkout 协调仓 + pnpm install,所有 workflow 共用 (TODO #12)'
+
+inputs:
+  fetch-depth:
+    description: 'git clone 深度,默认 1(浅克隆,workflow 仅需 HEAD)'
+    required: false
+    default: '1'
+
+runs:
+  using: 'composite'
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+    - name: Install deps
+      shell: bash
+      # --frozen-lockfile 失败时降级到普通 install,允许 lockfile 略有漂移
+      # (本仓不持续提交 lockfile 锁更新,见 pnpm-lock.yaml gitignored 边界)
+      run: pnpm install --frozen-lockfile || pnpm install

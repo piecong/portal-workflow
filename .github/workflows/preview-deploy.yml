@@ -64,13 +64,8 @@ jobs:
       PORTAL_OWNER: ${{ github.event.client_payload.portal_owner || github.event.inputs.portal_owner || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ github.event.client_payload.portal_repo || github.event.inputs.portal_repo || 'openEuler-portal' }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Install deps
-        shell: bash
-        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Setup (checkout + pnpm install)
+        uses: ./.github/actions/setup
 
       - name: Decide action
         id: act

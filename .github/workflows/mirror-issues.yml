@@ -37,10 +37,7 @@ jobs:
       MIRROR_LABEL: ${{ vars.MIRROR_LABEL || 'auto-mirror' }}
       MIRROR_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Install deps
-        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Setup (checkout + pnpm install)
+        uses: ./.github/actions/setup
       - name: Mirror accepted atomgit issues
         run: node scripts/mirror-accepted-issues.js
