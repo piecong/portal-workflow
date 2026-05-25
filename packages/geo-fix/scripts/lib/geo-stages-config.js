@@ -1,7 +1,7 @@
-// geo-fix 进度板的步骤配置加载器(对照 self-service/scripts/lib/stages-config.js,但更简单)。
+// geo-fix 进度板的步骤配置加载器(对照 self-service/scripts/lib/stages-config.js)。
 //
-// 与 self-service 的差异:geo 的 stage:* label 是终态(geo-pr-created / geo-no-changes /
-// geo-failed / ...),不是线性进展,所以 stages.yml 没有 `stage_label` 字段,这里也不校验它。
+// 跟 self-service 同构(ADR-0025):geo 的 stage:geo-* 现在也是线性进展 + 终态,
+// stages.yml 强制要 stage_label 字段;retry_suffix 可空(parse 无独立 retry,用 /accept-geo)。
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -19,8 +19,15 @@ export function loadGeoStages() {
     throw new Error(`geo stages.yml 缺失或 stages 列表为空: ${STAGES_YML}`);
   }
   for (const s of doc.stages) {
-    if (!s.id || !s.label_zh) {
-      throw new Error(`geo stages.yml 条目缺少必填字段 (id / label_zh): ${JSON.stringify(s)}`);
+    if (!s.id || !s.label_zh || !s.stage_label) {
+      throw new Error(
+        `geo stages.yml 条目缺少必填字段 (id / label_zh / stage_label): ${JSON.stringify(s)}`,
+      );
+    }
+    if (!s.stage_label.startsWith('stage:geo-')) {
+      throw new Error(
+        `geo stages.yml stage_label 必须以 'stage:geo-' 开头: ${JSON.stringify(s)}`,
+      );
     }
   }
   cached = doc.stages;
@@ -33,6 +40,12 @@ export function geoStageLabels() {
 
 export function geoStageIds() {
   return loadGeoStages().map((s) => s.id);
+}
+
+// 根据 id 反查 stage:geo-* GitHub label(05-push-pr.js / 失败兜底用)
+export function geoStageLabelById(id) {
+  const s = loadGeoStages().find((x) => x.id === id);
+  return s ? s.stage_label : null;
 }
 
 export function _resetCacheForTests() {

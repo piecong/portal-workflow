@@ -1,75 +1,45 @@
 # GEO Auto Fix Workflow
 
-GEO(Generative Engine Optimization)自动修复工作流，用于扫描 AtomGit portal 仓库的 `[GEO]` issue，自动执行 SEO/GEO 可发现性修复。
+GEO(Generative Engine Optimization)自动修复工作流,扫描 AtomGit portal 仓库的 `[GEO]` issue,跑 **5 stage 状态机**自动执行 SEO/GEO 可发现性修复(parse → implement → built → tested → push-pr,见 ADR-0026)。
 
 ## 概述
 
-本仓库提供自动化 workflow，实现：
-- 定时扫描 AtomGit portal 仓库的 `[GEO]` 开头 issue
-- 自动获取问题定义（questions.json）
-- 调用 opencode agent 执行修复
-- pre-push verify + critic 双重护栏
-- 创建 PR 并评论结果
+本包提供 geo-fix 链路实现:
+
+- mirror cron 30 分钟扫一次注册 portal,白名单评论 `/accept-geo` → `repository_dispatch type=geo-fix-requested` → 触发本链路
+- 5 stage 串联跑:parse(scan + 抽 questions)→ implement(clone + geo-developer + geo-code-reviewer)→ built(agent 自探 build)→ tested(SEO 静态校验)→ push-pr
+- 任意 stage 失败 → 评论失败摘要 + `stage:geo-failed` label,用 `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr` 续跑(或 `/retry-geo` auto)
+- 跟 self-service 5 stage 同构,**stage label 用 `stage:geo-*` 命名空间**避免与 self-service 的 `stage:*` 冲突
 
 ## 流程图
 
 ```mermaid
 flowchart TB
-    subgraph external["外部"]
-        PORTAL["openEuler-portal /<br/>mindspore-portal (AtomGit)"]
-        GW["geo-workflow (GitHub)<br/>questions.json"]
-    end
+    USER[/"atomgit issue<br/>标题 [GEO]"/]
+    ACCEPT[/"维护者评论 /accept-geo<br/>(mirror cron 30min 扫)"/]
+    MIRROR["mirror-issues.yml<br/>dispatch type=geo-fix-requested"]
 
-    subgraph workflow["geo-auto-fix.yml"]
+    subgraph chain["geo-fix.yml 5 stage"]
         direction TB
-        
-        TRIGGER["定时触发 (每4h) /<br/>手动触发 (workflow_dispatch)"]
-        
-        subgraph scan["1. scan-geo-issues.js"]
-            direction TB
-            S1["调用 AtomGit API<br/>获取 open issues"]
-            S2["筛选 [GEO] 开头 issue"]
-            S3["解析 ## 涉及问题 表格"]
-            S4["双重检查防重复:<br/>评论标记 + PR分支"]
-            S5["PR有/retest-geo<br/>且未更新 → 重处理"]
-            S1 --> S2 --> S3 --> S4 --> S5
-        end
-        
-        subgraph pipeline["2. 管道式处理 (每个issue)"]
-            direction TB
-            B1["build-fix-tasks.js<br/>获取questions.json<br/>筛选官网URL"]
-            E1["execute-fix-runs.js<br/>clone → opencode →<br/>verify → critic → PR"]
-            C1["comment-geo-result.js<br/>评论结果到issue"]
-            B1 --> E1 --> C1
-        end
-        
-        subgraph poll["3. poll-portal-status.js (cron)"]
-            direction TB
-            P1["监控 PR 状态"]
-            P2["merged + 30min冷却<br/>→ 线上重验"]
-            P3["重验通过<br/>→ 关闭issue"]
-            P4["清理失效PR"]
-            P1 --> P2 --> P3 --> P4
-        end
-        
-        TRIGGER --> scan
-        scan --> pipeline
-        pipeline --> poll
+        S1["[1/5] parse<br/>scan + build-fix-tasks → tasks.json"]
+        S2["[2/5] implement<br/>clone portal + geo-developer + geo-code-reviewer"]
+        S3["[3/5] built<br/>agent 自探 build → dist"]
+        S4["[4/5] tested<br/>SEO 静态校验(TDK / schema / sitemap / static-render)"]
+        S5["[5/5] push-pr<br/>git push + createPR(verify summary 进 PR body)"]
     end
 
-    PORTAL -- "createPR / listPullRequests" --> scan
-    PORTAL -- "getPullRequest" --> poll
-    GW -- "fetchQuestionsJson" --> B1
-    poll -- "merge PR" --> PORTAL
-    C1 -- "评论结果" --> PORTAL
+    POLL["poll-pr-status.yml<br/>(由 self-service 兜底关 issue)"]
 
-    classDef ext fill:#fef3c7,stroke:#92400e
-    classDef wf fill:#dbeafe,stroke:#1e40af
-    classDef sub fill:#f3f4f6,stroke:#6b7280
-    class PORTAL,GW ext
-    class TRIGGER wf
-    class scan,pipeline,poll sub
+    USER --> ACCEPT --> MIRROR --> S1 --> S2 --> S3 --> S4 --> S5
+    S5 -- "PR 合并" --> POLL
+
+    classDef trigger fill:#fef3c7,stroke:#92400e
+    classDef stage fill:#dbeafe,stroke:#1e40af
+    class USER,ACCEPT,MIRROR trigger
+    class S1,S2,S3,S4,S5 stage
 ```
+
+每个 stage 跑前/后都更新 GH 协调 issue 的 `stage:geo-*` label + 进度板评论(`geo-progress-board.js`),并把 stage 产物路径写进 `$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`。`/retry-<stage>` 命令从 state 读已有产物续跑,不重头扫。
 
 ## 快速开始
 
@@ -97,23 +67,51 @@ node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal --dry_
 ### Workflow 手动触发
 
 1. 进入 GitHub Actions 页面
-2. 选择 `GEO Auto Fix` workflow
+2. 选择 `geo-fix` workflow
 3. 点击 `Run workflow`
 4. 填写参数:
-   - owner: `openeuler`
-   - repo: `openEuler-portal`
-   - community: `openEuler` (可选)
-   - dry_run: `true` (仅扫描测试)
+   - atomgit_owner: `openeuler`
+   - atomgit_repo: `openEuler-portal`
+   - atomgit_issue: 目标 atomgit issue 号(空 → 全量兜底)
+   - dry_run: `true`(仅扫描,不真跑 stage)
+
+## Retry 命令
+
+GH 协调 issue 评论支持以下命令(必须带 `kind:geo` label,否则被 self-service workflow 抢走):
+
+| 命令 | 起始 stage | 用途 |
+| --- | --- | --- |
+| `/accept-geo` | parse | 全跑 5 stage |
+| `/retry-geo` | auto | 读 state.json 续跑(对应失败兜底场景) |
+| `/retry-develop` | implement | 重跑 geo-developer + geo-code-reviewer |
+| `/retry-build` | built | 重跑 build(geo 专属) |
+| `/retry-test` | tested | 重跑 SEO 静态校验 |
+| `/retry-pr` | push-pr | 重跑 push + createPR |
+
+stage 同名 retry 命令跟 self-service 共享,workflow 按 `kind:geo` label 分流(详见 ADR-0024 / ADR-0026)。
 
 ## 核心脚本
 
+5 stage 主链路(`scripts/stages/`):
+
+| 脚本 | Stage | 用途 |
+| --- | --- | --- |
+| `stages/01-parse.js` | parse | scan atomgit [GEO] issue → questions.json → tasks.json |
+| `stages/02-implement.js` | implement | clone portal + geo-developer 自动修复 + geo-code-reviewer 评审 |
+| `stages/03-build.js` | built | 调 `portal-build.buildPortal(workDir)` 自探 pm + build script + output dir |
+| `stages/04-test.js` | tested | 调 `verifyFixesInWorkDir(...)` 在 dist 上跑 SEO 静态校验 |
+| `stages/05-push-pr.js` | push-pr | git commit + push + createPR(verify summary + critic 评审进 PR body) |
+
+辅助脚本:
+
 | 脚本 | 用途 |
-|------|------|
-| `scan-geo-issues.js` | 扫描 AtomGit portal 仓库的 `[GEO]` issue |
-| `build-fix-tasks.js` | 根据问题ID获取questions.json数据，构建修复任务 |
-| `execute-fix-runs.js` | 执行 opencode agent 修复，创建 PR |
-| `comment-geo-result.js` | 将修复结果评论到 AtomGit issue |
-| `poll-portal-status.js` | 监控 PR 状态，重验并关闭已解决的 issue |
+| --- | --- |
+| `scan-geo-issues.js` | 列 atomgit `[GEO]` open issue + 过滤已处理(被 01-parse 调用) |
+| `build-fix-tasks.js` | 从 issue 抽 problem_ids,查 questions.json,构建 tasks(被 01-parse 调用) |
+| `comment-geo-stage.js` | GH 协调 issue 切 stage 标签 + 阶段评论 |
+| `comment-geo-result.js` | GH 协调 issue 终态评论(stage 化主链路不走;execute-fix-runs.js / dry-run 兜底用) |
+| `execute-fix-runs.js` | (legacy)旧 monolithic 修复脚本,5 stage 稳定后下一轮删 |
+| `poll-portal-status.js` | (暂未启用)轮询 portal PR 合并 + 关 issue,目前借 self-service 的 `poll-pr-status` 兜底 |
 
 ## 修复维度
 
@@ -193,39 +191,53 @@ node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal --dry_
 ## 仓库结构
 
 ```text
-scripts/
-  lib/
-    atomgit-api.js             AtomGit REST 客户端 (retry + 所有 API)
-    community-map.js           community → portal 仓 + 官网 host
-    geo-workflow-data.js       questions.json 获取
-    portal-build.js            portal 构建
-    utils.js                   公共工具函数
-    geo-markers.js             标记常量
-
-  checks/
-    static-render.js           SPA 判定
-    schema.js                  JSON-LD 解析
-    tdk.js                     title / description 检查
-    sitemap-inclusion.js       sitemap 收录检查
-    post-fix-verify.js         pre-push 自检
-
-  scan-geo-issues.js           扫描 [GEO] issues
-  build-fix-tasks.js           构建修复任务
-  execute-fix-runs.js          执行修复流程
-  comment-geo-result.js        评论修复结果
-  poll-portal-status.js        PR 状态监控 + 重验
-
-.github/
-  workflows/
-    geo-auto-fix.yml           主 workflow
-  agents/
-    geo-fix-prompt.md          fix agent prompt
-    geo-critic-prompt.md       critic agent prompt
-
-docs/
-  design.md                 架构决策与流程文档
+packages/geo-fix/
+├── .github/agents/
+│   ├── geo-developer.md         opencode developer prompt (修复 SEO/GEO 问题)
+│   └── geo-code-reviewer.md     opencode reviewer prompt (verdict pass/warn/block)
+├── config/
+│   ├── stages.yml               geo 5 stage enum 单一权威 (parse/implement/built/tested/push-pr)
+│   └── communities.yml          geo 专属 community 配置 (site_hosts / sitemap_url)
+├── scripts/
+│   ├── stages/
+│   │   ├── 01-parse.js          stage 1: scan + build-fix-tasks
+│   │   ├── 02-implement.js      stage 2: clone + agent fix + critic review
+│   │   ├── 03-build.js          stage 3: agent 自探 build
+│   │   ├── 04-test.js           stage 4: SEO 静态校验
+│   │   └── 05-push-pr.js        stage 5: push + createPR
+│   ├── lib/
+│   │   ├── atomgit-api.js       AtomGit REST 客户端 (retry + 所有 API)
+│   │   ├── github-api.js        GH 协调仓 issue / label / 评论封装(re-export 自 self-service)
+│   │   ├── community-map.js     community → portal 仓 + 官网 host
+│   │   ├── geo-stage-common.js  parseEnv + buildAgentContext (跟 self-service stage-common 对齐)
+│   │   ├── geo-state.js         state.json 读写 (readState / writeState / writeWorkFile)
+│   │   ├── geo-workflow-data.js questions.json 获取 + portal cache dir
+│   │   ├── geo-progress-board.js GH 协调 issue 5 槽位进度板 helper (init / mark)
+│   │   ├── geo-runner.js        push + createPR 流程封装(原 execute-fix-runs.js 抽出)
+│   │   ├── geo-stages-config.js stages.yml loader (loadGeoStages 等 4 export)
+│   │   ├── geo-markers.js       GEO_PROCESSED_MARKER 等标记常量
+│   │   ├── portal-build.js      portal 构建(detect pm / build script / output dir)
+│   │   └── utils.js             parseArgs / log / readInput 等
+│   ├── checks/
+│   │   ├── static-render.js     SSG/SSR 判定
+│   │   ├── schema.js            JSON-LD 解析
+│   │   ├── tdk.js               title / description / keywords 检查
+│   │   ├── sitemap-inclusion.js sitemap.xml 收录检查
+│   │   └── post-fix-verify.js   stage 4 顶层入口 (verifyFixesInWorkDir)
+│   ├── scan-geo-issues.js       列 [GEO] open issue + 过滤已处理 (01-parse 调用)
+│   ├── build-fix-tasks.js       issue → tasks.json (含 questions.json)(01-parse 调用)
+│   ├── comment-geo-stage.js     GH 协调 issue 切 stage label + 阶段评论
+│   ├── comment-geo-result.js    GH 协调 issue 终态评论 (legacy / dry-run 兜底)
+│   ├── execute-fix-runs.js      (legacy) 旧 monolithic 修复脚本,5 stage 稳定后下一轮删
+│   └── poll-portal-status.js    (暂未启用) 轮询 GEO PR 合并状态
+├── docs/
+│   └── design.md                架构决策与流程文档
+└── package.json                 axios / jsdom / playwright-core / yaml / portal-registry(workspace)
 ```
+
+GHA 入口(workflow + composite action)只能放仓库根级,见根 README 的[仓库结构](../../README.md#仓库结构)。
 
 ## 详细文档
 
-完整流程说明、脚本接口、配置参数见: [docs/design.md](docs/design.md)
+- 完整流程说明、脚本接口、配置参数见: [docs/design.md](docs/design.md)
+- 架构决策见根仓 [packages/self-service/docs/decisions.md](../self-service/docs/decisions.md)(geo-fix 相关:ADR-0022 / ADR-0024 / ADR-0026)

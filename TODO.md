@@ -201,4 +201,30 @@
   - [.github/agents/requirement-analyst.md](.github/agents/requirement-analyst.md) 加 marker + 取值规则段
   - [scripts/stages/01-analyze-requirement.js](scripts/stages/01-analyze-requirement.js) 抽取并持久化
   - [scripts/stages/06-push-pr.js](scripts/stages/06-push-pr.js) `inferCommitType` 加 changeType 参数 + 合并 state 读取
+
+### geo-fix 对齐 self-service 5 stage 状态机 — 2026-05-26
+
+- **方案**:把 geo-fix 从 monolithic execute-fix-runs.js 拆成 5 stage 状态机
+  (parse → implement → built → tested → push-pr),引入 state.json 持久化 +
+  per-stage retry 命令,语义对齐 self-service。详见 ADR-0026。
+- **改动文件**:
+  - 新建 [packages/geo-fix/scripts/stages/](packages/geo-fix/scripts/stages/) 5 个 stage 脚本
+    (01-parse / 02-implement / 03-build / 04-test / 05-push-pr)
+  - 新建 [packages/geo-fix/scripts/lib/geo-stage-common.js](packages/geo-fix/scripts/lib/geo-stage-common.js)
+    (parseEnv + buildAgentContext)+ [geo-state.js](packages/geo-fix/scripts/lib/geo-state.js)
+    (readState/writeState/writeWorkFile)+ [geo-runner.js](packages/geo-fix/scripts/lib/geo-runner.js)
+    (pushAndPr / parsePayload / buildPrBody,从 execute-fix-runs.js 抽出)
+  - 重命名 `geo-fix-prompt.md` → [geo-developer.md](packages/geo-fix/.github/agents/geo-developer.md)
+    / `geo-critic-prompt.md` → [geo-code-reviewer.md](packages/geo-fix/.github/agents/geo-code-reviewer.md)
+  - 整体重写 [packages/geo-fix/config/stages.yml](packages/geo-fix/config/stages.yml) (5 stage enum + post_stages)
+  - 整体重写 [.github/workflows/geo-fix.yml](.github/workflows/geo-fix.yml)
+    (Parse + Decide 双 step + 5 stage 三段式 step + retry 命令扩展)
+  - 改 [geo-progress-board.js](packages/geo-fix/scripts/lib/geo-progress-board.js) 适配 5 槽位模板
+  - 剥离 [comment-geo-result.js](packages/geo-fix/scripts/comment-geo-result.js) 内 atomgit 上游回评段
+    (信息进 PR 描述,跟 self-service 对齐)
+  - 文档:根 [README.md](README.md) + [packages/geo-fix/README.md](packages/geo-fix/README.md) 同步,
+    [packages/self-service/docs/decisions.md](packages/self-service/docs/decisions.md) 追加 ADR-0026
+- **后续**:
+  - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict)
+  - 删 `execute-fix-runs.js` / `comment-geo-result.js`(5 stage 稳定 1-2 轮生产后)
 <!-- 改完一项 → 把该 section 整段移到这里,加完成日期 -->

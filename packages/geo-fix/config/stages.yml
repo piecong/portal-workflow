@@ -1,13 +1,55 @@
-# geo-fix 进度板步骤定义(对应 .github/workflows/geo-fix.yml 单 issue 模式 4 步)
-# 只放 id + label_zh — geo 的 stage:* label 是终态(pr-created/no-changes/failed/...),
-# 不是线性进展,跟"步 1/2/3/4 在跑"不重叠,所以这里**不**配 stage_label。
-# stage label 仍由 comment-geo-stage.js / comment-geo-result.js 按运行结果打。
+# geo-fix 5 stage 状态机,跟 self-service 的 stages.yml 同构(详见 ADR-0025)。
+# parse 是 geo 专属(scan atomgit issue + 构建 fix tasks),后 4 个对齐 self-service。
+#
+# 唯一权威来源:这个文件。其他地方都从这里读 / 引用,不要各自复制 enum:
+#   - scripts/lib/geo-stages-config.js  加载 + 暴露给 progress-board / 其他脚本
+#   - scripts/lib/geo-progress-board.js 渲染 board(label_zh + 完成度)
+#   - .github/workflows/geo-fix.yml     /retry-<retry_suffix> 解析(yaml 不能 import,
+#                                       必须手动同步;改这里 → 改 workflow YAML case 分支)
+#
+# state.json 里 stage 取 id 字段值;stage:* GitHub label 取 stage_label 字段值。
+# stage_label 用 stage:geo-* 命名空间,跟 self-service 的 stage:* 不冲突
+# (GitHub label 是字符串前缀匹配,stage:implement vs stage:geo-implement 互不影响)。
+#
+# geo 跟 self-service 的关键差异:
+#   - 没有 requirement / design(geo 是已知 SEO 问题清单,parse 即等价于"需求 + 设计"合并)
+#   - built **必须先于** tested:geo 的 tested 是 SEO 静态校验(扫 dist 里的
+#     sitemap.xml / HTML),依赖 build 产物
+#   - built 是 fail-hard(self-service 是 best-effort):build 失败 → tested 没法跑,
+#     所以 geo 给 built 配了 /retry-build,self-service 没有
+#
+# 字段:
+#   id            状态机的内部 id,小写 kebab,与 stage 脚本 writeState({stage: <id>}) 对齐
+#   label_zh      progress-board UI 显示的中文名,issue 评论里给提交者看
+#   stage_label   GitHub issue 上设的 label 全名(必须以 `stage:geo-` 开头)
+#   retry_suffix  /retry-<X> 命令里的 X(workflow YAML 的 parse 步骤用,这里仅声明性,
+#                 注意 retry_suffix ≠ id:对齐 self-service 历史命名 develop → implement、pr → push-pr)
 stages:
   - id: parse
     label_zh: 解析 GEO 问题
-  - id: build_tasks
-    label_zh: 构建修复任务
-  - id: execute
-    label_zh: agent 自动修复 + critic 校验
-  - id: report
-    label_zh: 结果回评
+    stage_label: stage:geo-parse
+    # 没有独立 /retry-<X> 入口:parse 失败用 /accept-geo 重头
+    retry_suffix: null
+  - id: implement
+    label_zh: 代码开发 + 评审
+    stage_label: stage:geo-implement
+    retry_suffix: develop   # /retry-develop(跟 self-service 同名,kind:geo label 在 workflow 层分流)
+  - id: built
+    label_zh: Build
+    stage_label: stage:geo-built
+    retry_suffix: build     # /retry-build(geo 独有,self-service build smoke 无 retry)
+  - id: tested
+    label_zh: SEO 静态校验
+    stage_label: stage:geo-tested
+    retry_suffix: test      # /retry-test(跟 self-service 同名)
+  - id: push-pr
+    label_zh: 提 PR
+    stage_label: stage:geo-pr-created
+    retry_suffix: pr        # /retry-pr(跟 self-service 同名)
+
+# 5 stages 之外的终态(由失败兜底 / push-pr / scan 写入,不出现在 progress board 5 格里)。
+# 仅声明用,供文档参考;代码里目前没有引用本节,所以加 / 减此节都不会破坏运行时。
+post_stages:
+  - geo-no-changes     # implement 后 git diff 为空(终态)
+  - geo-failed         # 任意 stage 失败兜底(可 retry)
+  - geo-skipped        # parse 阶段判定该 issue 已 close / 已 merged / 重复

@@ -19,7 +19,7 @@ import { normalizeUrlForSitemap } from '../lib/url-normalize.js';
 import { checkSchema } from './schema.js';
 import { checkTdk } from './tdk.js';
 
-// 解析 agent 写到 output.md 的丰格式修复清单(geo-fix-prompt.md 定义的结构)
+// 解析 agent 写到 output.md 的丰格式修复清单(geo-developer.md 定义的结构)
 // 从 ## ✅/⏭/❌ 状态段 + ### N. {url} ({dim}) 项里:
 //   - 优先读项体内的 **维度**: `<具体 dim>` 行(精确,如 tdk.description / static_render.h1_missing)
 //   - 项体内 **修复文件**: `<file>` 行;dim 跟 file 按 markdown 顺序 zip

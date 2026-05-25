@@ -1056,3 +1056,120 @@
     - portal-registry 不引入 unit test(TODO #11 待办,本次仍 punt)
     - communities.yml 不引入 schema 验证(误填只会 stderr warn,不阻塞)
     - accept_users 仍在 portals.yml(它是 portal 协调链路语义,不是 geo 专属)
+
+## ADR-0026: geo-fix 对齐 self-service 5 stage 状态机 — parse → implement → built → tested → push-pr
+
+- 日期: 2026-05-26
+- 状态: 已采纳
+- 关联: `.github/workflows/geo-fix.yml`(整体重写) /
+  `packages/geo-fix/config/stages.yml`(整体重写,5 stage) /
+  `packages/geo-fix/scripts/stages/{01-parse,02-implement,03-build,04-test,05-push-pr}.js`(新建) /
+  `packages/geo-fix/scripts/lib/{geo-stage-common,geo-state,geo-runner,geo-progress-board}.js`
+  (新建 / 改写) /
+  `packages/geo-fix/.github/agents/{geo-developer,geo-code-reviewer}.md`(重命名自
+  `geo-fix-prompt.md` / `geo-critic-prompt.md`);上承 ADR-0022(monorepo)+
+  ADR-0024(命令路由)+ ADR-0025(portal-registry 抽出)
+- 上下文:
+  - ADR-0022 后,geo-fix 跟 self-service 同处一个 monorepo,但流水线设计差异巨大:
+    - **self-service**:6 stage 状态机([config/stages.yml](packages/self-service/config/stages.yml))
+      requirement → design → implement → tested → built → push-pr,每 stage 独立脚本
+      + state.json 持久化 + `/retry-<stage>` 精细化重试 + `stage:*` label 标识
+    - **geo-fix**:**单 job monolithic**,[execute-fix-runs.js](packages/geo-fix/scripts/execute-fix-runs.js)
+      一个文件里黑盒跑"clone → opencode → verify → critic → PR" 7 phase,失败兜底
+      回到第 1 步重跑(已写好的代码改动 + 已构建的 dist 全丢)
+  - 实际暴露的问题:
+    1. ❌ 没有 `/retry-<stage>` —— 任意 phase 错就重头跑,15 分钟以上的 GHA 时间浪费
+    2. ❌ 进度板 4 个临时 step,跟 `stage:*` 终态 label 不对应 ——
+       reviewer 看 GHA UI 只看到 "Scan + fix" 一个 step 在转圈
+    3. ❌ agent prompt 文件名 `geo-fix-prompt.md` / `geo-critic-prompt.md` 跟
+       self-service 的 `developer.md` / `code-reviewer.md` 风格割裂
+    4. ❌ geo 链路在 atomgit 上游 issue 自动回评,但实际信息已经在 PR 描述里 ——
+       双重信息源,且 atomgit 回评是 lib reuse(`addIssueComment`)的剩余调用
+- 选项:
+  - A. 维持 monolithic,只重命名 agent prompt + 整理进度板
+    - 缺点:`/retry-<stage>` 永远做不到;execute-fix-runs.js 越来越胖
+  - B. **5 stage 状态机**:parse / implement / built / tested / push-pr,跟 self-service
+    同构;每 stage 独立脚本 + state.json 持久化 + per-stage retry;agent prompt 重命名;
+    atomgit 上游回评剥离(信息进 PR 描述,跟 self-service 对齐)
+  - C. 完全照抄 self-service 6 stage(requirement → design → implement → tested →
+    built → push-pr)
+    - 缺点:geo 没有"自然语言需求 → 设计"的歧义阶段(scan + build-fix-tasks 直接产
+      结构化 tasks),硬塞两个空 stage 难看
+- 决定: B,5 stage 排布如下:
+
+  | # | geo stage | self-service 对应 | 内容 | retry_suffix |
+  | - | --- | --- | --- | --- |
+  | 1 | `parse` | requirement + design 合并 | scan atomgit issue → 抽 problem_ids → build fix tasks | null(`/accept-geo` 重头) |
+  | 2 | `implement` | implement(同名) | clone portal + geo-developer 修复 + geo-code-reviewer 代码评审 | `develop` |
+  | 3 | `built` | built | **agent 自探** pm + build script + output dir → 跑出 dist | `build` |
+  | 4 | `tested` | tested | 在 dist 上跑 SEO 静态校验(TDK / schema / sitemap-inclusion / static-render) | `test` |
+  | 5 | `push-pr` | push-pr(同名) | git push + createPR(verify summary + critic 评审进 PR body) | `pr` |
+
+- 关键差异点(geo 跟 self-service 不一致的地方,本 ADR 显式定下):
+  - **built 在 tested 之前**(self-service 是 tested → built):
+    geo 的 tested 是 **SEO 静态校验**(扫 dist 里的 sitemap.xml / HTML / JSON-LD),
+    依赖 dist 存在,所以必须先 built。self-service 是单元测试,不依赖 dist。
+  - **built 是 fail-hard + 有 retry**(self-service 的 build 是 best-effort 无 retry):
+    geo 的 tested 强依赖 build 产物,built 失败 → tested 没法跑 → 整流程必须停。
+    引入 `/retry-build` 命令(geo 专属,self-service 不需要)
+  - **stage label 用 `stage:geo-*` 命名空间**(self-service 是 `stage:*`):
+    GitHub label 字符串前缀匹配,`stage:implement` vs `stage:geo-implement` 互不影响,
+    避免跨 workflow 命名冲突
+  - **agent 自探 build**(不在 portal-registry 配 build 命令):
+    复用现成 [portal-build.js](packages/geo-fix/scripts/lib/portal-build.js) 的 detect
+    策略(pm:pnpm-lock > yarn.lock > package-lock;build script:build:geo > build
+    > docs:build > ...;output dir:dist > app/.vitepress/dist > .output/public > ...
+    挑 build 后修改时间最新的)。符合 ADR-0018 "portal-workflow 不预定义上游层级"。
+  - **critic 当前单轮 verdict**(self-service code-reviewer 是 reviewLoop ≤3 轮):
+    本次保持 geo 现状(verdict pass/warn/block,block 失败 stage)。改成 reviewLoop
+    属于 followup,不在本 ADR 范围
+  - **atomgit 上游 issue 不再自动回评**:
+    `comment-geo-result.js` 内 `addIssueComment` 调用整段删除;
+    `comment-geo-result.js` 整体降级为 legacy 路径(execute-fix-runs.js / dry-run 兜底
+    才走),stage 化主链路用 `comment-geo-stage.js` 切 stage label + 阶段评论。
+    信息载体改为 PR 描述,reviewer 直接看 PR
+- retry 命令矩阵:
+
+  | 命令 | 触发 stage | 备注 |
+  | --- | --- | --- |
+  | `/accept-geo` | parse(全跑) | 沿用现有 |
+  | `/retry-geo` | auto(读 state 续跑) | 沿用现有 |
+  | `/retry-develop` | implement | **跟 self-service 同名**,workflow if guard 按 `kind:geo` label 分流 |
+  | `/retry-build` | built | **geo 新增**(self-service 没有) |
+  | `/retry-test` | tested | 跟 self-service 同名 |
+  | `/retry-pr` | push-pr | 跟 self-service 同名 |
+
+  跨 workflow 同名命令冲突由两边 if guard 互斥(self-service:`!contains(... 'kind:geo')`;
+  geo-fix:`contains(... 'kind:geo')`),不会双触发
+- state.json 持久化:存储路径 `$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`,
+  跟 self-service 的 `work/<issue>/state.json` 隔离命名空间(避免 issue 号撞)。每个
+  stage 跑完写 `state.<stage>_result` 路径,下一 stage 从 state 读上游产物。`/retry-<stage>`
+  直接从 state 续跑,不重头扫
+- 后果:
+  - **新建** 5 个 stage 脚本 + `geo-stage-common.js`(parseEnv + buildAgentContext)+
+    `geo-state.js`(readState/writeState/writeWorkFile)+ `geo-runner.js`
+    (pushAndPr / parsePayload / buildPrBody,从 execute-fix-runs.js 抽出)
+  - **重命名** `geo-fix-prompt.md` → `geo-developer.md` /
+    `geo-critic-prompt.md` → `geo-code-reviewer.md`(`geo-` 前缀作 namespace,跟
+    self-service 的 `developer.md` / `code-reviewer.md` 在文件名一眼区分)
+  - **改写** `config/stages.yml`(5 stage enum)、`geo-progress-board.js`(5 槽位模板)、
+    `comment-geo-result.js`(剥离 atomgit 回评段)、`.github/workflows/geo-fix.yml`
+    (整体重写:Parse + Decide 双 step + 5 stage step + retry 命令扩展 +
+    AGENT_FILE/CRITIC_AGENT_FILE 路径同步改)
+  - **保留**(不在本次删除范围):`execute-fix-runs.js`(dry-run / 兜底路径仍在用)、
+    `comment-geo-result.js`(同上,仅剥离 atomgit 回评段)— 5 stage 主链路稳定 1-2 轮
+    生产后再决定删
+  - **新增 portal 的影响**:0 改动 — portal-registry + communities.yml 改动同 ADR-0025,
+    不需要碰 stage 脚本 / agent prompt
+  - **观测信号**:GH 协调 issue 上的 `stage:geo-*` label 是单一权威(失败兜底切
+    `stage:geo-failed`,push-pr 成功切 `stage:geo-pr-created`,no-changes 切
+    `stage:geo-no-changes`,parse 跳过切 `stage:geo-skipped`);进度板评论是辅助
+    可观测信号,不参与决策
+- 不在范围:
+  - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict,作为 followup)
+  - 删除 `execute-fix-runs.js` / `comment-geo-result.js`(本次保留兜底,5 stage 稳定后
+    下一轮)
+  - GEO 链路接 poll-portal-status / 自动 close issue(GEO 当前未启用,借 self-service
+    的 `poll-pr-status` 兜底)
+  - self-service 加 `/retry-build`(self-service 的 build smoke 是 best-effort,无需 retry)
+

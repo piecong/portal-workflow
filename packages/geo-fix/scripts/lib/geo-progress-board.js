@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// geo-fix 进度板:在 GH 协调 issue 评论里维护一个 4 步进度列表,随 workflow 各步进展更新。
+// geo-fix 进度板:在 GH 协调 issue 评论里维护一个 5 步进度列表,随 workflow 各步进展更新。
 //
-// 跟 self-service/scripts/lib/progress-board.js 同思路,但更简单:
-//   - geo 只有 4 步,没有 /retry-<stage> 子命令(只有 /retry-geo 整条重跑),所以没有 SKIP_UPTO
+// 跟 self-service/scripts/lib/progress-board.js 同思路 + 同步数到 5 步(ADR-0025):
+//   - 5 步:parse / implement / built / tested / push-pr,与 stages.yml 顺序一致
 //   - 失败标记用 `--stage=current` 哨兵 + 读 board.json 的 `current` 字段反解最后一次 in_progress 的步
+//   - /retry-<stage> 现在也有(/retry-develop / /retry-build / /retry-test / /retry-pr),
+//     但 board init 时仍按 5 步从 pending 起算 — workflow 的 Decide step 会跳前面已完成的 stage,
+//     mark 时只标实际跑了的 stage
 //
 // 渲染规则与 self-service 一致:
 //   - ✅ done  / 🔄 in_progress / ⬜ pending / ❌ failed
@@ -13,7 +16,7 @@
 //
 // CLI:
 //   geo-progress-board.js init  --issue=N --run-url=... [--command=/accept-geo]
-//   geo-progress-board.js mark  --stage=1..4|current --state=in_progress|done|failed
+//   geo-progress-board.js mark  --stage=1..5|current --state=in_progress|done|failed
 //
 // 作用域守卫:GH_MIRROR_ISSUE 必填,空 → no-op exit 0(跟 comment-geo-stage.js 一致),
 // 让 cron / portal-all / all-portals 模式自动跳过(workflow 端无需 if-guard)。
@@ -199,6 +202,6 @@ if (sub === 'init') {
     process.exit(0);
   }
 } else {
-  console.error('usage: geo-progress-board.js init|mark [--stage=1..4|current --state=in_progress|done|failed]');
+  console.error('usage: geo-progress-board.js init|mark [--stage=1..5|current --state=in_progress|done|failed]');
   process.exit(2);
 }

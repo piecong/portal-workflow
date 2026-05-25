@@ -6,7 +6,7 @@ runner(`portal-ci-x86`):
 | 子工作流 | 触发 issue | 包 | 详细文档 |
 | --- | --- | --- | --- |
 | **self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/self-service/`](packages/self-service/) | 见本 README 下文 |
-| **geo-fix** (2 agent) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,fix + critic 双护栏 → PR | [`packages/geo-fix/`](packages/geo-fix/) | [packages/geo-fix/README.md](packages/geo-fix/README.md) |
+| **geo-fix** (5 stage) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,parse → implement(开发+评审)→ built → tested(SEO 静态校验)→ push-pr | [`packages/geo-fix/`](packages/geo-fix/) | [packages/geo-fix/README.md](packages/geo-fix/README.md) |
 
 mirror cron 30 分钟扫一次注册 portal 的 atomgit 仓,按维护者**评论命令**分流:
 `/accept-geo` → `kind:geo` label + `geo-fix-requested` 事件;`/accept` → `kind:portal`
@@ -116,8 +116,8 @@ flowchart TB
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
 | `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit issue 评论,白名单账号顶格 `/accept` → dispatch `mirror-accepted`;`/accept-geo` → dispatch `geo-fix-requested`(命令本身是路由权威,见 §1B / ADR-0024) |
-| `repository_dispatch` (type=geo-fix-requested) | mirror 派发(`/accept-geo` 评论) | geo-fix.yml | 跑 SEO/GEO 修复 2 agent 链路(scan → build-tasks → execute-fix → comment) |
-| `issue_comment.created` + `kind:geo` label | `/accept-geo` / `/retry-geo` | geo-fix.yml | 单 issue 重跑 GEO 修复(从 mirror marker 反解 atomgit ref) |
+| `repository_dispatch` (type=geo-fix-requested) | mirror 派发(`/accept-geo` 评论) | geo-fix.yml | 跑 SEO/GEO 修复 5 stage 链路(parse → implement → built → tested → push-pr) |
+| `issue_comment.created` + `kind:geo` label | `/accept-geo` / `/retry-geo` / `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr` | geo-fix.yml | 单 issue 重跑 GEO 修复;`/retry-build` 为 geo 专属(self-service 的 build smoke 不需要),其余 retry 命令与 self-service 同名,workflow 按 `kind:geo` label 分流(详见 ADR-0026) |
 | `workflow_dispatch`(不传 owner/repo) | - | geo-fix.yml | 全量兜底:扫所有 portal 的 `[GEO]` open issue(标题前缀仅作扫窗过滤,不参与路由) |
 
 ## 用法
@@ -269,8 +269,8 @@ GEO 链路 2 个 agent(`packages/geo-fix/.github/agents/`):
 
 | Agent | 文件 | 职责 |
 | --- | --- | --- |
-| geo-fix | `geo-fix-prompt.md` | 按 questions.json 修复 SEO/GEO 可发现性问题 |
-| geo-critic | `geo-critic-prompt.md` | pre-push 校验 fix 是否真的命中目标 URL/问题 |
+| geo-developer | `geo-developer.md` | 按 questions.json 修复 SEO/GEO 可发现性问题(`geo-` 前缀为 namespace,语义对齐 self-service developer) |
+| geo-code-reviewer | `geo-code-reviewer.md` | pre-push 校验 fix 是否真的命中目标 URL/问题(语义对齐 self-service code-reviewer) |
 
 每个 agent 输出末尾的 `**Decision**: ...` 段仅在 issue 评论里展示给提交者 / reviewer 阅读,**不自动追加到 [docs/decisions.md](packages/self-service/docs/decisions.md)**(ADR-0013)。ADR 是跨需求长期生效的架构决策,由维护者人工写入。
 
@@ -313,16 +313,19 @@ portal-workflow/
 │   │   ├── config/stages.yml                 stage enum(发评论 / 打 label / retry)单一权威
 │   │   ├── docs/decisions.md                 ADR 编号制
 │   │   └── package.json                      axios / dotenv / js-yaml / portal-registry(workspace)
-│   └── geo-fix/                              GEO 修复链路(scan + fix + critic + comment)
-│       ├── .github/agents/                   geo-fix-prompt.md + geo-critic-prompt.md
+│   └── geo-fix/                              GEO 修复链路(5 stage 状态机,parse → implement → built → tested → push-pr)
+│       ├── .github/agents/                   geo-developer.md + geo-code-reviewer.md
 │       ├── scripts/
-│       │   ├── lib/                          atomgit-api / github-api / community-map / questions-fetcher ...
+│       │   ├── lib/                          atomgit-api / github-api / community-map / geo-stage-common / geo-state / geo-runner / geo-progress-board / portal-build ...
+│       │   ├── stages/                       geo 5 stage 脚本(01-parse / 02-implement / 03-build / 04-test / 05-push-pr)
+│       │   ├── checks/                       SEO 静态校验(tdk / schema / sitemap-inclusion / static-render / post-fix-verify)
 │       │   ├── scan-geo-issues.js            列 atomgit [GEO] open issue + 过滤已处理
 │       │   ├── build-fix-tasks.js            issue → fix-task 队列(含 questions.json)
-│       │   ├── execute-fix-runs.js           opencode fix + critic + push
-│       │   ├── comment-geo-result.js         结果回评 atomgit issue
+│       │   ├── execute-fix-runs.js           (legacy / dry-run 兜底)旧 monolithic 修复脚本,5 stage 稳定后下一轮删
+│       │   ├── comment-geo-result.js         GH mirror 结果评论 + stage 终态 label(atomgit 上游不再自动回评,见 ADR-0026)
 │       │   └── poll-portal-status.js         (暂未启用)轮询 GEO PR 状态
 │       ├── config/communities.yml            geo 专属(site_hosts / sitemap_url),按 alias 关联 portal-registry
+│       ├── config/stages.yml                 geo 5 stage enum(id / label_zh / stage_label / retry_suffix),单一权威
 │       ├── README.md
 │       └── package.json                      axios / jsdom / playwright-core / yaml / portal-registry(workspace)
 ├── pnpm-workspace.yaml                       packages/* + packages/shared/* 声明(后者放共享包,前者不递归)
@@ -411,6 +414,8 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 - ADR-0022 self-service + geo-fix monorepo 合并
 - ADR-0023 workflow 命名约定([N·分层] 前缀)
 - ADR-0024 接纳/路由模型(atomgit 评论命令驱动)
+- ADR-0025 portal-registry 抽出 packages/shared/ 共享包
+- ADR-0026 geo-fix 对齐 self-service 5 stage 状态机(parse → implement → built → tested → push-pr)
 
 ## 参考
 

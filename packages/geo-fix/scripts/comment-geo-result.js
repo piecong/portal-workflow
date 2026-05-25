@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-// 给 atomgit 原 issue 评论修复结果(主用户面);若环境带 GH_MIRROR_ISSUE,
-// 同步把 GH 协调 issue 切 stage label + 发一份相同内容评论,与 self-service
-// 的 stage 推进风格对齐(geo 流没有自己的 state.json,stage 直接由 label 兜底)。
-import { addIssueComment } from './lib/atomgit-api.js';
+// 给 GH 协调 issue 切 stage label + 发修复结果评论(geo-fix 流的可观测信号)。
+//
+// 历史包袱:这个脚本曾经同时回评 atomgit 上游 issue + GH mirror。ADR-0025 之后:
+//   - 修复结果信息进 PR 描述(05-push-pr.js 用 geo-runner.buildPrBody 拼)
+//   - atomgit 上游 issue 不再自动回评 — 上游 reviewer 直接看 PR
+//   - 本脚本只剩 GH mirror 端:setStageLabel + addIssueComment(同 self-service 风格)
+//
+// 调用方:execute-fix-runs.js / dry-run 路径(stage 化主链路已经直接调
+// geo-runner.pushAndPr + comment-geo-stage.js,不走这里)。
 import {
   addIssueComment as ghAddIssueComment,
   setStageLabel as ghSetStageLabel,
@@ -199,72 +204,73 @@ async function main() {
     process.exit(1);
   }
 
-  if (!process.env.ATOMGIT_TOKEN) {
-    console.error('❌ ATOMGIT_TOKEN 未设置');
-    process.exit(1);
-  }
-
-  log(`▶ 评论结果到 ${owner}/${repo} #${issueNumber}`);
-  log(`  状态: ${result.status || result.skip ? 'skip' : 'unknown'}`);
+  log(`▶ GH mirror 评论结果(关联 atomgit ${owner}/${repo}#${issueNumber})`);
+  log(`  状态: ${result.status || (result.skip ? 'skip' : 'unknown')}`);
 
   const body = buildComment(result);
   log(`  评论长度: ${body.length} 字符`);
 
-  try {
-    const comment = await addIssueComment({ owner, repo, issue_number: issueNumber, body });
-    const commentUrl = comment.html_url || comment.url || `https://atomgit.com/${owner}/${repo}/issues/${issueNumber}`;
-    log(`✅ 评论已添加: ${commentUrl}`);
-
-    const output = {
-      run_at: new Date().toISOString(),
-      issue_number: issueNumber,
-      comment_url: commentUrl,
-      comment_id: comment.id,
-      status: 'commented',
-    };
-    console.log(JSON.stringify(output, null, 2));
-  } catch (err) {
-    console.error(`❌ 评论失败: ${err.message}`);
-    process.exit(1);
-  }
-
-  // GH 协调 mirror issue 端:切 stage label + 同样的结果评论(self-service 风格统一)。
-  // 主链路是 atomgit 评论(给原始提交者),本块失败仅 log,不阻断 — 避免 GH 端的可观测
-  // 信号失败把整个 geo-fix 流回标失败(atomgit 已成功评论,实际结果交付了)。
   const ghMirrorRaw = process.env.GH_MIRROR_ISSUE || '';
   const ghMirror = Number(ghMirrorRaw);
   const ghRepoEnv = process.env.GITHUB_REPOSITORY || '';
-  if (ghMirror > 0 && Number.isFinite(ghMirror) && ghRepoEnv.includes('/')) {
-    const [ghOwner, ghRepoName] = ghRepoEnv.split('/');
-    const newStage = pickGeoStage(result);
-    if (newStage) {
-      try {
-        await ghSetStageLabel({
-          owner: ghOwner,
-          repo: ghRepoName,
-          issue_number: ghMirror,
-          newStage,
-          // 大概率从 scan-done 进来,免一次 getIssue;万一不是,setStageLabel 也会
-          // 把目标 label 加上,只是会多留一个旧 stage:* — 影响有限
-          oldStage: 'stage:geo-scanned',
-        });
-        log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} stage → ${newStage}`);
-      } catch (e) {
-        log(`(GH mirror setStageLabel 失败,不阻断: ${e.message})`);
-      }
-    }
+  if (!(ghMirror > 0 && Number.isFinite(ghMirror) && ghRepoEnv.includes('/'))) {
+    log('  ⏭ 无 GH mirror issue(GH_MIRROR_ISSUE 空 / GITHUB_REPOSITORY 异常),no-op');
+    const output = {
+      run_at: new Date().toISOString(),
+      issue_number: issueNumber,
+      comment_url: null,
+      comment_id: null,
+      status: 'skipped-no-mirror',
+    };
+    console.log(JSON.stringify(output, null, 2));
+    return;
+  }
+
+  // GH 协调 mirror issue 端:切 stage label + 发结果评论(self-service 风格统一)。
+  // 任一失败仅 log,不阻断 — 评论是可观测信号,不是主链路一部分。
+  const [ghOwner, ghRepoName] = ghRepoEnv.split('/');
+  const newStage = pickGeoStage(result);
+  if (newStage) {
     try {
-      await ghAddIssueComment({
+      await ghSetStageLabel({
         owner: ghOwner,
         repo: ghRepoName,
         issue_number: ghMirror,
-        body,
+        newStage,
+        // 大概率从 scan-done 进来,免一次 getIssue;万一不是,setStageLabel 也会
+        // 把目标 label 加上,只是会多留一个旧 stage:* — 影响有限
+        oldStage: 'stage:geo-scanned',
       });
-      log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} 评论已添加`);
+      log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} stage → ${newStage}`);
     } catch (e) {
-      log(`(GH mirror addIssueComment 失败,不阻断: ${e.message})`);
+      log(`(GH mirror setStageLabel 失败,不阻断: ${e.message})`);
     }
   }
+
+  let commentUrl = null;
+  let commentId = null;
+  try {
+    const c = await ghAddIssueComment({
+      owner: ghOwner,
+      repo: ghRepoName,
+      issue_number: ghMirror,
+      body,
+    });
+    commentUrl = c?.html_url || c?.url || null;
+    commentId = c?.id || null;
+    log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} 评论已添加`);
+  } catch (e) {
+    log(`(GH mirror addIssueComment 失败,不阻断: ${e.message})`);
+  }
+
+  const output = {
+    run_at: new Date().toISOString(),
+    issue_number: issueNumber,
+    comment_url: commentUrl,
+    comment_id: commentId,
+    status: 'commented',
+  };
+  console.log(JSON.stringify(output, null, 2));
 }
 
 main().catch(err => {
