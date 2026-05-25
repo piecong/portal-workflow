@@ -31,6 +31,14 @@ permissions:
   issues: write
   pull-requests: write
 
+defaults:
+  # monorepo:portal-workflow 脚本 / config / agents 都在 packages/portal-workflow/ 下。
+  # working-directory 让所有 run: node scripts/... 的相对路径继续可用。
+  # 注意:`defaults` 不影响 `uses:` —— composite action 的相对路径(`./.github/actions/...`)
+  # 始终从 repo root 解析。详见 ADR-0020。
+  run:
+    working-directory: packages/portal-workflow
+
 env:
   AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
   AI_AGENT: ${{ vars.AI_AGENT || 'build' }}

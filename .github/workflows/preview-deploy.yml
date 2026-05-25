@@ -47,6 +47,11 @@ permissions:
   issues: write
   pull-requests: write
 
+defaults:
+  # monorepo:脚本 / 模板都在 packages/portal-workflow/ 下。详见 ADR-0020。
+  run:
+    working-directory: packages/portal-workflow
+
 jobs:
   preview:
     runs-on: portal-ci-x86

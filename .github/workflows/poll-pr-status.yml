@@ -16,6 +16,11 @@ permissions:
   contents: read
   issues: write
 
+defaults:
+  # monorepo:脚本在 packages/portal-workflow/ 下。详见 ADR-0020。
+  run:
+    working-directory: packages/portal-workflow
+
 jobs:
   poll:
     runs-on: portal-ci-x86

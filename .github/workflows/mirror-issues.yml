@@ -24,6 +24,13 @@ permissions:
   contents: write
   issues: write
 
+defaults:
+  # monorepo:portal-workflow 的脚本 / config 都在 packages/portal-workflow/ 下,
+  # 让 run: node scripts/... 仍能解析。注意:`defaults` 只影响 `run:`,不影响 `uses:`
+  # 里的相对路径(`./.github/actions/...` 始终从 repo root 看)。详见 ADR-0020。
+  run:
+    working-directory: packages/portal-workflow
+
 jobs:
   mirror:
     runs-on: portal-ci-x86

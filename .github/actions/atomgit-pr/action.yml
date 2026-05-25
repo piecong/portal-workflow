@@ -55,7 +55,7 @@ runs:
         if [ -z "${ATOMGIT_TOKEN:-}" ]; then
           echo "❌ env.ATOMGIT_TOKEN 未注入"; exit 1
         fi
-        node "${{ github.workspace }}/scripts/lib/atomgit-pr-cli.mjs" \
+        node "${{ github.workspace }}/packages/portal-workflow/scripts/lib/atomgit-pr-cli.mjs" \
           --dir="$IN_DIR" \
           --owner="$IN_OWNER" \
           --repo="$IN_REPO" \
