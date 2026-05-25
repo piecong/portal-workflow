@@ -42,6 +42,7 @@ import {
   createIssue,
   listOpenIssuesByLabel,
   dispatchEvent,
+  addIssueComment as ghAddIssueComment,
 } from './lib/github-api.js';
 import { loadPortals, parseMirrorMarker, mirrorMarker } from 'portal-registry';
 
@@ -208,6 +209,8 @@ async function collectAccepted(portal) {
         issue: i,
         reason: `评论 ${cmd} by @${hit.comment.user.login}`,
         route: hit.route,
+        acceptedBy: hit.comment.user.login,
+        acceptedCmd: cmd,
       });
     }
   }
@@ -218,16 +221,37 @@ function buildMirrorBody({ portal, atomgitIssue }) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   // marker 是 HTML 注释,渲染时不可见;resolve-portal.js / 自愈逻辑都靠它反查 portal。
-  // 故意**不**在正文里写 "镜像自 atomgit issue ..." / "提交者 @xxx" / "Portal: ..."
-  // 这些可见字样 —— 协调仓对外是黑盒,不暴露源 issue 出处 / 上游账号(避免 @-mention
-  // 通知到非 GitHub 用户、也不引导 reviewer 跳出去 atomgit 看)。维护者真要查源 issue,
-  // 直接看 issue body 源码里的 mirror-of marker 即可。
+  // 正文保持最小化 —— 只放 marker + 原 issue 内容,不写 "镜像自 ..." / "提交者 @xxx"
+  // 一类的可见字样到正文(避免 @-mention 通知到非 GitHub 用户、也不混淆原 issue 内容)。
+  // 可见的来源信息走 mirrorOne 里的 post-create comment(GH 协调仓内部 metadata,
+  // 用户名一律用反引号包裹,避免 GitHub 自动 @-mention)。
   const marker = mirrorMarker({ owner: portalOwner, repo: portalRepo, number: atomgitIssue.number });
   const originalBody = (atomgitIssue.body || '').trim() || '*(原 issue 无正文)*';
   return [marker, '', originalBody].join('\n');
 }
 
-async function mirrorOne({ portal, atomgitIssue, reason, route }) {
+// GH 协调 issue 上贴一条来源 metadata 评论(给维护者看)。
+// 跟 mirror body 的"对外黑盒"语义分离:body 保持纯净,来源信息走评论 channel。
+// 用户名 / 命令一律包反引号,**绝不**用 `@username` 形式 —— atomgit 用户名不一定是
+// GitHub 用户名,直接 @ 会触发 GitHub 给非相关账号发 ghost-mention 通知。
+function buildSourceInfoComment({ portal, atomgitIssue, route, acceptedBy, acceptedCmd }) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
+  const atomgitUrl = `https://atomgit.com/${portalOwner}/${portalRepo}/issues/${atomgitIssue.number}`;
+  const lines = [
+    '## 📌 Mirror 来源',
+    '',
+    `- **Portal**: \`${portal.alias}\`${portal.display_name ? ` — ${portal.display_name}` : ''}`,
+    `- **源 issue**: [${portalOwner}/${portalRepo}#${atomgitIssue.number}](${atomgitUrl})`,
+    `- **路由**: \`${route.label}\` → \`${route.eventType}\``,
+    `- **接纳**: 评论 \`${acceptedCmd}\` by \`${acceptedBy}\`(atomgit)`,
+    '',
+    '> 协调仓内部 metadata,跟踪 mirror 处理流程(ADR-0024)。',
+  ];
+  return lines.join('\n');
+}
+
+async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acceptedCmd }) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
@@ -247,6 +271,20 @@ async function mirrorOne({ portal, atomgitIssue, reason, route }) {
     labels: [MIRROR_TRACK_LABEL, route.label],
   });
   console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label})`);
+
+  // 来源 metadata 评论(GH 协调 issue 内部可见,维护者一眼能看到镜像自哪儿、谁接纳的)。
+  // 失败不抛 —— 评论只是 metadata,不影响主链路 dispatch。
+  try {
+    await ghAddIssueComment({
+      owner,
+      repo,
+      issue_number: created.number,
+      body: buildSourceInfoComment({ portal, atomgitIssue, route, acceptedBy, acceptedCmd }),
+    });
+    console.log(`[mirror][${portal.alias}] ✓ 贴来源 metadata 评论 → GH #${created.number}`);
+  } catch (e) {
+    console.error(`[mirror][${portal.alias}] ⚠ 贴来源评论失败(主链路不受影响): ${e.message}`);
+  }
 
   // 触发主链路 — event_type 即 workflow 的 routing key:
   //   mirror-accepted     → self-service.yml(6 stage)
@@ -314,11 +352,11 @@ async function processPortal({ portal, existingAll }) {
 
   const todo = [];
   const toRedispatch = [];
-  for (const { issue, reason, route } of candidates) {
+  for (const { issue, reason, route, acceptedBy, acceptedCmd } of candidates) {
     const key = `${portal.atomgit.owner}/${portal.atomgit.repo}#${issue.number}`;
     const existed = existingAll.get(key);
     if (!existed) {
-      todo.push({ issue, reason, route });
+      todo.push({ issue, reason, route, acceptedBy, acceptedCmd });
       continue;
     }
     const verdict = needsRedispatch(existed);
@@ -340,9 +378,9 @@ async function processPortal({ portal, existingAll }) {
 
   let ok = 0;
   let fail = 0;
-  for (const { issue, reason, route } of todo) {
+  for (const { issue, reason, route, acceptedBy, acceptedCmd } of todo) {
     try {
-      await mirrorOne({ portal, atomgitIssue: issue, reason, route });
+      await mirrorOne({ portal, atomgitIssue: issue, reason, route, acceptedBy, acceptedCmd });
       ok++;
     } catch (e) {
       console.error(`[mirror][${portal.alias}] ✗ atomgit #${issue.number} mirror 失败: ${e.message}`);
