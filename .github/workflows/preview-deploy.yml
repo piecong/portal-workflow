@@ -25,7 +25,7 @@ on:
         type: choice
         options: [deploy, cleanup, status]
       pr:
-        description: 'AtomGit PR 编号 (在 gzbang/openEuler-portal)'
+        description: 'AtomGit PR 编号 (在 openeuler/openEuler-portal)'
         required: true
       issue:
         description: '本仓 portal-workflow 协调 issue 编号(可选,用于回评)'
@@ -34,7 +34,7 @@ on:
       portal_owner:
         description: 'AtomGit owner'
         required: false
-        default: gzbang
+        default: openeuler
       portal_repo:
         description: 'AtomGit repo'
         required: false

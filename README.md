@@ -41,8 +41,8 @@ label + `mirror-accepted` 事件。命令本身是路由权威,标题前缀 `[GE
 
 | alias | display_name | atomgit 仓 | 默认分支 | 官网 |
 | --- | --- | --- | --- | --- |
-| `openeuler` | openEuler 社区官网 | [`gzbang/openEuler-portal`](https://atomgit.com/gzbang/openEuler-portal) | `master` | <https://www.openeuler.org/> |
-| `mindspore` | 昇思 MindSpore 社区官网 | [`gzbang/mindspore-portal`](https://atomgit.com/gzbang/mindspore-portal) | `dev` | <https://www.mindspore.cn/> |
+| `openeuler` | openEuler 社区官网 | [`openeuler/openEuler-portal`](https://atomgit.com/openeuler/openEuler-portal) | `master` | <https://www.openeuler.org/> |
+| `mindspore` | 昇思 MindSpore 社区官网 | [`mindspore/mindspore-portal`](https://atomgit.com/mindspore/mindspore-portal) | `dev` | <https://www.mindspore.cn/> |
 
 每条本仓 issue 都通过 mirror body 末尾的 `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->`
 marker 绑定到某个 portal(见 ADR-0018);workflow 跑前会有一个 `Resolve portal` step 把
@@ -359,13 +359,13 @@ ISSUE_NUMBER=42 GITHUB_REPOSITORY=gzbang/portal-workflow \
 # (CWD 在 packages/self-service,workspace symlink 让 import('portal-registry') 解到 shared 包)
 node -e "import('portal-registry').then(m => {
   console.log('portals:', m.loadPortals().map(p => p.alias));
-  console.log('marker:', m.findByMirrorMarker('<!-- mirror-of: gzbang/mindspore-portal#42 -->')?.alias);
+  console.log('marker:', m.findByMirrorMarker('<!-- mirror-of: mindspore/mindspore-portal#42 -->')?.alias);
 })"
 
 # 跑预览部署 (需要 KUBECONFIG)
 KUBECONFIG=~/.kube/config \
 PREVIEW_DOMAIN=preview.example.com \
-node scripts/preview-deploy.js deploy --pr=123 --portal-owner=gzbang --portal-repo=openEuler-portal
+node scripts/preview-deploy.js deploy --pr=123 --portal-owner=openeuler --portal-repo=openEuler-portal
 
 # 跑 PR poll (不会真的关 issue,可以 dry-run 看 stdout)
 GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js

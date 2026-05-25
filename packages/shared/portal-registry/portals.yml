@@ -28,7 +28,7 @@ portals:
   - alias: openeuler
     display_name: openEuler 社区官网
     atomgit:
-      owner: gzbang
+      owner: openeuler
       repo: openEuler-portal
       default_branch: master
     website_url: https://www.openeuler.org/
@@ -43,7 +43,7 @@ portals:
   - alias: mindspore
     display_name: MindSpore 社区官网
     atomgit:
-      owner: gzbang
+      owner: mindspore
       repo: mindspore-portal
       default_branch: dev
     website_url: https://www.mindspore.cn/
