@@ -1,4 +1,7 @@
-name: PR 状态轮询 (cron)
+name: "[3·派生] PR 状态轮询 (cron 4h)"
+# 前缀 [3·派生] 见 ADR-0021:轮询本身是定时任务,但它产出 preview-cleanup 派发,
+# 在拓扑上仍属于"派生层"(不直接面对用户,服务于主链路收尾)。
+run-name: "Poll PR ← ${{ github.event_name }}"
 
 # 4 小时一次,扫所有 stage:pr-created 的 open issue,查 AtomGit PR 状态:
 # - merged → 关 issue + dispatch preview-cleanup

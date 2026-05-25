@@ -1,4 +1,7 @@
-name: GEO Fix (mirror dispatch / /accept on kind:geo)
+name: "[2·主链路] GEO Fix (官网 SEO)"
+# 前缀 [2·主链路] 见 ADR-0021:工作流命名分层,字母排序下在 Actions 左栏聚类。
+# GEO 修复跟 Portal Self-Service 是平行主链路,都由 mirror 派发或评论触发。
+run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner || 'all' }}/${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo || '*' }} ← ${{ github.event.client_payload.source || github.event_name }}"
 
 # 触发:
 #   - repository_dispatch(geo-fix-requested):

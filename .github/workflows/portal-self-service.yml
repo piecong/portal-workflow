@@ -1,12 +1,14 @@
-name: Portal Self-Service (需求/缺陷自动化主链路)
+name: "[2·主链路] Portal Self-Service (需求/缺陷)"
+# 前缀 [2·主链路] 见 ADR-0021:工作流命名按"入口/主链路/派生"分层,
+# 字母排序下在 Actions 左栏聚类显示。本 workflow 是被 mirror 派发或评论触发的主链路。
 
-# Actions 列表里每次 run 的标题:issue 号 + issue 标题。
+# Actions 列表里每次 run 的标题:issue 号 + issue 标题 + 触发源。
 # 不拼 comment.body — welcome bot / 长评论会把 run-name 撑成一大堆,反而看不出处理的是哪条
 # (上一版 fallback 到 comment.body 时,welcome 评论触发的 skipped run 标题贴出了几百字)。
-# 也不拼命令名 — 标题更直观,触发源(comment / dispatch)GitHub UI 自己会显示。
-# repository_dispatch 路径走 client_payload.issue_title(由 mirror 脚本 dispatch 时注入);
-# issue_comment 路径走 event.issue.title。
-run-name: "issue #${{ github.event.issue.number || github.event.client_payload.issue_number }} · ${{ github.event.client_payload.issue_title || github.event.issue.title }}"
+# 触发源(← mirror / ← stage-6-push-pr / ← comment)从 client_payload.source 抽,
+# 跨 workflow 看 UI 立刻能串成一条链 — repository_dispatch 路径 client_payload 由派发方注入;
+# issue_comment 路径没有 source,fallback 用 github.event_name = issue_comment。
+run-name: "issue #${{ github.event.issue.number || github.event.client_payload.issue_number }} · ${{ github.event.client_payload.issue_title || github.event.issue.title }} ← ${{ github.event.client_payload.source || github.event_name }}"
 
 # 触发器:
 # 1) issue_comment.created — 维护者在 GitHub mirror issue 下评论 /accept 或 /retry / /retry-<stage>

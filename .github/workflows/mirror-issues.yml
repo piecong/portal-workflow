@@ -1,4 +1,8 @@
-name: Mirror AtomGit Accepted Issues (cron 30min)
+name: "[1·入口] Mirror AtomGit Issues (cron 30min)"
+# 前缀 [1·入口] 是给 GitHub Actions 左栏排序用的 — 字母排序下,
+# 1·入口 / 2·主链路 / 3·派生 自然形成"触发拓扑"分组,看 UI 立刻知道
+# 哪几个 workflow 是"被触发的下游"。详见 ADR-0021(命名约定)。
+run-name: "Mirror ← ${{ github.event_name }}${{ github.event.inputs.dry_run == 'true' && ' (dry-run)' || '' }}"
 
 # 30 分钟一次,扫 config/portals.yml 注册的每个 portal 的 atomgit 仓:
 #   - 接纳信号: label=auto-mirror (主) 或 评论 /accept (fallback)
