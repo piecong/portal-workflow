@@ -13,6 +13,11 @@
 #                  default_branch 注意各 portal 不一样(openEuler 是 master,
 #                  MindSpore 是 dev),不能假设。
 #   website_url    官网地址,评论里贴给提交者,方便对照线上
+#   website_hosts  官网的所有等价域名(数组),给做 SEO/GEO 检查的下游消费者用,
+#                  判断某条 URL 是不是属于本 portal 的官网域(forum.*/discuss.*
+#                  等子站不算)。openEuler 双域名 (.org / .openatom.cn) 是同一
+#                  份代码,sitemap 仅产一份,匹配/收录判断必须先归一才不漏。
+#                  不写则 loader 从 website_url 推导一条作为唯一 host。
 #   accept_users   /accept 评论触发 mirror 的 atomgit_id 白名单(小写匹配)。
 #                  收口默认:仅列在这里的账号在 atomgit issue 评论 `/accept`
 #                  才会触发镜像;不在白名单的 /accept 一律忽略(避免任意访客
@@ -27,6 +32,11 @@ portals:
       repo: openEuler-portal
       default_branch: master
     website_url: https://www.openeuler.org/
+    website_hosts:
+      - www.openeuler.org
+      - openeuler.org
+      - www.openeuler.openatom.cn
+      - openeuler.openatom.cn
     accept_users:
       - gzbang
 
@@ -37,5 +47,8 @@ portals:
       repo: mindspore-portal
       default_branch: dev
     website_url: https://www.mindspore.cn/
+    website_hosts:
+      - www.mindspore.cn
+      - mindspore.cn
     accept_users:
       - gzbang

@@ -40,6 +40,16 @@ export function loadPortals() {
     p.accept_users = raw
       .map((u) => (typeof u === 'string' ? u.trim().toLowerCase() : ''))
       .filter(Boolean);
+    // website_hosts 字段:下游 SEO/GEO 检查判断 URL 是否属于本 portal 官网域。
+    // yml 没列则从 website_url 推导一条 — 保证下游拿到的永远是非空数组,
+    // 不用每个 caller 再各自 fallback。
+    const hosts = Array.isArray(p.website_hosts)
+      ? p.website_hosts.map((h) => (typeof h === 'string' ? h.trim().toLowerCase() : '')).filter(Boolean)
+      : [];
+    if (hosts.length === 0 && p.website_url) {
+      try { hosts.push(new URL(p.website_url).hostname.toLowerCase()); } catch { /* ignore */ }
+    }
+    p.website_hosts = hosts;
   }
   cached = parsed.portals;
   return cached;
