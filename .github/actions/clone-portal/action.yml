@@ -47,7 +47,7 @@ runs:
           exit 1
         fi
         OUT=$(node --input-type=module -e "
-          import { prepareWorkingCopy } from '${{ github.workspace }}/packages/portal-workflow/scripts/lib/portal-clone.js';
+          import { prepareWorkingCopy } from '${{ github.workspace }}/packages/self-service/scripts/lib/portal-clone.js';
           const dir = await prepareWorkingCopy({
             owner: process.env.IN_OWNER,
             repo: process.env.IN_REPO,

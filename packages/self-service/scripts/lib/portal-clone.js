@@ -232,7 +232,7 @@ export async function recoverFeatureBranch({ owner, repo, defaultBranch = 'maste
 /**
  * 临时打开 token push,push 完后立即把 remote 切回公网无 token URL。
  *
- * 单 token 模型(参考 geo-develop/scripts/execute-fix-runs.js):全程用 `ATOMGIT_TOKEN`,
+ * 单 token 模型(参考 geo-fix/scripts/execute-fix-runs.js):全程用 `ATOMGIT_TOKEN`,
  * push 到不存在的远端分支时 atomgit 会自动建分支,不需要先 ensureRemoteBranch。
  * 早期分 ROBOT_TOKEN(只能推已存在分支) + ATOMGIT_TOKEN(全权)两段权限的做法已废弃 —
  * 实际生产 ROBOT_TOKEN 权限边界没人 audit、新仓还得手工授权,反而成为部署摩擦;权限隔离
@@ -270,7 +270,7 @@ export async function commitAll({ dir, message, defaultBranch = 'master' }) {
   // 所以不硬编码 `bot@portal-workflow.local`(查无此人 → reject),改成读 env:
   //   - workflow yml 里设 GIT_AUTHOR_NAME / GIT_AUTHOR_EMAIL = 任一已注册账号信息
   //   - 留 portal-workflow-bot 兜底,纯本地调试时仍能跑(不 push 就不会触发服务端检查)
-  // 参考 geo-develop/scripts/execute-fix-runs.js 的单 token 模型(ADR-0020)。
+  // 参考 geo-fix/scripts/execute-fix-runs.js 的单 token 模型(ADR-0020)。
   const authorName = process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
   const authorEmail = process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
 

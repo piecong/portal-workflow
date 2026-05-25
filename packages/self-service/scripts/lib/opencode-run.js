@@ -1,6 +1,6 @@
 // opencode 调用统一封装
 //
-// 关键工程要点(对齐 geo-develop/scripts/execute-fix-runs.js 的 runOpencode):
+// 关键工程要点(对齐 geo-fix/scripts/execute-fix-runs.js 的 runOpencode):
 //
 //   1. 用 bash + 真实管道喂 prompt:`cat $promptFile | opencode run - ...`
 //      (不要用 node 的 child.stdin.write —— glm-5.1 后端在 node-pipe 形态下偶发不发送 EOF,
@@ -30,7 +30,7 @@
 //   - 跑后检查文件存在
 //   - 不存在 → 抛 Error,带 workflow log 末尾片段方便排查
 //
-// 超时:默认 25 分钟(geo-develop 同款,大仓 grep + LLM 思考累计可能到十几分钟)
+// 超时:默认 25 分钟(geo-fix 同款,大仓 grep + LLM 思考累计可能到十几分钟)
 import { spawn } from 'node:child_process';
 import { promises as fs, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

@@ -314,7 +314,7 @@ function buildIssueBody(pages, owner, repo) {
   lines.push('   - JSON-LD: `.geo/jsonld/{页面路径}/index.json`');
   lines.push('');
   lines.push(
-    `<sub>由 geo-develop 自动检测生成 · 配置完成后将自动关闭本 issue。</sub>`
+    `<sub>由 geo-fix 自动检测生成 · 配置完成后将自动关闭本 issue。</sub>`
   );
   
   return lines.join('\n');
@@ -408,7 +408,7 @@ async function createPullRequestForFix(owner, repo, workDir, issueNumber, needsC
   prBodyLines.push('- TDK: `.geo/tdks/{页面路径}/index.json`');
   prBodyLines.push('- JSON-LD: `.geo/jsonld/{页面路径}/index.json`');
   prBodyLines.push('');
-  prBodyLines.push('<sub>由 geo-develop 自动生成</sub>');
+  prBodyLines.push('<sub>由 geo-fix 自动生成</sub>');
   
   const prBody = prBodyLines.join('\n');
   

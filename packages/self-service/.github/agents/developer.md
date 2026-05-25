@@ -51,7 +51,7 @@ opencode CWD 已被设置为 portal working copy。请用 `pwd` 确认后再操�
   - `Dockerfile`, `.atomgit-ci.yml`、`.gitlab-ci.yml` 等部署 / CI 配置
   - portal 仓的多语言 / SEO / sitemap **数据生成**目录(每个 portal 命名不同,设计文档没列出就不要碰)。
     **绝对不要**把这些目录的内容重写成其他形式(例如 per-page JSON `.geo/<lang>/<page>/index.json`
-    这种 geo-develop 风格的布局 —— 我们曾经因为这个引入 1084 文件的失控 PR)。
+    这种 geo-fix 风格的布局 —— 我们曾经因为这个引入 1084 文件的失控 PR)。
 - **改动规模硬性上限**:单次 PR 改动文件数应 ≈ 设计文档列出的文件数 ± 2。如果发现自己即将
   touch 超过 30 个文件,**立即停止**,在输出里写
   `Decision: 改动范围超出预期,需要架构师重新拆分设计`,然后中止

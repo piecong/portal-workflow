@@ -832,3 +832,15 @@
     - 不合 poll-pr-status.js 与 poll-portal-status.js(后者目前在 geo-develop 仓
       暂未启用,合并是空操作;留待真启用 GEO PR 轮询时再做)
     - geo-develop 老仓不保留 git history(用户授权放弃)
+- 补丁(2026-05-25,本 ADR 落地当天):
+  - `packages/portal-workflow/` → `packages/self-service/`,`packages/geo-develop/`
+    → `packages/geo-fix/`,对齐 workflow yml 文件名(`portal-self-service.yml` /
+    `geo-fix.yml`),并消除"仓名 portal-workflow 套包名 portal-workflow"的二级嵌套
+    歧义;两包 `package.json` 的 `name` 字段同步改为 `self-service` / `geo-fix`
+  - 受影响:5 个 workflow 的 `defaults.run.working-directory`、3 个 composite action
+    里的 `${{ github.workspace }}/packages/<pkg>/...` 绝对路径、`geo-fix.yml` 里跨包
+    `import('../self-service/scripts/lib/portals.js')`、README + 本 ADR 上文中
+    `packages/portal-workflow` / `packages/geo-develop` 字面引用
+  - 不影响:scripts 内部 `__dirname` 相对路径、portal/geo agent prompt 内部、运行时
+    缓存目录(`$HOME/portal-workflow-data/` 仍沿用,该名称由 `PORTAL_WORKFLOW_DATA_ROOT`
+    控制,与包名解耦)、本 ADR 上文"决定/后果"原文(保留作为历史记录)

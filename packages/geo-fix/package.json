@@ -1,5 +1,5 @@
 {
-  "name": "geo-develop",
+  "name": "geo-fix",
   "version": "2.0.0",
   "private": true,
   "description": "GEO Auto Fix workflow for AtomGit portal repositories",

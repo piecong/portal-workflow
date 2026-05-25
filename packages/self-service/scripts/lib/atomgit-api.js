@@ -1,5 +1,5 @@
 // AtomGit / gitcode.com REST API (v5) 客户端
-// 复用 geo-develop scripts/lib/atomgit-api.js,本仓增加 closeIssue / addLabels / removeLabels
+// 复用 geo-fix scripts/lib/atomgit-api.js,本仓增加 closeIssue / addLabels / removeLabels
 //
 // 实测 api.atomgit.com 与 api.gitcode.com 同源 (返回 url 字段会切换域名,数据一致),
 // 本仓默认走 api.atomgit.com,可通过 ATOMGIT_API_BASE 覆盖。

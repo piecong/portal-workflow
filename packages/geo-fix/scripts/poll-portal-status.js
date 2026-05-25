@@ -35,7 +35,7 @@ function gh(token) {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'geo-develop-workflow',
+      'User-Agent': 'geo-fix-workflow',
     },
     timeout: 30000,
   });
@@ -133,7 +133,7 @@ async function cleanupStalePrs(activeIssueNumbers) {
           repo: cfg.portal_repo,
           issue_number: pr.number,
           body: [
-            `🧹 本 PR 由 geo-develop-workflow 自动关闭`,
+            `🧹 本 PR 由 geo-fix-workflow 自动关闭`,
             ``,
             `**原因**: 对应的 [GEO] issue #${issueNum} 已不在 active 列表`,
             ``,

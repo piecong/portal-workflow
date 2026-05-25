@@ -10,7 +10,7 @@ name: GEO Fix (mirror dispatch / /accept on kind:geo)
 #       (atomgit 没 webhook,新 issue 必须 mirror cron 才进来;这里多兜一层防 mirror 漏掉)
 #   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo
 #
-# 设计上等价于老 geo-develop 仓的 geo-auto-fix.yml,但:
+# 设计上等价于老 geo-fix 仓的 geo-auto-fix.yml,但:
 #   1) 跟 portal-self-service 共 runner(portal-ci-x86,monorepo Step 3)
 #   2) repository_dispatch + label 路由(ADR-0019,与 portal 主链路统一)
 #   3) /accept 接纳信号(原先是 cron 全自动)
@@ -65,10 +65,10 @@ permissions:
   pull-requests: write
 
 defaults:
-  # monorepo:geo 脚本都在 packages/geo-develop/。`defaults` 只影响 `run:`,不影响
+  # monorepo:geo 脚本都在 packages/geo-fix/。`defaults` 只影响 `run:`,不影响
   # `uses:` 里的相对路径(`./.github/actions/...` 始终从 repo root 看)。
   run:
-    working-directory: packages/geo-develop
+    working-directory: packages/geo-fix
 
 jobs:
   geo-fix:
@@ -96,8 +96,8 @@ jobs:
       GEO_GITHUB_TOKEN: ${{ secrets.GEO_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
       # geo agent prompt 路径:打到 workspace 绝对路径,因为 execute-fix-runs.js 透传给 opencode
       # 命令行,opencode 的 CWD 是 portal cache 目录(克隆下来的上游 portal 仓),不是 repo root。
-      AGENT_FILE: ${{ github.workspace }}/packages/geo-develop/.github/agents/geo-fix-prompt.md
-      CRITIC_AGENT_FILE: ${{ github.workspace }}/packages/geo-develop/.github/agents/geo-critic-prompt.md
+      AGENT_FILE: ${{ github.workspace }}/packages/geo-fix/.github/agents/geo-fix-prompt.md
+      CRITIC_AGENT_FILE: ${{ github.workspace }}/packages/geo-fix/.github/agents/geo-critic-prompt.md
     steps:
       - uses: actions/checkout@v4
         with:
@@ -178,7 +178,7 @@ jobs:
           # all-portals 模式从 config/portals.yml 拉出每个 portal 的 atomgit ref
           if [ "$MODE" = "all-portals" ]; then
             node -e "
-              import('../portal-workflow/scripts/lib/portals.js').then(m => {
+              import('../self-service/scripts/lib/portals.js').then(m => {
                 const list = m.loadPortals().map(p => ({owner:p.atomgit.owner, repo:p.atomgit.repo, alias:p.alias}));
                 console.log(JSON.stringify(list));
               });

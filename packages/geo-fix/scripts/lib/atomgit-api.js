@@ -17,7 +17,7 @@ function client() {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      'User-Agent': 'geo-develop-workflow',
+      'User-Agent': 'geo-fix-workflow',
     },
     timeout: 30000,
     validateStatus: (s) => s < 500,

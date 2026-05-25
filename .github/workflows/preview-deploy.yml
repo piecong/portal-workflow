@@ -48,9 +48,9 @@ permissions:
   pull-requests: write
 
 defaults:
-  # monorepo:脚本 / 模板都在 packages/portal-workflow/ 下。详见 ADR-0020。
+  # monorepo:脚本 / 模板都在 packages/self-service/ 下。详见 ADR-0020。
   run:
-    working-directory: packages/portal-workflow
+    working-directory: packages/self-service
 
 jobs:
   preview:

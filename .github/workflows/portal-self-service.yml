@@ -32,18 +32,18 @@ permissions:
   pull-requests: write
 
 defaults:
-  # monorepo:portal-workflow 脚本 / config / agents 都在 packages/portal-workflow/ 下。
+  # monorepo:self-service 脚本 / config / agents 都在 packages/self-service/ 下。
   # working-directory 让所有 run: node scripts/... 的相对路径继续可用。
   # 注意:`defaults` 不影响 `uses:` —— composite action 的相对路径(`./.github/actions/...`)
   # 始终从 repo root 解析。详见 ADR-0020。
   run:
-    working-directory: packages/portal-workflow
+    working-directory: packages/self-service
 
 env:
   AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
   AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
   # opencode 在 CI 无 TTY,任何读写都会触发交互确认 → 永久 hang
-  # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-develop 约定)
+  # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-fix 约定)
   AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
   # portal 仓托管在 AtomGit (atomgit.com),不是 GitHub
   # agent 容易看到 owner/repo 就误判为 GitHub 仓 → 拼错 URL / 误调 gh api
@@ -83,7 +83,7 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # 单 token 模型(ADR-0020,参考 geo-develop):全程用 ATOMGIT_TOKEN(管理员账号)。
+      # 单 token 模型(ADR-0020,参考 geo-fix):全程用 ATOMGIT_TOKEN(管理员账号)。
       # 早期想做 ROBOT_TOKEN(w-robot 低权)+ ATOMGIT_TOKEN(管理员全权)两段权限,实际:
       #   - w-robot 在 portal 仓没有写权限,只能拿来读 / list,push commits 反而走不通
       #   - 给 w-robot 加权限要逐仓手工授权,新增 portal 都得跑一遍,部署摩擦大

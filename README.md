@@ -5,8 +5,8 @@ runner(`portal-ci-x86`):
 
 | 子工作流 | 触发 issue | 包 | 详细文档 |
 | --- | --- | --- | --- |
-| **portal-self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/portal-workflow/`](packages/portal-workflow/) | 见本 README 下文 |
-| **geo-fix** (2 agent) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,fix + critic 双护栏 → PR | [`packages/geo-develop/`](packages/geo-develop/) | [packages/geo-develop/README.md](packages/geo-develop/README.md) |
+| **portal-self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/self-service/`](packages/self-service/) | 见本 README 下文 |
+| **geo-fix** (2 agent) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,fix + critic 双护栏 → PR | [`packages/geo-fix/`](packages/geo-fix/) | [packages/geo-fix/README.md](packages/geo-fix/README.md) |
 
 mirror cron 30 分钟扫一次注册 portal 的 atomgit 仓,按 issue **标题前缀**分流:
 `[GEO] ...` → `kind:geo` label + `geo-fix-requested` 事件; 其他 → `kind:portal` label
@@ -17,7 +17,7 @@ gate(详见 ADR-0022)。
 
 - **协调仓** (本仓): `gzbang/portal-workflow` on **GitHub** — issue 池 + GitHub Actions 触发中枢
 - **实现仓**: 每条 issue 对应**一个** portal,由 mirror marker(`<!-- mirror-of: <o>/<r>#<N> -->`)
-  反查 [`config/portals.yml`](packages/portal-workflow/config/portals.yml) 解出来。所有 portal
+  反查 [`config/portals.yml`](packages/self-service/config/portals.yml) 解出来。所有 portal
   都托管在 **AtomGit (atomgit.com)**;当前纳管的清单见下面 [纳管的 portal](#纳管的-portal)
 
 ## 目录
@@ -37,7 +37,7 @@ gate(详见 ADR-0022)。
 
 ## 纳管的 portal
 
-权威注册表在 [`config/portals.yml`](packages/portal-workflow/config/portals.yml)。当前清单:
+权威注册表在 [`config/portals.yml`](packages/self-service/config/portals.yml)。当前清单:
 
 | alias | display_name | atomgit 仓 | 默认分支 | 官网 |
 | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ portal 信息解出来,下游 10 步统一用。
 
 ## 新增 portal
 
-1. 在 [`config/portals.yml`](packages/portal-workflow/config/portals.yml) 的 `portals:` 列表末尾追加一项:
+1. 在 [`config/portals.yml`](packages/self-service/config/portals.yml) 的 `portals:` 列表末尾追加一项:
 
    ```yaml
    - alias: <短名,小写 kebab,长期不变>
@@ -141,7 +141,7 @@ flowchart TB
 | `MIRROR_IN_PROGRESS_STATE` | repo variable | - | atomgit `issue_state` 等价于"已接纳"的取值,默认 `进行中` |
 
 > portal 的 owner / repo / 默认分支**不再用** repo variable 注入,统一从
-> [`config/portals.yml`](packages/portal-workflow/config/portals.yml) 读;每条本仓 issue 跑主链路前的
+> [`config/portals.yml`](packages/self-service/config/portals.yml) 读;每条本仓 issue 跑主链路前的
 > `Resolve portal` step 根据 mirror marker 解出对应 portal。
 
 self-hosted runner (`portal-ci-x86`) 需要预装:
@@ -171,13 +171,13 @@ GitHub。维护者评估后,在 atomgit 那条 issue 上做以下**任一**动�
 
 - 给 issue 打 label **`auto-mirror`**(推荐,显眼;label 只能 maintainer 打)
 - 把 issue 状态改成 **`进行中`**(`MIRROR_IN_PROGRESS_STATE` 可覆盖)
-- 由 [`config/portals.yml`](packages/portal-workflow/config/portals.yml) 中 `accept_users` 白名单内的 atomgit 账号在
+- 由 [`config/portals.yml`](packages/self-service/config/portals.yml) 中 `accept_users` 白名单内的 atomgit 账号在
   issue 评论顶格 **`/accept`**(默认仅 `gzbang`)。白名单外的 `/accept` 评论一律忽略,
   避免任意访客触发主链路;留空数组则完全禁用 `/accept` 评论路径
 
 `mirror-issues.yml` 每 30 分钟跑一次(急用可在 GitHub 仓 Actions 页手动跑),会:
 
-1. 遍历 [`config/portals.yml`](packages/portal-workflow/config/portals.yml) 里**每个**纳管 portal,扫 atomgit 上所有
+1. 遍历 [`config/portals.yml`](packages/self-service/config/portals.yml) 里**每个**纳管 portal,扫 atomgit 上所有
    open issue,按上面三种接纳信号筛出 mirror 候选
 2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
 3. **按标题前缀分流**(详见 ADR-0022):
@@ -244,7 +244,7 @@ GitHub。维护者评估后,在 atomgit 那条 issue 上做以下**任一**动�
 
 ## Agents
 
-portal 链路 6 个 agent(`packages/portal-workflow/.github/agents/`):
+portal 链路 6 个 agent(`packages/self-service/.github/agents/`):
 
 | Agent | 文件 | 职责 | 评审 verdict |
 | --- | --- | --- | --- |
@@ -255,14 +255,14 @@ portal 链路 6 个 agent(`packages/portal-workflow/.github/agents/`):
 | code-reviewer | `code-reviewer.md` | 评 git diff 是否符合设计 | ✅ |
 | tester | `tester.md` | 补 vitest 用例 + 跑测 | - |
 
-GEO 链路 2 个 agent(`packages/geo-develop/.github/agents/`):
+GEO 链路 2 个 agent(`packages/geo-fix/.github/agents/`):
 
 | Agent | 文件 | 职责 |
 | --- | --- | --- |
 | geo-fix | `geo-fix-prompt.md` | 按 questions.json 修复 SEO/GEO 可发现性问题 |
 | geo-critic | `geo-critic-prompt.md` | pre-push 校验 fix 是否真的命中目标 URL/问题 |
 
-每个 agent 输出末尾的 `**Decision**: ...` 段仅在 issue 评论里展示给提交者 / reviewer 阅读,**不自动追加到 [docs/decisions.md](packages/portal-workflow/docs/decisions.md)**(ADR-0013)。ADR 是跨需求长期生效的架构决策,由维护者人工写入。
+每个 agent 输出末尾的 `**Decision**: ...` 段仅在 issue 评论里展示给提交者 / reviewer 阅读,**不自动追加到 [docs/decisions.md](packages/self-service/docs/decisions.md)**(ADR-0013)。ADR 是跨需求长期生效的架构决策,由维护者人工写入。
 
 ## 仓库结构
 
@@ -280,11 +280,11 @@ portal-workflow/
 │   │   └── geo-fix.yml                       GEO 2 agent 链路 (geo-fix-requested / /accept)
 │   └── actions/
 │       ├── setup/                            checkout + pnpm install(workflow 复用)
-│       ├── run-agent/                        通用 opencode 调用器(scripts 在 packages/portal-workflow/)
+│       ├── run-agent/                        通用 opencode 调用器(scripts 在 packages/self-service/)
 │       ├── clone-portal/                     持久缓存 clone atomgit portal 仓
 │       └── atomgit-pr/                       AtomGit push + createPR 封装
 ├── packages/
-│   ├── portal-workflow/                      portal 主链路(6 stage)
+│   ├── self-service/                         portal 主链路(6 stage)
 │   │   ├── .github/agents/                   6 个 agent prompt (requirement / architect / ... / tester)
 │   │   ├── scripts/
 │   │   │   ├── lib/                          portals.js / atomgit-api / github-api / portal-clone / opencode-run ...
@@ -297,7 +297,7 @@ portal-workflow/
 │   │   ├── config/portals.yml                纳管 portal 注册表(权威唯一)
 │   │   ├── docs/decisions.md                 ADR 编号制
 │   │   └── package.json                      axios / dotenv / js-yaml
-│   └── geo-develop/                          GEO 修复链路(scan + fix + critic + comment)
+│   └── geo-fix/                              GEO 修复链路(scan + fix + critic + comment)
 │       ├── .github/agents/                   geo-fix-prompt.md + geo-critic-prompt.md
 │       ├── scripts/
 │       │   ├── lib/                          atomgit-api / github-api / community-map / questions-fetcher ...
@@ -331,8 +331,8 @@ pnpm install
 export GITHUB_TOKEN=$(grep '^GITHUB_TOKEN' .env | sed 's/.*=[[:space:]]*//' | tr -d ' \r\n')
 export ATOMGIT_TOKEN=$(grep '^ATOMGIT_TOKEN' .env | sed 's/.*=[[:space:]]*//' | tr -d ' \r\n')
 
-# === portal 链路(packages/portal-workflow/) ===
-cd packages/portal-workflow
+# === portal 链路(packages/self-service/) ===
+cd packages/self-service
 
 # 跑某个 stage(需要先有上一阶段产物 $HOME/portal-workflow-data/work/<N>/...)
 ISSUE_NUMBER=42 GITHUB_REPOSITORY=gzbang/portal-workflow \
@@ -352,8 +352,8 @@ node scripts/preview-deploy.js deploy --pr=123 --portal-owner=gzbang --portal-re
 # 跑 PR poll (不会真的关 issue,可以 dry-run 看 stdout)
 GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js
 
-# === GEO 链路(packages/geo-develop/) ===
-cd ../geo-develop
+# === GEO 链路(packages/geo-fix/) ===
+cd ../geo-fix
 
 # scan 某 portal 的 [GEO] open issue(stdout JSON)
 node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal | jq .
@@ -367,7 +367,7 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 
 ## 范围与限制
 
-- 纳管多个 portal,清单见 [`config/portals.yml`](packages/portal-workflow/config/portals.yml)(当前: openEuler、MindSpore)
+- 纳管多个 portal,清单见 [`config/portals.yml`](packages/self-service/config/portals.yml)(当前: openEuler、MindSpore)
 - 不预定义 portal 框架/目录:agent 进仓后自己探(看 `package.json` scripts / `pnpm-workspace.yaml` /
   `*.config.{ts,js}`)。如果探不出来,优先看是不是上游 portal 仓的目录/scripts 命名需要规范化,
   而**不是**在 portal-workflow 这边硬编码
@@ -381,7 +381,7 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 
 ## 架构决策 (ADR)
 
-完整 ADR 在 [packages/portal-workflow/docs/decisions.md](packages/portal-workflow/docs/decisions.md)。
+完整 ADR 在 [packages/self-service/docs/decisions.md](packages/self-service/docs/decisions.md)。
 所有架构 / 流程变更以 ADR 形式追溯,README 只描述**当前状态**,不解释"为什么"。
 
 最近相关 ADR:
@@ -390,7 +390,7 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 - ADR-0019 预览部署恢复自动派发
 - ADR-0020 单 token 模型(commit author 独立配置)
 - ADR-0021 /accept 评论收口(白名单 + 状态信号)
-- ADR-0022 portal-workflow + geo-develop monorepo 合并
+- ADR-0022 self-service + geo-fix monorepo 合并
 
 ## 参考
 

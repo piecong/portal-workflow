@@ -14,7 +14,7 @@ export function ghClient(token = process.env.GEO_GITHUB_TOKEN || process.env.GIT
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'geo-develop-workflow',
+      'User-Agent': 'geo-fix-workflow',
     },
     timeout: 30000,
   });

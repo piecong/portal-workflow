@@ -320,7 +320,7 @@ function buildPrBody(run, verify, critic, buildInfo) {
     lines.push('', '<details open>', `<summary>📋 Critic: ${verdictBadge} ${critic.verdict}</summary>`, '', critic.body.slice(0, 3000), '', '</details>');
   }
 
-  lines.push('', '<sub>由 geo-develop 自动化生成</sub>');
+  lines.push('', '<sub>由 geo-fix 自动化生成</sub>');
   return lines.join('\n');
 }
 
