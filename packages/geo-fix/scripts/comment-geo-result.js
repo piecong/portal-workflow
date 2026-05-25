@@ -15,26 +15,20 @@ import {
 import { GEO_PROCESSED_MARKER, GEO_SKIP_NO_URLS, GEO_SKIP_NO_PROBLEMS } from './lib/geo-markers.js';
 import { parseArgs, log, readInput } from './lib/utils.js';
 
-// geo 流末端 stage 映射:
-//   - skip(扫描/任务构建判定跳过)→ geo-skipped
-//   - pr_created / no_changes → 两种成功终态
-//   - error / agent_failed / verify_failed / critic_blocked → 都归 failed,
-//     具体原因看评论内容
-// 这些 label 名故意不进 packages/self-service/config/stages.yml(self-service 是
-// 线性 stage:requirement→...→pr-created;geo 是 scan/fix/result 分支,语义不同,
-// 不强行合一)
+// geo 流末端 stage 映射(ADR-0026 修订):
+//   - skip(扫描/任务构建判定跳过)→ stage:geo-skipped(geo 独有,保留 geo- 前缀)
+//   - pr_created → stage:pr-created(跟 self-service 共享,poll-pr-status 自动覆盖)
+//   - no_changes → stage:pushed-empty(跟 self-service 共享)
+//   - error / agent_failed / verify_failed / critic_blocked → 返回 null,
+//     'failed' label 由 workflow 失败兜底 step 用 `gh issue edit --add-label failed`
+//     叠加(跟 self-service 完全一致),保留原 stage:* label 以便看在哪一步炸的
 function pickGeoStage(result) {
   if (result && result.skip) return 'stage:geo-skipped';
   switch (result?.status) {
     case 'pr_created':
-      return 'stage:geo-pr-created';
+      return 'stage:pr-created';
     case 'no_changes':
-      return 'stage:geo-no-changes';
-    case 'error':
-    case 'agent_failed':
-    case 'verify_failed':
-    case 'critic_blocked':
-      return 'stage:geo-failed';
+      return 'stage:pushed-empty';
     default:
       return null;
   }
@@ -237,9 +231,8 @@ async function main() {
         repo: ghRepoName,
         issue_number: ghMirror,
         newStage,
-        // 大概率从 scan-done 进来,免一次 getIssue;万一不是,setStageLabel 也会
-        // 把目标 label 加上,只是会多留一个旧 stage:* — 影响有限
-        oldStage: 'stage:geo-scanned',
+        // 不传 oldStage:本脚本是 legacy / dry-run 路径,前一个 stage 不固定,
+        // 让 setStageLabel 自己 getIssue 扫 stage:* 全清掉再加 newStage 最稳
       });
       log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} stage → ${newStage}`);
     } catch (e) {

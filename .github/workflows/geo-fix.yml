@@ -548,8 +548,9 @@ jobs:
           done
 
       - name: Comment failure summary
-        # 任一前序 step 抛出 → 把 GH 协调 issue 切到 stage:geo-failed 并发评论 + 进度板对应步标 ❌。
-        # 只在有 GH mirror 时跑(legacy 全量模式没 mirror 可评)。
+        # 任一前序 step 抛出 → 在 GH 协调 issue 上叠加 `failed` label(不带 stage: 前缀,
+        # 跟 self-service.yml#L439 完全一致;保留原 stage:* label 以便看在哪一步炸的)+
+        # 发失败评论 + 进度板对应步标 ❌。只在有 GH mirror 时跑(legacy 全量模式没 mirror 可评)。
         # 仿 self-service.yml#L389:第一个 outcome=failure 的 stage → (人读阶段名, retry 命令)。
         # `mark --stage=current` 读 board.json 的 current 字段反解最后 in_progress 的步;
         # board / current 缺失 → helper 自身 no-op,不会再二次失败。
@@ -558,7 +559,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
-          STAGE: stage:geo-failed
           # 各 stage step 的 outcome(success/failure/skipped/cancelled)。
           # 取最早 outcome=failure 的那个就是真正失败的 stage。
           OUTCOME_STAGE1: ${{ steps.stage1.outcome }}
@@ -582,7 +582,10 @@ jobs:
           else                                         STAGE_LABEL='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry-geo'; AGENT='-'
           fi
 
-          # 切 stage label + 发失败评论(comment-geo-stage.js 失败兜底,helper 自身永远 exit 0)
+          # 叠加 failed label(保留原 stage:* 以便定位在哪炸 — self-service.yml#L439 一致)
+          gh issue edit "$GH_MIRROR_ISSUE" --repo "${{ github.repository }}" --add-label "failed" || true
+
+          # 发失败评论(不切 stage label;comment-geo-stage.js 在 STAGE 缺省时只发评论)
           STAGE_BODY=$(printf '## ❌ GEO 修复 workflow 失败 — **%s**\n\n- 失败环节: `%s`\n- 触发命令: `%s` (起始阶段: `%s`)\n- 实时日志: %s\n\n### 续跑命令\n修正后在本 issue 评论:\n\n```\n%s\n```\n\n> 也可以 `/retry-geo` 让流程自己决定从哪一步续跑。' \
             "$STAGE_LABEL" "$AGENT" "${PARSE_CMD:-}" "${PARSE_START:-}" "$RUN_URL" "$RETRY") \
             node scripts/comment-geo-stage.js || true

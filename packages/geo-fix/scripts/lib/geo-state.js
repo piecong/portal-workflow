@@ -12,7 +12,8 @@
 //
 // state.json schema(示意,字段可按 stage 增长):
 //   {
-//     "stage": "parse|implement|built|tested|push-pr|geo-no-changes|geo-failed|geo-skipped",
+//     "stage": "parse|implement|built|tested|push-pr|pushed-empty|geo-skipped",
+//                (失败兜底由 workflow 切 label 直接打 'failed',state.json 不写 failed)
 //     "community": "openEuler",
 //     "geo_issue_number": 123,
 //     "gh_mirror_issue": 45,

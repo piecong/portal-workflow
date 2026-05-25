@@ -1112,9 +1112,17 @@
   - **built 是 fail-hard + 有 retry**(self-service 的 build 是 best-effort 无 retry):
     geo 的 tested 强依赖 build 产物,built 失败 → tested 没法跑 → 整流程必须停。
     引入 `/retry-build` 命令(geo 专属,self-service 不需要)
-  - **stage label 用 `stage:geo-*` 命名空间**(self-service 是 `stage:*`):
-    GitHub label 字符串前缀匹配,`stage:implement` vs `stage:geo-implement` 互不影响,
-    避免跨 workflow 命名冲突
+  - **stage label 跟 self-service 共享 `stage:*` 命名空间(geo 独有阶段才加 `geo-` 前缀)**:
+    最初的草案把所有 geo 阶段都加 `geo-` 前缀(`stage:geo-implement` / `stage:geo-built`
+    / ...)以避免跨 workflow 命名冲突。**实施时反转**:命名空间分流已经由 `kind:portal`
+    / `kind:geo` label 在 workflow `if` guard 里做了,stage label 再分一次冗余,反而
+    会让共用 cron(poll-pr-status 扫 `stage:pr-created`)需要双 label 兼容才能覆盖 geo。
+    最终规则:**共享阶段不带前缀,共用同一个 GitHub label**:`stage:implement` /
+    `stage:built` / `stage:tested` / `stage:pr-created`,加上终态 `pushed-empty` /
+    `failed` / `merged` / `closed`(后两个由 poll 写);**geo 独有的保留 `geo-` 前缀**:
+    `stage:geo-parse` / `stage:geo-skipped`。收益:poll-pr-status / 失败兜底逻辑零改动
+    自动覆盖 geo 流;`failed` label 也跟 self-service 一样**叠加**(`gh issue edit
+    --add-label failed`,不替换 stage:* — 保留原阶段以便定位在哪炸)
   - **agent 自探 build**(不在 portal-registry 配 build 命令):
     复用现成 [portal-build.js](packages/geo-fix/scripts/lib/portal-build.js) 的 detect
     策略(pm:pnpm-lock > yarn.lock > package-lock;build script:build:geo > build
@@ -1161,10 +1169,11 @@
     生产后再决定删
   - **新增 portal 的影响**:0 改动 — portal-registry + communities.yml 改动同 ADR-0025,
     不需要碰 stage 脚本 / agent prompt
-  - **观测信号**:GH 协调 issue 上的 `stage:geo-*` label 是单一权威(失败兜底切
-    `stage:geo-failed`,push-pr 成功切 `stage:geo-pr-created`,no-changes 切
-    `stage:geo-no-changes`,parse 跳过切 `stage:geo-skipped`);进度板评论是辅助
-    可观测信号,不参与决策
+  - **观测信号**:GH 协调 issue 上的 `stage:*` label 是单一权威(实施时已反转命名空间,
+    跟 self-service 共享):push-pr 成功切 `stage:pr-created`(poll-pr-status 共用 cron
+    自动检测合并 → 切 `stage:merged`),no-changes 切 `stage:pushed-empty`,parse 跳过切
+    `stage:geo-skipped`(geo 独有);失败叠加 `failed` label(不替换 stage:*,保留原阶段
+    定位在哪炸,跟 self-service.yml 完全一致)。进度板评论是辅助可观测信号,不参与决策
 - 不在范围:
   - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict,作为 followup)
   - 删除 `execute-fix-runs.js` / `comment-geo-result.js`(本次保留兜底,5 stage 稳定后

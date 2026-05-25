@@ -8,8 +8,8 @@ GEO(Generative Engine Optimization)自动修复工作流,扫描 AtomGit portal �
 
 - mirror cron 30 分钟扫一次注册 portal,白名单评论 `/accept-geo` → `repository_dispatch type=geo-fix-requested` → 触发本链路
 - 5 stage 串联跑:parse(scan + 抽 questions)→ implement(clone + geo-developer + geo-code-reviewer)→ built(agent 自探 build)→ tested(SEO 静态校验)→ push-pr
-- 任意 stage 失败 → 评论失败摘要 + `stage:geo-failed` label,用 `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr` 续跑(或 `/retry-geo` auto)
-- 跟 self-service 5 stage 同构,**stage label 用 `stage:geo-*` 命名空间**避免与 self-service 的 `stage:*` 冲突
+- 任意 stage 失败 → 评论失败摘要 + 叠加 `failed` label(保留原 `stage:*`,跟 self-service 一致),用 `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr` 续跑(或 `/retry-geo` auto)
+- 跟 self-service 5 stage 同构,**共享阶段共用 `stage:*` label**(`implement` / `built` / `tested` / `pr-created` / `pushed-empty`),只有 geo 独有阶段加 `geo-` 前缀(`stage:geo-parse` / `stage:geo-skipped`)。`kind:portal` vs `kind:geo` label 已在 workflow `if` guard 做路由分流,stage label 不再分一次命名空间 — 这样 poll-pr-status 共用 cron 自动覆盖 geo 流(详见 ADR-0026)
 
 ## 流程图
 
@@ -39,7 +39,7 @@ flowchart TB
     class S1,S2,S3,S4,S5 stage
 ```
 
-每个 stage 跑前/后都更新 GH 协调 issue 的 `stage:geo-*` label + 进度板评论(`geo-progress-board.js`),并把 stage 产物路径写进 `$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`。`/retry-<stage>` 命令从 state 读已有产物续跑,不重头扫。
+每个 stage 跑前/后都更新 GH 协调 issue 的 `stage:*` label + 进度板评论(`geo-progress-board.js`),并把 stage 产物路径写进 `$HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json`。`/retry-<stage>` 命令从 state 读已有产物续跑,不重头扫。
 
 ## 快速开始
 
