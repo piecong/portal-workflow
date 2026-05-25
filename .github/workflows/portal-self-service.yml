@@ -126,13 +126,15 @@ jobs:
           fi
           echo "command=$CMD" >> $GITHUB_OUTPUT
 
-          # 决定 start_stage:
+          # 决定 start_stage(注意:retry_suffix → start_stage 的映射必须和
+          # config/stages.yml 保持一致 — yaml 不能 import 所以这里手动同步,
+          # 改 stages.yml 时同步改下面 case 分支。TODO #2)。
           #   /accept           → init
           #   /retry            → 读 state.json 决定(默认 implement,即从 clone+develop 重跑)
-          #   /retry-design     → design
-          #   /retry-develop    → implement
-          #   /retry-test       → tested
-          #   /retry-pr         → push-pr
+          #   /retry-design     → design     (config/stages.yml: retry_suffix=design)
+          #   /retry-develop    → implement  (config/stages.yml: retry_suffix=develop)
+          #   /retry-test       → tested     (config/stages.yml: retry_suffix=test)
+          #   /retry-pr         → push-pr    (config/stages.yml: retry_suffix=pr)
           case "$CMD" in
             /accept*)         START=init ;;
             /retry-design*)   START=design ;;

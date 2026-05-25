@@ -25,18 +25,6 @@
 
 ---
 
-### #2 三套状态机并存,真相分散
-
-- **现状**:`state.json`([scripts/lib/work-context.js:108-119](scripts/lib/work-context.js#L108-L119)) + `stage:*` labels([scripts/lib/github-api.js:102-118](scripts/lib/github-api.js#L102-L118)) + `board.json`([scripts/lib/progress-board.js:26-33](scripts/lib/progress-board.js#L26-L33))
-- **症状**:
-  - 三处定义 stage 枚举,新增/重命名 stage 必漏一处
-  - 自愈逻辑([scripts/mirror-accepted-issues.js:63-72](scripts/mirror-accepted-issues.js#L63-L72))靠 label 判存活;`/retry` 靠 state.json;UI 靠 board.json
-  - 任一处不同步就出诡异行为
-- **建议**:选 label 或 state.json 一个做唯一权威,其他从它派生;每次 `writeState` 同步派生
-- **影响面**:`work-context.js` / `github-api.js setStageLabel` / `progress-board.js` / `mirror-accepted-issues.js`
-
----
-
 ### #3 workflow YAML 里手写的 stage gate 极易出 bug
 
 - **现状**:[.github/workflows/portal-self-service.yml:158-302](.github/workflows/portal-self-service.yml#L158-L302) 每 stage 重复 `if: contains(fromJSON('["init","design","implement","tested"]'), steps.parse.outputs.start_stage)`
@@ -138,6 +126,23 @@
 ---
 
 ## Done
+
+### #2 三套状态机的 enum 统一到 config/stages.yml — 2026-05-25
+
+- **方案(范围声明)**:本次只解决 _enum 重复_,不重写"三套 state 写入路径合一"
+  (那需要重构 workflow YAML 里的进度板调用模式,可单开任务)。
+- **改动**:
+  - 新建 [config/stages.yml](config/stages.yml) 作为 6 个活跃阶段的单一权威
+    (id / label_zh / stage_label / retry_suffix)
+  - 新建 [scripts/lib/stages-config.js](scripts/lib/stages-config.js) 加载 + 提供 `getStages` /
+    `getStageLabels` / `getStageIds`
+  - [progress-board.js](scripts/lib/progress-board.js) 改从 stages-config 读 label,不再 inline
+  - [work-context.js](scripts/lib/work-context.js) 删 dead `STAGES` / `stageIndex` /
+    `nextStageOf`(无任何外部 import)
+  - [portal-self-service.yml](.github/workflows/portal-self-service.yml) /retry case 分支
+    加注释声明 retry_suffix 是 stages.yml 的 contract,改一处同步另一处
+- **待办**:workflow YAML 的 case 分支因 yaml 不能 import 仍需手工同步;后续可加
+  `node scripts/check-stages-config.js` 校验脚本(待 TODO #11 测试基建上线后做)。
 
 ### #7 `progress-board.js` 用 `gh` CLI 改走 github-api.js — 2026-05-25
 

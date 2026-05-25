@@ -1,0 +1,49 @@
+# 自动化流水线的 6 个活跃阶段。
+#
+# 唯一权威来源:这个文件。其他地方都从这里读 / 引用,而不是各自复制 enum:
+#   - scripts/lib/stages-config.js     加载 + 暴露给 progress-board / 其他脚本
+#   - scripts/lib/progress-board.js    渲染 board(label_zh + 完成度)
+#   - .github/workflows/portal-self-service.yml  /retry-<retry_suffix> 解析(yaml 不能 import,
+#                                                必须手动同步;改这里 → 改 workflow YAML 的 case 分支)
+#
+# state.json 里 stage 取 id 字段值;stage:* GitHub label 取 stage_label 字段值。
+# 字段:
+#   id            状态机的内部 id,小写 kebab,与 stage 脚本 writeState({stage: <id>}) 对齐
+#   label_zh      progress-board UI 显示的中文名,issue 评论里给提交者看
+#   stage_label   GitHub issue 上设的 label 全名(必须以 `stage:` 开头,详见 ADR-0016)
+#   retry_suffix  /retry-<X> 命令里的 X(workflow YAML 的 parse 步骤用,这里仅声明性,
+#                 注意 retry_suffix ≠ id:历史原因 develop → implement、pr → push-pr)
+stages:
+  - id: requirement
+    label_zh: 需求分析
+    stage_label: stage:requirement
+    # 没有独立 /retry-<X> 入口:requirement 失败用 /accept 重头
+    retry_suffix: null
+  - id: design
+    label_zh: 架构设计 + 评审
+    stage_label: stage:design
+    retry_suffix: design
+  - id: implement
+    label_zh: 代码开发 + 评审
+    stage_label: stage:implement
+    retry_suffix: develop
+  - id: tested
+    label_zh: 测试
+    stage_label: stage:tested
+    retry_suffix: test
+  - id: built
+    label_zh: Build smoke
+    stage_label: stage:built
+    # build smoke best-effort,失败不阻塞,无独立 retry
+    retry_suffix: null
+  - id: push-pr
+    label_zh: 提 PR + 触发预览
+    stage_label: stage:pr-created
+    retry_suffix: pr
+
+# 6 stages 之外的终态 / 准终态(由 stage 6 或 poll 写入,不出现在 progress board 6 格里)。
+# 仅声明用,供文档参考;代码里目前没有引用本节,所以加 / 减此节都不会破坏运行时。
+post_stages:
+  - pushed-empty   # stage 6 检测到无 diff,跳过 push (终态)
+  - merged         # poll 检测到 PR merged → close issue (终态)
+  - closed         # poll 检测到 PR closed without merge → close issue (终态)

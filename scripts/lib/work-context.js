@@ -103,26 +103,5 @@ export async function fileExists(issueNumber, name) {
   }
 }
 
-// 阶段状态:用于 /retry 时判断从哪一步续跑。
-// 取值递增,前一步完成才能进下一步。
-export const STAGES = [
-  'init',
-  'requirement',  // requirements.md ✅
-  'design',       // architecture-design.md ✅ 且评审通过
-  'implement',   // portal 仓 fix 分支有 diff ✅ 且 code-review 通过
-  'tested',      // test-results.md ✅
-  'built',       // build smoke 跑过 (best-effort,不一定 success)
-  'pushed',      // 已 push 到 AtomGit feature 分支
-  'pr-created',  // PR URL 已写入 state
-  'merged',
-  'closed',
-];
-
-export function stageIndex(stage) {
-  return STAGES.indexOf(stage);
-}
-
-export function nextStageOf(stage) {
-  const i = stageIndex(stage);
-  return i < 0 || i >= STAGES.length - 1 ? null : STAGES[i + 1];
-}
+// 阶段 enum 已迁到 config/stages.yml,通过 scripts/lib/stages-config.js 读取(TODO #2)。
+// 这里之前的 STAGES / stageIndex / nextStageOf 是死代码(无外部 import),已删除。

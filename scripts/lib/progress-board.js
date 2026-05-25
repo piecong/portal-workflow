@@ -24,15 +24,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { workDir as workDirOf } from './work-context.js';
 import { addIssueComment, updateIssueComment } from './github-api.js';
+import { getStageLabels } from './stages-config.js';
 
-const STAGES = [
-  '需求分析',
-  '架构设计 + 评审',
-  '代码开发 + 评审',
-  '测试',
-  'Build smoke',
-  '提 PR + 触发预览',
-];
+// 6 个阶段的中文名 — 从 config/stages.yml 加载,单一权威(TODO #2)
+const STAGES = getStageLabels();
 
 const MARK = {
   pending: '⬜',
