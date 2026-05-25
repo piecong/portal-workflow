@@ -1,4 +1,9 @@
 // GitHub REST API 轻量客户端 (本仓 issue 评论 / label / dispatch)
+//
+// 注意:本模块同时被 packages/geo-fix 通过相对路径 import 复用
+// (packages/geo-fix/scripts/comment-geo-stage.js → ../../self-service/scripts/lib/github-api.js)。
+// 设计上是 portal-agnostic 的 GH HTTP 客户端,不要在这里塞 self-service 业务字段。
+// 删除/重命名 export 之前先 grep 跨 package 用法。
 import axios from 'axios';
 
 const BASE = process.env.GITHUB_API_BASE || 'https://api.github.com';

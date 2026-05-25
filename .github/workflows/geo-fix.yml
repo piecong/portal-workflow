@@ -114,6 +114,9 @@ jobs:
           DP_OWNER: ${{ github.event.client_payload.atomgit_owner }}
           DP_REPO: ${{ github.event.client_payload.atomgit_repo }}
           DP_ISSUE: ${{ github.event.client_payload.atomgit_issue }}
+          # client_payload.issue_number = mirror-accepted-issues.js 建出的 GH 协调 issue,
+          # 是 self-service 风格 stage label / 进度评论的回评目标(geo 路径单独的 mirror)。
+          DP_GH_ISSUE: ${{ github.event.client_payload.issue_number }}
           # issue_comment 时 GH issue body 含 mirror marker;用 GH API 拿原文反解
           GH_ISSUE: ${{ github.event.issue.number }}
           # workflow_dispatch inputs
@@ -122,10 +125,11 @@ jobs:
           IN_ISSUE: ${{ github.event.inputs.atomgit_issue }}
         run: |
           set -euo pipefail
-          OWNER=""; REPO=""; ISSUE=""
+          OWNER=""; REPO=""; ISSUE=""; GH_MIRROR=""
           case "$EVENT_NAME" in
             repository_dispatch)
-              OWNER="$DP_OWNER"; REPO="$DP_REPO"; ISSUE="$DP_ISSUE" ;;
+              OWNER="$DP_OWNER"; REPO="$DP_REPO"; ISSUE="$DP_ISSUE"
+              GH_MIRROR="$DP_GH_ISSUE" ;;
             issue_comment)
               # 反解 mirror marker: <!-- mirror-of: <owner>/<repo>#<N> -->
               BODY=$(gh issue view "$GH_ISSUE" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
@@ -135,16 +139,19 @@ jobs:
               fi
               OWNER=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: ([^/]+)\/[^#]+#[0-9]+ -->/\1/')
               REPO=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/([^#]+)#[0-9]+ -->/\1/')
-              ISSUE=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/[^#]+#([0-9]+) -->/\1/') ;;
+              ISSUE=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/[^#]+#([0-9]+) -->/\1/')
+              GH_MIRROR="$GH_ISSUE" ;;
             workflow_dispatch)
               OWNER="$IN_OWNER"; REPO="$IN_REPO"; ISSUE="$IN_ISSUE" ;;
             schedule)
               # cron 兜底:owner/repo 留空,下游 step 走 portal registry 循环
+              # cron 路径没有 GH 协调 issue(mirror 是另一个 workflow 异步建的),GH_MIRROR 保持空 → 下游 stage-comment 自动 no-op
               ;;
           esac
           echo "owner=$OWNER" >> $GITHUB_OUTPUT
           echo "repo=$REPO" >> $GITHUB_OUTPUT
           echo "issue=$ISSUE" >> $GITHUB_OUTPUT
+          echo "gh_mirror=$GH_MIRROR" >> $GITHUB_OUTPUT
           # 单 issue 模式:owner+repo+issue 都有 → 走 single-issue 路径
           # 单 portal 全量:owner+repo 有,issue 空 → 跑该 portal 所有 [GEO]
           # 全 portal 全量:owner 空 → 循环 portals.yml
@@ -156,7 +163,7 @@ jobs:
             MODE=all-portals
           fi
           echo "mode=$MODE" >> $GITHUB_OUTPUT
-          echo "[resolve] event=$EVENT_NAME mode=$MODE owner=$OWNER repo=$REPO issue=$ISSUE"
+          echo "[resolve] event=$EVENT_NAME mode=$MODE owner=$OWNER repo=$REPO issue=$ISSUE gh_mirror=$GH_MIRROR"
 
       - name: Prepare run dir
         id: prepare
@@ -196,10 +203,17 @@ jobs:
           RUN_DIR: ${{ steps.prepare.outputs.run_dir }}
           MODE: ${{ steps.target.outputs.mode }}
           ONLY_ISSUE: ${{ steps.target.outputs.issue }}
+          # GH 协调仓 mirror issue 号(仅 single 模式下有值),下面 export 成 GH_MIRROR_ISSUE
+          # 透传给 comment-geo-stage.js / comment-geo-result.js,用于 self-service 风格的 stage label + 阶段评论。
+          # 空值时所有下游 GH 评论 helper 自动 no-op。
+          GH_MIRROR: ${{ steps.target.outputs.gh_mirror }}
         run: |
           set -euo pipefail
+          # 子脚本读 GH_MIRROR_ISSUE,这里一次性 export,避免每个 node 调用前缀重复
+          export GH_MIRROR_ISSUE="$GH_MIRROR"
           TOTAL_PROCESSED=0
           TOTAL_FAILED=0
+          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
           jq -c '.[]' "$RUN_DIR/portals.json" | while read PORTAL; do
             OWNER=$(echo "$PORTAL" | jq -r '.owner')
@@ -239,11 +253,22 @@ jobs:
             jq -c '.issues[]' "$ISSUES_FILE" | while read ISSUE; do
               NUM=$(echo "$ISSUE" | jq -r '.number')
               TITLE=$(echo "$ISSUE" | jq -r '.title')
+              URL=$(echo "$ISSUE" | jq -r '.url')
+              PROBLEM_COUNT=$(echo "$ISSUE" | jq '.problem_ids | length')
               echo ""
               echo "[geo-fix] >>> $OWNER/$REPO#$NUM : $TITLE"
 
               echo "$ISSUE" | jq -c --arg c "$COMMUNITY" '. + {community: $c}' \
                 > "$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json"
+
+              # 仅 single 模式 + 有 GH mirror 才发 scan-done 阶段评论:portal-all/all-portals
+              # (cron / workflow_dispatch 全量)下 GH_MIRROR_ISSUE 为空,helper 自身也会 no-op
+              if [ "$MODE" = "single" ] && [ -n "$GH_MIRROR_ISSUE" ]; then
+                STAGE_BODY=$(printf '## 🔍 GEO 扫描完成\n\n- 目标:atomgit `%s/%s#%s`\n- 标题:%s\n- 待修复问题:%s 个\n- AtomGit issue:%s\n\n下一步:agent 自动修复。运行日志:%s' \
+                  "$OWNER" "$REPO" "$NUM" "$TITLE" "$PROBLEM_COUNT" "$URL" "$RUN_URL") \
+                STAGE="stage:geo-scanned" \
+                  node scripts/comment-geo-stage.js || true
+              fi
 
               if node scripts/build-fix-tasks.js --input="$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json" \
                 | node scripts/execute-fix-runs.js \
@@ -276,12 +301,17 @@ jobs:
           done
 
       - name: Comment failure summary
-        if: failure() && github.event_name == 'repository_dispatch' && github.event.client_payload.issue_number != ''
+        # 任一前序 step 抛出 → 把 GH 协调 issue 切到 stage:geo-failed 并发评论。
+        # 只在有 GH mirror 时跑(cron / 全量 dispatch 没 mirror 可评)。
+        # 用 comment-geo-stage.js 而不是 gh CLI:统一通过 self-service github-api.js 走,
+        # setStageLabel + addIssueComment 原子化(helper 自己永远 exit 0,不会再级联失败)
+        if: failure() && steps.target.outputs.gh_mirror != ''
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MIRROR_ISSUE: ${{ github.event.client_payload.issue_number }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
+          STAGE: stage:geo-failed
         run: |
-          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY=$'❌ GEO 修复 workflow 运行失败,请查看日志:'"$RUN_URL"$'\n\n可在本 issue 评论 `/retry` 重新触发。'
-          gh issue comment "$MIRROR_ISSUE" --repo "${{ github.repository }}" --body "$BODY"
+          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          STAGE_BODY=$(printf '## ❌ GEO 修复 workflow 失败\n\n请查看运行日志:%s\n\n可在本 issue 评论 `/retry` 重新触发。' "$RUN_URL") \
+            node scripts/comment-geo-stage.js || true

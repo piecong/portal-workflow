@@ -1,8 +1,39 @@
 #!/usr/bin/env node
-
+// 给 atomgit 原 issue 评论修复结果(主用户面);若环境带 GH_MIRROR_ISSUE,
+// 同步把 GH 协调 issue 切 stage label + 发一份相同内容评论,与 self-service
+// 的 stage 推进风格对齐(geo 流没有自己的 state.json,stage 直接由 label 兜底)。
 import { addIssueComment } from './lib/atomgit-api.js';
+import {
+  addIssueComment as ghAddIssueComment,
+  setStageLabel as ghSetStageLabel,
+} from '../../self-service/scripts/lib/github-api.js';
 import { GEO_PROCESSED_MARKER, GEO_SKIP_NO_URLS, GEO_SKIP_NO_PROBLEMS } from './lib/geo-markers.js';
 import { parseArgs, log, readInput } from './lib/utils.js';
+
+// geo 流末端 stage 映射:
+//   - skip(扫描/任务构建判定跳过)→ geo-skipped
+//   - pr_created / no_changes → 两种成功终态
+//   - error / agent_failed / verify_failed / critic_blocked → 都归 failed,
+//     具体原因看评论内容
+// 这些 label 名故意不进 packages/self-service/config/stages.yml(self-service 是
+// 线性 stage:requirement→...→pr-created;geo 是 scan/fix/result 分支,语义不同,
+// 不强行合一)
+function pickGeoStage(result) {
+  if (result && result.skip) return 'stage:geo-skipped';
+  switch (result?.status) {
+    case 'pr_created':
+      return 'stage:geo-pr-created';
+    case 'no_changes':
+      return 'stage:geo-no-changes';
+    case 'error':
+    case 'agent_failed':
+    case 'verify_failed':
+    case 'critic_blocked':
+      return 'stage:geo-failed';
+    default:
+      return null;
+  }
+}
 
 function buildComment(result) {
   const lines = [];
@@ -183,7 +214,7 @@ async function main() {
     const comment = await addIssueComment({ owner, repo, issue_number: issueNumber, body });
     const commentUrl = comment.html_url || comment.url || `https://atomgit.com/${owner}/${repo}/issues/${issueNumber}`;
     log(`✅ 评论已添加: ${commentUrl}`);
-    
+
     const output = {
       run_at: new Date().toISOString(),
       issue_number: issueNumber,
@@ -195,6 +226,44 @@ async function main() {
   } catch (err) {
     console.error(`❌ 评论失败: ${err.message}`);
     process.exit(1);
+  }
+
+  // GH 协调 mirror issue 端:切 stage label + 同样的结果评论(self-service 风格统一)。
+  // 主链路是 atomgit 评论(给原始提交者),本块失败仅 log,不阻断 — 避免 GH 端的可观测
+  // 信号失败把整个 geo-fix 流回标失败(atomgit 已成功评论,实际结果交付了)。
+  const ghMirrorRaw = process.env.GH_MIRROR_ISSUE || '';
+  const ghMirror = Number(ghMirrorRaw);
+  const ghRepoEnv = process.env.GITHUB_REPOSITORY || '';
+  if (ghMirror > 0 && Number.isFinite(ghMirror) && ghRepoEnv.includes('/')) {
+    const [ghOwner, ghRepoName] = ghRepoEnv.split('/');
+    const newStage = pickGeoStage(result);
+    if (newStage) {
+      try {
+        await ghSetStageLabel({
+          owner: ghOwner,
+          repo: ghRepoName,
+          issue_number: ghMirror,
+          newStage,
+          // 大概率从 scan-done 进来,免一次 getIssue;万一不是,setStageLabel 也会
+          // 把目标 label 加上,只是会多留一个旧 stage:* — 影响有限
+          oldStage: 'stage:geo-scanned',
+        });
+        log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} stage → ${newStage}`);
+      } catch (e) {
+        log(`(GH mirror setStageLabel 失败,不阻断: ${e.message})`);
+      }
+    }
+    try {
+      await ghAddIssueComment({
+        owner: ghOwner,
+        repo: ghRepoName,
+        issue_number: ghMirror,
+        body,
+      });
+      log(`✓ GH mirror ${ghRepoEnv}#${ghMirror} 评论已添加`);
+    } catch (e) {
+      log(`(GH mirror addIssueComment 失败,不阻断: ${e.message})`);
+    }
   }
 }
 
