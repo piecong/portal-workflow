@@ -1,18 +1,10 @@
-// 解析 design-reviewer / code-reviewer 输出末尾的 verdict marker
-//   <!-- review-verdict: PASSED -->
-//   <!-- review-verdict: NEEDS_ADJUSTMENT -->
-//   <!-- review-verdict: FAILED -->
-// 取最后一个 marker(避免 agent 在中间举例时误抽)。
-const RE = /<!--\s*review-verdict:\s*(PASSED|NEEDS_ADJUSTMENT|FAILED)\s*-->/gi;
+// 评审循环控制流(produce → review → reproduce,最多 maxIter 轮)。
+//
+// verdict 的 marker 解析已经搬到 agent-output-parser.js(TODO #17 单一入口),
+// 本文件只剩控制流。re-export parseVerdict 是为了避免外部历史 import 路径全部需要改。
+import { parseVerdict } from './agent-output-parser.js';
 
-export function parseVerdict(markdown) {
-  let last = null;
-  let m;
-  while ((m = RE.exec(markdown)) !== null) {
-    last = m[1].toUpperCase();
-  }
-  return last;
-}
+export { parseVerdict };
 
 // 评审循环 helper
 //   makeProducer: () => Promise<string>  生产被评审产物路径(architecture-design.md 或 git diff 信息)

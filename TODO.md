@@ -151,15 +151,6 @@
 
 ---
 
-### #17 `extractDecisionsFromMarkdown` 与 `parseVerdict` 应集中到一个 `agent-output-parser.js`
-
-- **现状**:[scripts/lib/decision-log.js](scripts/lib/decision-log.js) 和 [scripts/lib/review-verdict.js](scripts/lib/review-verdict.js) 散在两个文件
-- **症状**:本质都是"从 LLM markdown 抽结构化字段",future 新增 marker(例如 `**ChangeType**:`)一处加更难
-- **建议**:合并成 `scripts/lib/agent-output-parser.js`
-- **影响面**:重命名 + 合并 2 个文件;改 import 路径
-
----
-
 ## 建议执行顺序
 
 如果只能挑 3 件做,按 ROI 排序:
@@ -177,6 +168,16 @@
 ---
 
 ## Done
+
+### #17 集中 parser 到 `agent-output-parser.js` — 2026-05-25
+
+- **方案**:新建 [scripts/lib/agent-output-parser.js](scripts/lib/agent-output-parser.js)
+  作为所有 agent marker 解析的唯一入口,future 加 marker 只改一处。
+- **改动**:
+  - `parseVerdict` 从 `review-verdict.js` 搬到 parser 文件
+  - `extractChangeType` + `VALID_CHANGE_TYPES` 从 `stage-common.js` 搬过来
+  - `review-verdict.js` 退化只保留 `reviewLoop` 控制流(+ re-export parseVerdict 兼容旧 import)
+  - `stages/01` 改从 parser 文件 import `extractChangeType`
 
 ### #14 `**Decision**` 抽取范围过宽 — 2026-05-25
 

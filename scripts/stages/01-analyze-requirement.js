@@ -15,10 +15,10 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
-  extractChangeType,
   buildPortalAgentContext,
   logStage,
 } from '../lib/stage-common.js';
+import { extractChangeType } from '../lib/agent-output-parser.js';
 import { ensureWorkDir, writeState } from '../lib/work-context.js';
 
 const env = parseEnv();
