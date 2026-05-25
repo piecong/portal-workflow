@@ -13,6 +13,7 @@ import { setStageLabel, addIssueComment } from '../lib/github-api.js';
 import {
   parseEnv,
   agentPromptFile,
+  buildPortalAgentContext,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile, readState } from '../lib/work-context.js';
@@ -35,17 +36,9 @@ if (!requirements || !design) {
 const state = (await readState(env.issueNumber)) || {};
 const branchExists = !!state.implement_started;
 
-// portal_repo 上下文复用 — 3 个 agent 调用都注入相同字段,提取出来避免漂移
-const portalRepoContext = {
-  alias: env.portal.alias,
-  display_name: env.portal.display_name,
-  website_url: env.portal.website_url,
-  owner: env.portalOwner,
-  repo: env.portalRepo,
-  host: env.portalHost,
-  url: env.portalUrl,
-  default_branch: env.portalDefaultBranch,
-};
+// portal_repo 上下文 — developer / code-reviewer 两类 agent note 不同,分别构造
+const developerCtx = buildPortalAgentContext(env, 'developer');
+const reviewerCtx = buildPortalAgentContext(env, 'reviewer');
 
 async function produceImplementation() {
   await runOpencode({
@@ -54,10 +47,7 @@ async function produceImplementation() {
       requirements,
       design,
       portal_dir: portalDir,
-      portal_repo: {
-        ...portalRepoContext,
-        note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
-      },
+      portal_repo: developerCtx,
       branch_exists: branchExists,
     },
     instruction: `请在 portal 仓 working copy (${portalDir}) 里**直接修改代码**,然后把改动说明写入 ${implFile}。所有代码改动用 Edit / Write 工具完成,不要 git commit / push。`,
@@ -77,10 +67,7 @@ async function reproduceImplementation(reviewMd) {
       requirements,
       design,
       portal_dir: portalDir,
-      portal_repo: {
-        ...portalRepoContext,
-        note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
-      },
+      portal_repo: developerCtx,
       branch_exists: true,
       previous_review_feedback: reviewMd,
     },
@@ -102,10 +89,7 @@ async function reviewCode(implMd, iteration) {
     context: {
       design,
       developer_summary: implMd,
-      portal_repo: {
-        ...portalRepoContext,
-        note: 'portal 仓托管在 AtomGit。引用文件用 atomgit URL,不是 github URL。',
-      },
+      portal_repo: reviewerCtx,
       git_stat: stat,
       git_diff: diff,
       iteration,

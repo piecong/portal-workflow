@@ -7,12 +7,12 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from '../lib/opencode-run.js';
-import { getRepo } from '../lib/atomgit-api.js';
 import { setStageLabel, addIssueComment } from '../lib/github-api.js';
 import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
+  buildPortalAgentContext,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile } from '../lib/work-context.js';
@@ -28,26 +28,7 @@ if (!requirements) {
   throw new Error('requirements.md 不存在,请先跑 stage 01-analyze-requirement.js');
 }
 
-// AtomGit API 拉的 default_branch 是远端权威,优先用;失败回退 yml 配置
-let remoteDefaultBranch = env.portalDefaultBranch;
-try {
-  const portalInfo = await getRepo({ owner: env.portalOwner, repo: env.portalRepo });
-  if (portalInfo && portalInfo.default_branch) remoteDefaultBranch = portalInfo.default_branch;
-} catch (e) {
-  logStage('design', `getRepo 失败(用 yml 默认分支 ${env.portalDefaultBranch}): ${e.message}`);
-}
-
-const portalContext = {
-  alias: env.portal.alias,
-  display_name: env.portal.display_name,
-  website_url: env.portal.website_url,
-  owner: env.portalOwner,
-  repo: env.portalRepo,
-  host: env.portalHost,
-  url: env.portalUrl,
-  default_branch: remoteDefaultBranch,
-  note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。所有 PR / issue / push 都走 AtomGit。',
-};
+const portalContext = buildPortalAgentContext(env, 'architect');
 
 async function produceDesign() {
   await runOpencode({

@@ -14,6 +14,7 @@ import {
   parseEnv,
   agentPromptFile,
   commentAgentOutput,
+  buildPortalAgentContext,
   logStage,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile } from '../lib/work-context.js';
@@ -37,17 +38,7 @@ await runOpencode({
     design,
     changed_files_stat: stat,
     portal_dir: portalDir,
-    portal_repo: {
-      alias: env.portal.alias,
-      display_name: env.portal.display_name,
-      website_url: env.portal.website_url,
-      owner: env.portalOwner,
-      repo: env.portalRepo,
-      host: env.portalHost,
-      url: env.portalUrl,
-      default_branch: env.portalDefaultBranch,
-      note: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。',
-    },
+    portal_repo: buildPortalAgentContext(env, 'tester'),
     existing_tests_dir: 'tests',
   },
   instruction: `在 portal 仓 (${portalDir}) 里补 vitest 用例并跑 \`pnpm test:unit\`(或 portal 仓实际定义的 vitest 脚本)。把测试报告写入 ${outputFile}。`,

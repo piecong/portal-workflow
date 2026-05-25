@@ -91,6 +91,38 @@ export function defaultArgs() {
   return values;
 }
 
+// 构造 agent context 里的 portal_repo 字段。所有 stage 给 agent 的 context 都用同一份,
+// 字段名 / note 文案一处改全处生效;之前 4 个 stage 各自拼一遍(stage 2 叫 portal_repo_info,
+// stage 3/4 叫 portal_repo,note 有 3 个版本),漂移见 TODO #4。
+//
+// variant 微调 note 文案,适配不同 agent 角色:
+//   - 'analyst'   (requirement-analyst): 提醒"不要拼 gh / github URL"
+//   - 'architect' (architect):           同上
+//   - 'developer' (developer):           额外提醒"git remote 已配好,直接 Edit/Write"
+//   - 'reviewer'  (code-reviewer):       额外提醒"引用文件用 atomgit URL"
+//   - 'tester'    (tester):              通用 note
+//   - 缺省                                通用 note
+export function buildPortalAgentContext(env, variant) {
+  const base = {
+    alias: env.portal.alias,
+    display_name: env.portal.display_name,
+    website_url: env.portal.website_url,
+    owner: env.portalOwner,
+    repo: env.portalRepo,
+    host: env.portalHost,
+    url: env.portalUrl,
+    default_branch: env.portalDefaultBranch,
+  };
+  const notes = {
+    analyst: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub,请勿用 gh / GitHub URL 引用',
+    architect: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。所有 PR / issue / push 都走 AtomGit。',
+    developer: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。git remote 已配好,直接 Edit/Write 即可。',
+    reviewer: 'portal 仓托管在 AtomGit。引用文件用 atomgit URL,不是 github URL。',
+    tester: 'portal 仓托管在 AtomGit (atomgit.com),不是 GitHub。',
+  };
+  return { ...base, note: notes[variant] || notes.tester };
+}
+
 // 把 agent 输出作为评论发到本仓 issue
 export async function commentAgentOutput({ owner, repo, issue_number, outputFile, heading }) {
   const md = await fs.readFile(outputFile, 'utf8');

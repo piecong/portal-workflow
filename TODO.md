@@ -46,22 +46,6 @@
 
 ---
 
-### #4 每个 stage 重复构造 `portalContext`
-
-- **现状**:
-  - [scripts/stages/01-analyze-requirement.js:42-52](scripts/stages/01-analyze-requirement.js#L42-L52)
-  - [scripts/stages/02-design-architecture.js:40-50](scripts/stages/02-design-architecture.js#L40-L50)
-  - [scripts/stages/03-implement-feature.js:39-48](scripts/stages/03-implement-feature.js#L39-L48)
-  - [scripts/stages/04-test.js:38-50](scripts/stages/04-test.js#L38-L50)
-- **症状**:
-  - 字段名漂移(stage 2 叫 `portal_repo_info`,stage 3/4 叫 `portal_repo`)
-  - "托管在 AtomGit,不是 GitHub" 提示有三个不同版本
-  - 改字段必漏一处
-- **建议**:[scripts/lib/stage-common.js](scripts/lib/stage-common.js) 加 `buildPortalAgentContext(env, { variant })` 工厂,统一字段名 + note
-- **影响面**:`stage-common.js` 加 helper,4 个 stage 脚本各改 1 处
-
----
-
 ### #5 self-hosted runner 单点 + cache 共享 = 隐性数据竞争
 
 - **现状**:[scripts/lib/portal-clone.js:124-147](scripts/lib/portal-clone.js#L124-L147) 的 `refreshCache` 对同一 portal 仓的 `$HOME/portal-workflow-data/<repo>/` 做 `git reset --hard`
@@ -205,6 +189,15 @@
 ---
 
 ## Done
+
+### #4 每个 stage 重复构造 `portalContext` — 2026-05-25
+
+- **方案**:[scripts/lib/stage-common.js](scripts/lib/stage-common.js) 加
+  `buildPortalAgentContext(env, variant)` 工厂,统一返回 `{alias, display_name, ..., note}`;
+  variant ∈ {analyst, architect, developer, reviewer, tester} 决定 note 文案。
+- **改动**:4 个 stage 脚本 inline 构造全部替换;顺手清掉 stage 2 里
+  `getRepo` 反查 default_branch 的幽灵 fallback(yml 才是权威,见 ADR-0018,
+  TODO #16 的一半提前做掉)。
 
 ### #15 `inferCommitType` 启发式 fix vs feat 的硬伤 — 2026-05-25
 
