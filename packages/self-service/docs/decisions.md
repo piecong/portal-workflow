@@ -844,3 +844,136 @@
   - 不影响:scripts 内部 `__dirname` 相对路径、portal/geo agent prompt 内部、运行时
     缓存目录(`$HOME/portal-workflow-data/` 仍沿用,该名称由 `PORTAL_WORKFLOW_DATA_ROOT`
     控制,与包名解耦)、本 ADR 上文"决定/后果"原文(保留作为历史记录)
+- 补丁(ADR-0024):本 ADR "mirror 分流" 一节按 **标题前缀 `[GEO]`** 路由的方案
+  在落地后第二天即被 **ADR-0024 评论命令驱动路由** 取代 —— atomgit 标题前缀仅作社区
+  软约定(肉眼可见的视觉信号),代码层面不再用标题做路由判断,改由 `/accept` / `/accept-geo`
+  两条评论命令决定。具体差异:
+  - 本 ADR 写的 "标题前缀 `[GEO]` → label `kind:geo` + dispatch geo-fix-requested"
+    现已改为 "`/accept-geo` 评论 → label `kind:geo` + dispatch geo-fix-requested"
+  - 本 ADR 写的 "其他 → label `kind:portal` + dispatch mirror-accepted"
+    现已改为 "`/accept` 评论 → label `kind:portal` + dispatch mirror-accepted"
+  - "GEO 链路也接 `/accept` / `/retry` 评论" 改为 "GEO 链路接 `/accept-geo` / `/retry-geo`
+    评论"(命令名带 `-geo` 后缀避免 `startsWith('/accept')` 跨路径误命中)
+  - 本 ADR "决定/后果" 原文保留作为历史记录,但路由部分以 ADR-0024 为准
+  - **monorepo 合并**部分(packages 目录结构、跨包 import、runner 单点等)仍然有效,
+    不受 ADR-0024 影响
+
+## ADR-0023: workflow 命名约定 — `[N·分层]` 前缀按触发拓扑给 GitHub Actions 左栏分组
+
+- 日期: 2026-05-25
+- 状态: 已采纳
+- 关联: `.github/workflows/*.yml` 的 `name:` 字段
+- 上下文:
+  - monorepo 合并(ADR-0022)后,本仓 workflows 从 2 个增长到 6 个:
+    `mirror-issues / portal-self-service / geo-fix / poll-pr-status /
+    preview-deploy / preview-cleanup`(并仍在增加)
+  - GitHub Actions 左栏只能按 workflow `name:` 字段的**字母顺序**排列,
+    无法分组 / 加 tag / 加图标。多 workflow 时一眼看不出哪几个是入口、哪几个是
+    被触发的下游,排查"为什么 portal-self-service 没起步"得来回跳
+  - 6 个 workflows 在触发拓扑上其实有清晰的分层:
+    1. **入口层**:从外部信号(atomgit / cron / 维护者评论)进入本仓的 workflow
+    2. **主链路层**:由入口派发到的核心业务 workflow(portal 6 stage / GEO 修复)
+    3. **派生层**:由主链路或定时任务派生的下游 workflow(预览部署、PR 轮询)
+- 选项:
+  - A. 不命名约定,按 workflow 文件名自然字母排列。简单但 UI 不分组
+  - B. 在 workflow `name:` 字段加**字母序友好的分层前缀**(`[1·入口]` / `[2·主链路]`
+    / `[3·派生]`),字母排序下自然形成分组
+  - C. 用 emoji 前缀(🚪 入口 / 🚂 主链路 / 🌿 派生)。视觉强,但字母序不稳定
+    (emoji 在不同 locale 排序行为不一致),且与文档 / commit message 复制粘贴时
+    格式损失
+  - D. 自建 GitHub Pages 导航页给 workflows 分组。维护成本高,与 Actions 原生 UI 分裂
+- 决定: B
+- 具体约定:
+  - `[1·入口] <显示名>`:从外部信号触发的 workflow。当前 `mirror-issues.yml`
+  - `[2·主链路] <显示名>`:核心业务 workflow,由入口或评论派发。当前
+    `portal-self-service.yml` / `geo-fix.yml`
+  - `[3·派生] <显示名>`:由主链路或定时任务派生的下游。当前 `poll-pr-status.yml` /
+    `preview-deploy.yml` / `preview-cleanup.yml`
+  - `·` 用全角间隔号(U+00B7 → 视觉显示用 U+2027),不要用 `-` / `:` /
+    `_`(字母序里这几个会被插到字符序列里影响后续排序的稳定性)
+- 后果:
+  - GitHub Actions 左栏自然形成"入口 → 主链路 → 派生"三层视觉分组,
+    新增 workflow 时根据触发拓扑选层级即可
+  - **新增 workflow 时**:先想清楚它是被谁触发的:
+    - 直接对接外部信号(atomgit / cron) → `[1·入口]`
+    - 被入口或评论 dispatch → `[2·主链路]`
+    - 被主链路 dispatch / 定时跑收尾 → `[3·派生]`
+  - 显示名建议同时加 `run-name:` 字段展示触发源(`run-name: "X ← ${{ github.event_name }}"`),
+    Actions 列表里不用点进 run 就能看是 cron / dispatch / 手动哪种触发
+  - 不影响 workflow 文件名(`portal-self-service.yml` 等)— 文件名是 git 资产,
+    重命名要改 secrets/permission 引用、PR / 评论里的链接,代价高;只动 `name:` 字段
+    UI 即可分组
+  - 不影响 workflow 文件路径(根级 `.github/workflows/`,GitHub Actions 限制不能下沉)
+
+## ADR-0024: 接纳/路由模型 — atomgit 评论命令 `/accept` 与 `/accept-geo` 驱动,字符串精确匹配
+
+- 日期: 2026-05-25
+- 状态: 已采纳;取代 ADR-0021 的 "issue_state=进行中 等价信号" 和 ADR-0022 的
+  "标题前缀分流" 子项
+- 关联: `scripts/mirror-accepted-issues.js` / `.github/workflows/mirror-issues.yml`
+  / `.github/workflows/portal-self-service.yml` / `.github/workflows/geo-fix.yml`
+  / README §1B
+- 上下文:
+  - ADR-0014 用 `auto-mirror` label + `/accept` 评论双信号;ADR-0021 加上
+    "issue_state=进行中" 作为第三条等价信号;ADR-0022 用标题前缀 `[GEO]` 分流到
+    GEO 链路
+  - 实际运行中暴露的问题:
+    1. **atomgit 当前不给本仓发 label 创建权限**(申请中,无明确时间表),
+       `auto-mirror` 路径长期无法启用,代码里挂着但用不上
+    2. **issue 状态信号无法区分 portal/geo 路由** —— 都是 "进行中" 一个状态,
+       回到了"必须配合标题前缀"才能分流的状态,失去了"状态信号" 的简洁性
+    3. **标题前缀 `[GEO]` 作为代码路由权威**与"标题是社区可见软约定" 之间冲突:
+       维护者改标题(润色 / 翻译)会无意改变路由;同时一个"看起来像 portal 改进"
+       的需求也可能其实需要走 GEO 修复链路,标题预判不准
+  - 三个信号同时活着 → 路由判定函数复杂、文档难写、维护者每次都得回去翻 ADR 确认
+    顺序;且没有一个信号能同时**显式表达接纳意图 + 显式选择路由方向**
+- 选项:
+  - A. 等 atomgit label 权限到位,继续 ADR-0014 + 0021 + 0022 三信号模型
+    - 缺点:无明确等待时间;权限到位后还要走过渡期改回三信号,等于改两次
+  - B. **去掉 label 路径 + 去掉 issue_state 路径,只留评论命令,把命令本身做成路由权威**:
+    - `/accept`        → portal 路由
+    - `/accept-geo`    → geo 路由
+    - 标题前缀 `[GEO]` 降级为**社区软约定**(肉眼可见),代码不再据此路由
+    - 评论人必须在 `portal.accept_users` 白名单内(ADR-0021 收口逻辑保留)
+  - C. 走"统一 `/accept` 命令 + 协调仓侧二次选择路由" 的两段式
+    - 缺点:增加一次交互,且路由信息在协调仓侧才出现,atomgit 提交者看不到自己被
+      路由到哪条链路
+- 决定: B
+- 实现要点:
+  - **匹配规则:精确单词匹配,先 strip 所有空白(空格 / tab / 换行 / CR)再做 `===` 比较**
+    - 边界:`"/accept\n"` ✓、`"  /accept  "` ✓、`"/accept now"` ✗、
+      `"please /accept"` ✗、`"/accept-geo"` ✓(命中 geo 路由)
+    - 故意**不用** `startsWith('/accept')` —— 它也会命中 `/accept-geo`,
+      容易踩坑(GH-side 的 issue_comment if-guard 必须显式排除,见下)
+    - 实现:`body.replace(/\s+/g, '')` 后查 `COMMAND_ROUTES` 表
+  - **白名单**:`portal.accept_users` 空数组 → 本 portal 评论路径**完全禁用**
+    (取代 ADR-0021 的 "白名单空 = 仅 /accept 禁用,label/state 仍开" 默认)
+  - **多评论排序**:同一 issue 多条匹配评论时,**第一条命中胜出** —— 路由方向以
+    最早的明确意图为准。要切换路由(portal ↔ geo),关闭 mirror 后重新接纳
+  - **GH-side if-guard**(portal-self-service.yml / geo-fix.yml 的
+    `issue_comment` 触发分支)必须显式区分两条命令:
+    - portal-self-service:`startsWith('/accept') && !startsWith('/accept-geo')` +
+      `startsWith('/retry') && !startsWith('/retry-geo')`
+    - geo-fix:`startsWith('/accept-geo') || startsWith('/retry-geo')`
+    - 三条都必须叠加 `kind:portal` / `kind:geo` label 检查,防止跨路径误命中
+  - **mirror issue 上的 `kind:*` label 保留**(虽然不再参与路由,因为路由权威
+    是评论命令),用于:
+    1. 自愈重派路径(routeFromExisting)知道老 mirror 当时是哪条路由 → 重派对的事件
+    2. GH-side `issue_comment` workflow 的 if-guard 防错路由
+- 后果:
+  - mirror-accepted-issues.js 简化:删 `MIRROR_LABEL` / `MIRROR_IN_PROGRESS_STATE`
+    env、删 label / state 路径、把 `collectAccepted` 改为只扫评论 + classifyComment 路由
+  - mirror-issues.yml env 同步去掉 `MIRROR_LABEL` / `MIRROR_IN_PROGRESS_STATE`,README
+    "Variables" 表同步删除两项
+  - ADR-0021 的 "白名单 + label + state" 三信号收口模型 → 收敛到 "白名单 + 两条命令"
+    单信号收口;白名单逻辑保留(白名单空 → 评论路径完全禁用)
+  - ADR-0022 的"标题前缀分流"部分被本 ADR 取代;ADR-0022 在末尾追加"补丁(ADR-0024)"
+    指向本 ADR;ADR-0022 的 monorepo 合并部分不受影响
+  - **未来 label 权限到位时**:不重新引入 `auto-mirror` label,而是一刀切换成
+    `auto-handle` / `auto-handle-geo`(命名与路由一致),不保留 `auto-mirror` 兼容
+    路径,因为它从未在生产中跑过
+  - 标题前缀 `[GEO]` 仍保留 —— 仅作社区软约定:atomgit web 上看 issue 列表时一眼
+    分辨,但**代码不再用它路由**。scan-geo-issues.js 仍用 `[GEO]` 标题做候选过滤,
+    那是 GEO 链路内部对 atomgit 全量 issue 的缩窗,不是主路径路由
+  - 提交者体验更明确:atomgit 评论 `/accept-geo` 就走 GEO 链路,评论 `/accept` 就走
+    portal 链路,**不依赖标题怎么写**;同时白名单仍然 gated,任意访客评论无效

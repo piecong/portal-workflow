@@ -8,10 +8,10 @@ runner(`portal-ci-x86`):
 | **portal-self-service** (6 stage) | 任何 atomgit 前端需求/缺陷 issue,镜像后跑需求 → 设计 → 开发 → 测试 → push → PR + 预览 | [`packages/self-service/`](packages/self-service/) | 见本 README 下文 |
 | **geo-fix** (2 agent) | atomgit 标题以 `[GEO]` 开头的 SEO/GEO 可发现性 issue,fix + critic 双护栏 → PR | [`packages/geo-fix/`](packages/geo-fix/) | [packages/geo-fix/README.md](packages/geo-fix/README.md) |
 
-mirror cron 30 分钟扫一次注册 portal 的 atomgit 仓,按 issue **标题前缀**分流:
-`[GEO] ...` → `kind:geo` label + `geo-fix-requested` 事件; 其他 → `kind:portal` label
-+ `mirror-accepted` 事件。`repository_dispatch` event type 即 workflow 路由 key,无需 if
-gate(详见 ADR-0022)。
+mirror cron 30 分钟扫一次注册 portal 的 atomgit 仓,按维护者**评论命令**分流:
+`/accept-geo` → `kind:geo` label + `geo-fix-requested` 事件;`/accept` → `kind:portal`
+label + `mirror-accepted` 事件。命令本身是路由权威,标题前缀 `[GEO]` 仅作社区软约定不参与
+代码路由;`repository_dispatch` event type 即 workflow 路由 key,无需 if gate(详见 ADR-0024)。
 
 跨平台架构:
 
@@ -62,9 +62,10 @@ portal 信息解出来,下游 10 步统一用。
      website_url: <官网地址>
    ```
 
-2. 在新 portal 的 atomgit 仓装 mirror webhook(同 openEuler portal 的接入方式),或维护者
-   手工在 atomgit issue 上打 `auto-mirror` label / 评论 `/accept`。`mirror-issues.yml` 30 分钟
-   扫一次,把新 issue 镜像到本仓并触发主链路。
+2. 在 [`config/portals.yml`](packages/self-service/config/portals.yml) 该 portal 的
+   `accept_users` 字段把维护者的 atomgit 账号加进来。维护者在 atomgit issue 评论
+   `/accept`(portal 链路)或 `/accept-geo`(GEO 链路),`mirror-issues.yml` 30 分钟扫一次,
+   把新 issue 镜像到本仓并触发对应主链路。
 3. **不需要**告诉 portal-workflow 这个 portal 的框架 / 目录结构 / 构建命令 — agent 进到 portal
    仓后自己探(看 `package.json` `scripts`、`pnpm-workspace.yaml`、`*.config.{ts,js}`)。
    若 agent 探不出来,改的是上游 portal 仓需要规范化的命名/层级,而**不是**在 portal-workflow
@@ -114,10 +115,10 @@ flowchart TB
 | `repository_dispatch` (type=preview-deploy) | 由 stage 6 自动 dispatch | preview-deploy.yml | k8s 部署预览,回评 PR + 协调 issue |
 | `repository_dispatch` (type=preview-cleanup) | poll-pr-status 或手工 | preview-deploy.yml | cleanup k8s 资源 |
 | `schedule` (cron 4h) + `workflow_dispatch` | - | poll-pr-status.yml | 查 AtomGit PR 状态,merged → close issue + cleanup 预览 |
-| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit `auto-mirror` label / 状态=`进行中` / 白名单账号顶格 `/accept` 评论,镜像到本仓 + dispatch `mirror-accepted` / `geo-fix-requested`(按标题前缀分流,见 §1B) |
-| `repository_dispatch` (type=geo-fix-requested) | mirror 派发(标题以 `[GEO]` 开头) | geo-fix.yml | 跑 SEO/GEO 修复 2 agent 链路(scan → build-tasks → execute-fix → comment) |
-| `issue_comment.created` + `kind:geo` label | `/accept` / `/retry` | geo-fix.yml | 单 issue 重跑 GEO 修复(从 mirror marker 反解 atomgit ref) |
-| `schedule` (cron 4h, :41) | - | geo-fix.yml | 兜底扫所有 portal 的 `[GEO]` open issue |
+| `schedule` (cron 30min) + `workflow_dispatch` | - | mirror-issues.yml | 扫 atomgit issue 评论,白名单账号顶格 `/accept` → dispatch `mirror-accepted`;`/accept-geo` → dispatch `geo-fix-requested`(命令本身是路由权威,见 §1B / ADR-0024) |
+| `repository_dispatch` (type=geo-fix-requested) | mirror 派发(`/accept-geo` 评论) | geo-fix.yml | 跑 SEO/GEO 修复 2 agent 链路(scan → build-tasks → execute-fix → comment) |
+| `issue_comment.created` + `kind:geo` label | `/accept-geo` / `/retry-geo` | geo-fix.yml | 单 issue 重跑 GEO 修复(从 mirror marker 反解 atomgit ref) |
+| `schedule` (cron 4h, :41) | - | geo-fix.yml | 兜底扫所有 portal 的 `[GEO]` open issue(标题前缀仅作扫窗过滤,不参与路由) |
 
 ## 用法
 
@@ -137,8 +138,6 @@ flowchart TB
 | `GIT_AUTHOR_NAME` | repo variable | ✅ | commit author 名;必须是 atomgit 平台任一注册账号的用户名(推荐机器人账号如 `w-robot`,不要求等于 `ATOMGIT_TOKEN` 所属账号) |
 | `GIT_AUTHOR_EMAIL` | repo variable | ✅ | commit author 邮箱;必须是 atomgit 平台**已注册账号**的邮箱,否则服务端 hook 会 reject(报错伪装成 "not allowed to push code",别被误导成 token 权限) |
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |
-| `MIRROR_LABEL` | repo variable | - | atomgit "已接纳" label 名,默认 `auto-mirror`(mirror-issues.yml 用) |
-| `MIRROR_IN_PROGRESS_STATE` | repo variable | - | atomgit `issue_state` 等价于"已接纳"的取值,默认 `进行中` |
 
 > portal 的 owner / repo / 默认分支**不再用** repo variable 注入,统一从
 > [`config/portals.yml`](packages/self-service/config/portals.yml) 读;每条本仓 issue 跑主链路前的
@@ -167,27 +166,38 @@ self-hosted runner (`portal-ci-x86`) 需要预装:
 ### 1B. 也可以从 atomgit issue 触发(推荐给非工程师)
 
 真实用户(产品、社区、其他工程师)往往直接在某个 portal 的 atomgit 仓提 issue,不需要切到
-GitHub。维护者评估后,在 atomgit 那条 issue 上做以下**任一**动作即可接纳:
+GitHub。维护者评估后,在 atomgit 那条 issue 顶格评论以下命令之一即可接纳并选择路由(详见 ADR-0024):
 
-- 给 issue 打 label **`auto-mirror`**(推荐,显眼;label 只能 maintainer 打)
-- 把 issue 状态改成 **`进行中`**(`MIRROR_IN_PROGRESS_STATE` 可覆盖)
-- 由 [`config/portals.yml`](packages/self-service/config/portals.yml) 中 `accept_users` 白名单内的 atomgit 账号在
-  issue 评论顶格 **`/accept`**(默认仅 `gzbang`)。白名单外的 `/accept` 评论一律忽略,
-  避免任意访客触发主链路;留空数组则完全禁用 `/accept` 评论路径
+- **`/accept`** → 进 portal 6 stage 主链路(需求 → 设计 → 开发 → 测试 → push → PR + 预览)
+- **`/accept-geo`** → 进 GEO 2 agent 链路(SEO/GEO 可发现性修复)
+
+匹配规则:命令必须**精确单词匹配**(strip 全部空白 / 换行后等值比较),`/accept now` /
+`please /accept` 等都不算。评论人 atomgit 账号必须在
+[`config/portals.yml`](packages/self-service/config/portals.yml) 该 portal 的 `accept_users`
+白名单(默认仅 `gzbang`);白名单外评论一律忽略,避免任意访客触发主链路;
+留空数组则完全禁用本 portal 的评论路径。
+
+> atomgit 标题前缀 `[GEO]` 只是社区软约定(肉眼可见的视觉信号),**代码不据此路由**。
+> 同一条 issue 走 portal 还是 geo,以维护者第一条匹配评论的命令为准。要切换路由
+> 需要关闭已有 mirror 后重新评论接纳。
 
 `mirror-issues.yml` 每 30 分钟跑一次(急用可在 GitHub 仓 Actions 页手动跑),会:
 
-1. 遍历 [`config/portals.yml`](packages/self-service/config/portals.yml) 里**每个**纳管 portal,扫 atomgit 上所有
-   open issue,按上面三种接纳信号筛出 mirror 候选
-2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
-3. **按标题前缀分流**(详见 ADR-0022):
-   - 标题 `[GEO] ...` → 打 `kind:geo` label,`repository_dispatch type=geo-fix-requested` → **geo-fix.yml**
-   - 其他 → 打 `kind:portal` label,`repository_dispatch type=mirror-accepted` → **portal-self-service.yml**
-   - 不用 `/accept` 评论是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow(GitHub 平台规则,详见 ADR-0015)
-4. 在 atomgit 原 issue 回评一条 mirror GitHub 链接
-5. **自愈**:若本仓已有 mirror issue 但**没有任何 `stage:*` 标签 + 不是 `failed` + 创建超过 15 分钟**(说明上一轮 dispatch 没成功落地),自动按 `kind:*` label 补一发对应 event_type 的 dispatch。详见 ADR-0016
+1. 遍历 [`config/portals.yml`](packages/self-service/config/portals.yml) 里**每个**纳管 portal,
+   扫 atomgit 上所有 open issue 的评论,按上面的命令 + 白名单筛出接纳候选
+2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `kind:portal` /
+   `kind:geo` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
+3. **按命令派发**:
+   - `/accept` → `repository_dispatch type=mirror-accepted` → **portal-self-service.yml**
+   - `/accept-geo` → `repository_dispatch type=geo-fix-requested` → **geo-fix.yml**
+   - 不用回评 `/accept` 是因为 workflow 用内置 `GITHUB_TOKEN` 发的评论不会再触发其他 workflow
+     (GitHub 平台规则,详见 ADR-0015)
+4. 在 atomgit 原 issue 回评一条 mirror 启动通知(不暴露协调仓 URL)
+5. **自愈**:若本仓已有 mirror issue 但**没有任何 `stage:*` 标签 + 不是 `failed` + 创建超过 15 分钟**
+   (说明上一轮 dispatch 没成功落地),自动按 `kind:*` label 补一发对应 event_type 的 dispatch。
+   详见 ADR-0016
 
-提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014 / ADR-0015 / ADR-0016。
+提交者全程在 atomgit 体验,不需要管 GitHub 这边。详见 ADR-0014 / ADR-0015 / ADR-0016 / ADR-0024。
 
 ### 2. 接纳需求
 
@@ -267,7 +277,8 @@ GEO 链路 2 个 agent(`packages/geo-fix/.github/agents/`):
 ## 仓库结构
 
 monorepo(pnpm workspace),根目录只放 GHA workflow / actions 入口 + workspace 元数据;
-真正的代码 / agent prompt / 配置都在 `packages/*/` 里(详见 ADR-0022)。
+真正的代码 / agent prompt / 配置都在 `packages/*/` 里(详见 ADR-0022 monorepo 合并 +
+ADR-0023 workflow 命名)。
 
 ```text
 portal-workflow/
@@ -276,8 +287,8 @@ portal-workflow/
 │   │   ├── portal-self-service.yml           portal 6 stage 主链路 (/accept 触发)
 │   │   ├── preview-deploy.yml                k8s 预览 (repository_dispatch / workflow_dispatch)
 │   │   ├── poll-pr-status.yml                cron 4h 轮询 portal PR 合并 + cleanup
-│   │   ├── mirror-issues.yml                 cron 30min mirror + 按标题前缀分流 portal/geo
-│   │   └── geo-fix.yml                       GEO 2 agent 链路 (geo-fix-requested / /accept)
+│   │   ├── mirror-issues.yml                 cron 30min mirror + 按 /accept|/accept-geo 评论分流
+│   │   └── geo-fix.yml                       GEO 2 agent 链路 (geo-fix-requested / /accept-geo)
 │   └── actions/
 │       ├── setup/                            checkout + pnpm install(workflow 复用)
 │       ├── run-agent/                        通用 opencode 调用器(scripts 在 packages/self-service/)
@@ -292,7 +303,7 @@ portal-workflow/
 │   │   │   ├── preview-deploy.js             k8s 部署 (deploy/cleanup/status)
 │   │   │   ├── poll-pr-status.js             cron: 查 portal PR + cleanup + close issue
 │   │   │   ├── resolve-portal.js             workflow step: mirror marker → portals.yml → $GITHUB_OUTPUT
-│   │   │   ├── mirror-accepted-issues.js     cron: 多 portal 循环 mirror,按标题前缀分流
+│   │   │   ├── mirror-accepted-issues.js     cron: 多 portal 循环 mirror,按评论命令分流
 │   │   │   └── templates/vite-dev.yaml       k8s manifest 模板
 │   │   ├── config/portals.yml                纳管 portal 注册表(权威唯一)
 │   │   ├── docs/decisions.md                 ADR 编号制
@@ -391,6 +402,8 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 - ADR-0020 单 token 模型(commit author 独立配置)
 - ADR-0021 /accept 评论收口(白名单 + 状态信号)
 - ADR-0022 self-service + geo-fix monorepo 合并
+- ADR-0023 workflow 命名约定([N·分层] 前缀)
+- ADR-0024 接纳/路由模型(atomgit 评论命令驱动)
 
 ## 参考
 

@@ -1,16 +1,20 @@
 name: "[2·主链路] GEO Fix (官网 SEO)"
-# 前缀 [2·主链路] 见 ADR-0021:工作流命名分层,字母排序下在 Actions 左栏聚类。
+# 前缀 [2·主链路] 见 ADR-0023:工作流命名分层,字母排序下在 Actions 左栏聚类。
 # GEO 修复跟 Portal Self-Service 是平行主链路,都由 mirror 派发或评论触发。
 run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner || 'all' }}/${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo || '*' }} ← ${{ github.event.client_payload.source || github.event_name }}"
 
 # 触发:
-#   - repository_dispatch(geo-fix-requested):
-#       mirror-accepted-issues.js 在镜像 [GEO] 前缀 issue 后派发。
-#       client_payload 含 atomgit_owner/atomgit_repo/atomgit_issue/issue_number(=GH 协调 issue)
-#   - issue_comment 上 /accept | /retry:仅当 issue 带 kind:geo label 时跑。
-#       从 mirror 协调 issue body 反解 <!-- mirror-of: <owner>/<repo>#<N> --> marker 拿到 atomgit ref。
+#   - repository_dispatch(geo-fix-requested):**主路径**
+#       维护者在 atomgit issue 评论 `/accept-geo`,mirror-accepted-issues.js 据此派发
+#       (ADR-0024)。client_payload 含
+#       atomgit_owner/atomgit_repo/atomgit_issue/issue_number(=GH 协调 issue)。
+#   - issue_comment 上 `/accept-geo` | `/retry-geo`:GH-side fallback,仅当 issue 带
+#       kind:geo label 时跑。从 mirror 协调 issue body 反解
+#       <!-- mirror-of: <owner>/<repo>#<N> --> marker 拿到 atomgit ref。
 #   - schedule:每 4 小时一次扫所有注册 portal 的 [GEO] 开放 issue 兜底
-#       (atomgit 没 webhook,新 issue 必须 mirror cron 才进来;这里多兜一层防 mirror 漏掉)
+#       (atomgit 没 webhook,新 issue 必须 mirror cron 才进来;这里多兜一层防 mirror 漏掉)。
+#       注意:scan-geo-issues.js 仍用 `[GEO]` 标题前缀过滤,这是社区**软约定**(肉眼可见
+#       的视觉信号),不参与主路径路由(主路径走 /accept-geo 评论命令,ADR-0024)。
 #   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo
 #
 # 设计上等价于老 geo-fix 仓的 geo-auto-fix.yml,但:
@@ -77,7 +81,9 @@ jobs:
   geo-fix:
     # routing guard:
     #   - repository_dispatch → 已经按 event_type 收敛,无条件跑
-    #   - issue_comment → 必须 kind:geo + /accept|/retry,排除 PR
+    #   - issue_comment → 必须 kind:geo + 命令是 geo 路径(/accept-geo / /retry-geo),排除 PR
+    #     ADR-0024:geo 路径的 GH-side fallback 命令显式带 `-geo` 后缀,
+    #     避免 startsWith('/accept') 跨路径误命中(portal-self-service.yml 也排除了它)
     #   - schedule / workflow_dispatch → 无条件跑
     if: >-
       github.event_name == 'repository_dispatch' ||
@@ -86,8 +92,8 @@ jobs:
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request == null &&
        contains(github.event.issue.labels.*.name, 'kind:geo') &&
-       (startsWith(github.event.comment.body, '/accept') ||
-        startsWith(github.event.comment.body, '/retry')))
+       (startsWith(github.event.comment.body, '/accept-geo') ||
+        startsWith(github.event.comment.body, '/retry-geo')))
     runs-on: portal-ci-x86
     timeout-minutes: 60
     env:

@@ -1,5 +1,5 @@
 name: "[3·派生] PR 预览部署 (AtomGit)"
-# 前缀 [3·派生] 见 ADR-0021:派生 workflow(被主链路或 cron dispatch 触发,不直接面对用户)。
+# 前缀 [3·派生] 见 ADR-0023:派生 workflow(被主链路或 cron dispatch 触发,不直接面对用户)。
 # github.event.action 在 repository_dispatch 路径下等于 dispatch type
 # (preview-deploy / preview-cleanup),刚好用作 UI 上的动作区分;workflow_dispatch 路径走 inputs.action。
 run-name: "Preview ${{ github.event.action || github.event.inputs.action || 'deploy' }} #${{ github.event.client_payload.pr_number || github.event.inputs.pr || '?' }} ← ${{ github.event.client_payload.source || github.event_name }}"

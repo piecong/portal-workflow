@@ -1,24 +1,35 @@
 #!/usr/bin/env node
-// Mirror AtomGit "已接纳" issue 到 GitHub 协调仓 + 触发主链路 (ADR-0014 / 0015 / 0016 / 0018)
+// Mirror AtomGit 已接纳 issue 到 GitHub 协调仓 + 触发主链路
+// (ADR-0014 / 0015 / 0016 / 0018 / 0024)
 //
 // 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
 // 多 portal: 循环 config/portals.yml 注册的每个 portal,逐个跑 mirror 逻辑(ADR-0018)
-// 接纳信号(三选一):
-//   - A. atomgit issue 上有 label `auto-mirror`(env MIRROR_LABEL 可覆盖)
-//        label 只有仓库 maintainer 能打,等价于人工 ack,直接收
-//   - B. atomgit issue 任一评论顶格 `/accept`,且**评论人** atomgit_id 在
-//        portals.yml 的 `accept_users` 白名单里(收口默认,避免任意访客触发主链路)
-//        未配白名单 → 完全禁用 /accept 评论路径
-//   - C. atomgit issue 的 `issue_state` = `进行中`(env MIRROR_IN_PROGRESS_STATE
-//        可覆盖)。状态只有仓库 maintainer 能改,等价于 label 信号
-// 去重:GitHub mirror issue body 嵌 `<!-- mirror-of: owner/repo#N -->` marker;
-//      新一轮 poll 扫本仓 label=mirror:atomgit 的 open issue 解析 marker,已 mirror 的跳过。
-//      marker 天然带 atomgit owner/repo → 区分 portal 不需要额外 label。
-// 触发主链路:用 repository_dispatch(type=mirror-accepted)而不是 /accept 评论 —— GitHub 规定
-//      内置 GITHUB_TOKEN 产生的事件不再触发其他 workflow,/accept 评论会被静默丢弃(ADR-0015)。
-// 自愈:已有 mirror issue 但**没有任何 stage:* 标签 + 非 failed + 创建超过 15 分钟**,认为
-//      上一次 dispatch 没成功落地(可能 portal-self-service 没启动 / 临时 runner 挂),重派
-//      一次 mirror-accepted。详见 needsRedispatch + ADR-0016。
+//
+// 接纳信号(ADR-0024):atomgit issue 任一评论顶格匹配命令,且评论人 atomgit_id
+// 在 portals.yml 的 `accept_users` 白名单内。命令同时也是**路由权威**(决定走 portal
+// 还是 geo);atomgit issue 标题里的 `[GEO]` 前缀仅作社区软约定(肉眼可见),
+// **不参与代码路由判断**。
+//
+// 命令(精确单词匹配 — 把 body 内所有空白 / 换行 strip 掉后等值比较):
+//   /accept       → portal 路由 → dispatch mirror-accepted    → portal-self-service.yml
+//   /accept-geo   → geo    路由 → dispatch geo-fix-requested  → geo-fix.yml
+//
+// 本次去除的历史路径(详见 ADR-0024):
+//   - `auto-mirror` label 路径:当前 atomgit 仓还没拿到 label 创建权限(申请中)。
+//     将来在 `auto-handle` / `auto-handle-geo` 名下重新引入(一刀切重命名,无过渡)
+//   - `issue_state=进行中` 路径:状态信号无法区分 portal/geo,放弃
+//   - `[GEO]` 标题前缀路由:标题不再是路由权威,改由命令决定
+//
+// 去重:GH mirror issue body 嵌 `<!-- mirror-of: owner/repo#N -->` marker;
+//      新一轮 cron 扫本仓 label=mirror:atomgit 的 open issue 解析 marker,已 mirror
+//      的不再重复 mirror。marker 天然带 atomgit owner/repo → 区分 portal 不需要
+//      额外 label。
+// 触发主链路:用 repository_dispatch(type=mirror-accepted / geo-fix-requested)
+//      而不是发 `/accept` 评论 — GitHub 规定 GITHUB_TOKEN 产生的事件不再触发其他
+//      workflow(ADR-0015),评论会被静默丢弃。
+// 自愈:已有 mirror issue 但**没有任何 stage:* 标签 + 非 failed + 创建超过 15 分钟**,
+//      认为上一次 dispatch 没成功落地(可能 portal-self-service 没启动 / 临时
+//      runner 挂),重派对应事件。详见 needsRedispatch + ADR-0016。
 // 失败容忍:单条 mirror / redispatch 失败不抛,下一轮 cron 继续重试。
 //      单个 portal 整体失败也不抛,继续跑下一个 portal。
 import {
@@ -37,47 +48,34 @@ const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');
 const [owner, repo] = ghRepo.split('/');
 
-const MIRROR_LABEL = process.env.MIRROR_LABEL || 'auto-mirror';
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 
-// kind 路由 — 两条主链路按 atomgit issue 标题前缀分流:
-//   - 标题以 [GEO] 开头(大小写不敏感) → kind:geo,走 SEO/GEO 修复链路(geo-fix.yml)
-//   - 其它                               → kind:portal,走 portal 自助 6 stage(portal-self-service.yml)
-//
-// 体现在两个维度,两边必须一致才不会路由错:
-//   1) GitHub mirror issue label:`kind:portal` / `kind:geo`
-//      — 给 issue_comment 入口(/retry 等手动评论)用,workflow 在 if: 里查 issue.labels
-//   2) repository_dispatch event_type:`mirror-accepted`(portal) / `geo-fix-requested`(geo)
-//      — workflow 的 `on.repository_dispatch.types` 是天然 routing key,
-//        不能用 client_payload 字段,因为它无法出现在 workflow 的 `on:` 级别的过滤里
-//
-// 检测口子集中在 mirror 脚本 — 提交者标题前缀是唯一权威,下游只看 label / event_type,
-// 不重新解析标题。
-const GEO_TITLE_RE = /^\s*\[GEO\]/i;
-function pickRoute(atomgitTitle) {
-  if (GEO_TITLE_RE.test(atomgitTitle || '')) {
-    return { kind: 'geo', label: 'kind:geo', eventType: 'geo-fix-requested' };
-  }
-  return { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted' };
-}
+// 命令 → 路由表。路由分两条主链路(ADR-0024):
+//   - portal: GitHub mirror issue 打 `kind:portal` label,派发 `mirror-accepted` 事件,
+//             portal-self-service.yml 接;
+//   - geo:    GitHub mirror issue 打 `kind:geo`    label,派发 `geo-fix-requested` 事件,
+//             geo-fix.yml 接。
+// `kind:*` label 留在 GH mirror 上是为了:
+//   1) 自愈重派路径(routeFromExisting)知道老 mirror 当时是哪条路由
+//   2) issue_comment 路径(/retry / /retry-geo)在 workflow if-guard 里防错路由
+const COMMAND_ROUTES = {
+  '/accept':     { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted'   },
+  '/accept-geo': { kind: 'geo',    label: 'kind:geo',    eventType: 'geo-fix-requested' },
+};
 
-// atomgit issue.issue_state 是 portal 自己的工作流状态(中文),实测取值:
-//   "待办的" / "进行中" / "已完成" / ...(详见 atomgit API 响应)
-// 默认 "进行中" 等价于 maintainer 在 atomgit web 上把 issue 推进到执行阶段 — 用作
-// 等价的接纳信号(maintainer 操作,不会被普通访客触发)。
-const IN_PROGRESS_STATE = process.env.MIRROR_IN_PROGRESS_STATE || '进行中';
-
-// 自愈阈值:mirror 创建后多久内不重派(避免跟刚 dispatch 出去、还没起步的 run 抢)。
-// stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
-// 给 15 min 缓冲;cron 是 30 min,本次跳过下次还会再判,稳。
-const REDISPATCH_FRESH_THRESHOLD_MS = 15 * 60 * 1000;
-
-// /accept 判定与主 workflow trigger 保持一致:首行 trim 后 startsWith('/accept')
-function commentMatchesAccept(body) {
-  if (!body) return false;
-  const firstLine = body.split('\n')[0].trim();
-  return firstLine.startsWith('/accept');
+// 评论 body → 精确单词匹配:strip 全部空白(空格 / tab / 换行 / CR)后等值比较。
+// 这样写的几个边界:
+//   - "/accept\n"          ✓ 命中(尾换行被吃)
+//   - "  /accept  "        ✓ 命中(前后空白被吃)
+//   - "/accept now"        ✗ 不命中(多了 "now",strip 后不等)
+//   - "please /accept"     ✗ 不命中
+//   - "/accept-geo"        ✓ 命中 geo 路由(完整字符串等值,与 /accept 互不混淆)
+// 故意**不**用 startsWith — startsWith('/accept') 也会命中 /accept-geo,容易踩坑。
+function classifyComment(body) {
+  if (!body) return null;
+  const stripped = body.replace(/\s+/g, '');
+  return COMMAND_ROUTES[stripped] || null;
 }
 
 function issueLabelNames(issue) {
@@ -86,7 +84,12 @@ function issueLabelNames(issue) {
     .filter(Boolean);
 }
 
-// 已有 mirror issue 是否需要"自愈"重派 mirror-accepted dispatch。
+// 自愈阈值:mirror 创建后多久内不重派(避免跟刚 dispatch 出去、还没起步的 run 抢)。
+// stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
+// 给 15 min 缓冲;cron 是 30 min,本次跳过下次还会再判,稳。
+const REDISPATCH_FRESH_THRESHOLD_MS = 15 * 60 * 1000;
+
+// 已有 mirror issue 是否需要"自愈"重派 dispatch。
 // 决策树(详见 ADR-0016):
 //   - 有任意 stage:* label  → 主链路至少跑到了 stage 1,不重派
 //   - 有 failed label       → 用户在 /retry 流程里,不重派(避免抢 retry)
@@ -103,25 +106,20 @@ function needsRedispatch(mirrorIssue) {
   return { redispatch: true, reason: 'no stage label and not fresh' };
 }
 
-// 自愈重派同样按 kind 走对应 event_type:
-//   - 已经打了 kind:geo label → geo-fix-requested(老的 geo mirror 续命)
-//   - 其它(包括 kind:portal / 历史无 kind label 的)→ mirror-accepted
-// 历史无 label 的 mirror 默认按 portal 路由 — 本次改动落地前所有 mirror 都是 openEuler,
-// 走 portal 链路天然正确,不强求老 issue 补 label。
-function routeFromExisting(mirrorIssue, fallbackTitle) {
+// 自愈重派按 mirror 当时打的 kind:* label 决定 event_type:
+//   - 有 kind:geo    → geo-fix-requested
+//   - 其它(kind:portal / 历史无 kind label)→ mirror-accepted
+// 历史无 label 的 mirror 全部是 ADR-0024 之前的 openEuler portal,走 portal 链路天然正确。
+function routeFromExisting(mirrorIssue) {
   const names = issueLabelNames(mirrorIssue);
   if (names.includes('kind:geo')) {
-    return { kind: 'geo', label: 'kind:geo', eventType: 'geo-fix-requested' };
+    return COMMAND_ROUTES['/accept-geo'];
   }
-  if (names.includes('kind:portal')) {
-    return { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted' };
-  }
-  // 旧 mirror 没 kind:* label,按标题前缀兜底(本仓 mirror title = `[mirror] <原 atomgit title>`)
-  return pickRoute(fallbackTitle);
+  return COMMAND_ROUTES['/accept'];
 }
 
 async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
-  const route = routeFromExisting(mirrorIssue, mirrorIssue.title);
+  const route = routeFromExisting(mirrorIssue);
   if (DRY_RUN) {
     console.log(
       `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
@@ -163,38 +161,25 @@ async function loadExistingMirrorsAllPortals() {
   return map;
 }
 
+// 唯一接纳信号(ADR-0024):atomgit issue 上有匹配命令(/accept / /accept-geo)的评论,
+// 且评论人 atomgit_id 在 portal.accept_users 白名单里。白名单空 → 完全禁用本 portal
+// 的评论路径(避免任意访客触发主链路)。
+//
+// 一条 issue 上多条匹配评论时,**第一条命中**胜出 — 路由方向以最早的明确意图为准。
+// 真要切换路由(portal ↔ geo),关闭现有 mirror 重接纳。
 async function collectAccepted(portal) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
-  // 白名单已在 loadPortals() 里小写化 + 过滤,这里直接进 Set。
-  // size=0 → /accept 评论路径完全禁用(label / 进行中 状态仍可触发)。
   const acceptUsers = new Set(portal.accept_users || []);
 
-  // A: label 命中 — maintainer 操作,直接收
-  const labeled = await listIssues({
-    owner: portalOwner,
-    repo: portalRepo,
-    state: 'open',
-    labels: MIRROR_LABEL,
-  });
-  const byNum = new Map();
-  for (const i of labeled) byNum.set(i.number, { issue: i, reason: `label=${MIRROR_LABEL}` });
+  if (acceptUsers.size === 0) {
+    console.log(`[mirror][${portal.alias}] accept_users 白名单为空,本 portal 评论路径禁用,跳过`);
+    return [];
+  }
 
-  // B + C: 一次拉全量 open,在同一遍循环里判 state 和评论(各路径互斥跳过)
   const allOpen = await listIssues({ owner: portalOwner, repo: portalRepo, state: 'open' });
+  const accepted = [];
   for (const i of allOpen) {
-    if (byNum.has(i.number)) continue;
-
-    // C: issue_state = 进行中 → 直接收(maintainer 在 atomgit web 上推进状态,等价 label)。
-    //    放在评论扫描之前,省一次 listIssueComments 调用。
-    if (i.issue_state === IN_PROGRESS_STATE) {
-      byNum.set(i.number, { issue: i, reason: `issue_state=${IN_PROGRESS_STATE}` });
-      continue;
-    }
-
-    // B: /accept 评论,且评论人 atomgit_id 在白名单。白名单空 → 路径禁用。
-    if (acceptUsers.size === 0) continue;
-
     let comments;
     try {
       comments = await atomgitListIssueComments({
@@ -206,19 +191,26 @@ async function collectAccepted(portal) {
       console.error(`[mirror][${portal.alias}] 扫 atomgit #${i.number} 评论失败,跳过: ${e.message}`);
       continue;
     }
-    // 评论 user.login 大小写不敏感比较 — atomgit 自己也不区分 login 大小写
-    const hit = comments.find(
-      (c) =>
-        commentMatchesAccept(c.body) &&
-        c.user &&
-        typeof c.user.login === 'string' &&
-        acceptUsers.has(c.user.login.toLowerCase())
-    );
+    // 评论按时间顺序 — 第一条命中即停。user.login 大小写不敏感(atomgit 自身也不区分)。
+    let hit = null;
+    for (const c of comments) {
+      const route = classifyComment(c.body);
+      if (!route) continue;
+      if (!c.user || typeof c.user.login !== 'string') continue;
+      if (!acceptUsers.has(c.user.login.toLowerCase())) continue;
+      hit = { route, comment: c };
+      break;
+    }
     if (hit) {
-      byNum.set(i.number, { issue: i, reason: `评论 /accept by @${hit.user.login}` });
+      const cmd = (hit.comment.body || '').replace(/\s+/g, '');
+      accepted.push({
+        issue: i,
+        reason: `评论 ${cmd} by @${hit.comment.user.login}`,
+        route: hit.route,
+      });
     }
   }
-  return Array.from(byNum.values());
+  return accepted;
 }
 
 function buildMirrorBody({ portal, atomgitIssue }) {
@@ -234,7 +226,7 @@ function buildMirrorBody({ portal, atomgitIssue }) {
   return [marker, '', originalBody].join('\n');
 }
 
-async function mirrorOne({ portal, atomgitIssue, reason }) {
+async function mirrorOne({ portal, atomgitIssue, reason, route }) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
@@ -242,11 +234,10 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
   const body = buildMirrorBody({ portal, atomgitIssue });
 
   if (DRY_RUN) {
-    console.log(`[mirror][${portal.alias}][DRY] would create GH issue mirroring ${key}: "${title}"`);
+    console.log(`[mirror][${portal.alias}][DRY] would create GH issue mirroring ${key}: "${title}" (route=${route.kind})`);
     return null;
   }
 
-  const route = pickRoute(atomgitIssue.title);
   const created = await createIssue({
     owner,
     repo,
@@ -256,7 +247,7 @@ async function mirrorOne({ portal, atomgitIssue, reason }) {
   });
   console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label})`);
 
-  // 触发主链路 — kind 决定派发哪个事件,事件类型即 workflow 的 routing key:
+  // 触发主链路 — event_type 即 workflow 的 routing key:
   //   mirror-accepted     → portal-self-service.yml(6 stage)
   //   geo-fix-requested   → geo-fix.yml(2 agent)
   // 不能用 addIssueComment('/accept') —— GitHub 规定 GITHUB_TOKEN 产生的事件不会
@@ -308,7 +299,7 @@ async function processPortal({ portal, existingAll }) {
     : '(empty — /accept comment path disabled)';
   console.log(
     `[mirror][${portal.alias}] start; atomgit=${portal.atomgit.owner}/${portal.atomgit.repo} ` +
-      `label=${MIRROR_LABEL} in_progress=${IN_PROGRESS_STATE} accept_users=${acceptUsersStr}`
+      `accept_users=${acceptUsersStr}`
   );
 
   let candidates;
@@ -322,11 +313,11 @@ async function processPortal({ portal, existingAll }) {
 
   const todo = [];
   const toRedispatch = [];
-  for (const { issue, reason } of candidates) {
+  for (const { issue, reason, route } of candidates) {
     const key = `${portal.atomgit.owner}/${portal.atomgit.repo}#${issue.number}`;
     const existed = existingAll.get(key);
     if (!existed) {
-      todo.push({ issue, reason });
+      todo.push({ issue, reason, route });
       continue;
     }
     const verdict = needsRedispatch(existed);
@@ -348,9 +339,9 @@ async function processPortal({ portal, existingAll }) {
 
   let ok = 0;
   let fail = 0;
-  for (const { issue, reason } of todo) {
+  for (const { issue, reason, route } of todo) {
     try {
-      await mirrorOne({ portal, atomgitIssue: issue, reason });
+      await mirrorOne({ portal, atomgitIssue: issue, reason, route });
       ok++;
     } catch (e) {
       console.error(`[mirror][${portal.alias}] ✗ atomgit #${issue.number} mirror 失败: ${e.message}`);
@@ -387,7 +378,7 @@ async function processPortal({ portal, existingAll }) {
 
 async function main() {
   const portals = loadPortals();
-  console.log(`[mirror] portals=${portals.map((p) => p.alias).join(',')} label=${MIRROR_LABEL} dryRun=${DRY_RUN}`);
+  console.log(`[mirror] portals=${portals.map((p) => p.alias).join(',')} dryRun=${DRY_RUN}`);
 
   const existingAll = await loadExistingMirrorsAllPortals();
   console.log(`[mirror] 已有 mirror(GH open,全 portal): ${existingAll.size}`);
@@ -426,7 +417,6 @@ async function main() {
     const { appendFile } = await import('node:fs/promises');
     const lines = [
       `### Mirror summary`,
-      `- label: \`${MIRROR_LABEL}\``,
       `- ${summary}`,
       ``,
       `| portal | new | ok | fail | heal | healOk | healFail | skipped | error |`,

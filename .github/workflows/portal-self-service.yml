@@ -1,5 +1,5 @@
 name: "[2·主链路] Portal Self-Service (需求/缺陷)"
-# 前缀 [2·主链路] 见 ADR-0021:工作流命名按"入口/主链路/派生"分层,
+# 前缀 [2·主链路] 见 ADR-0023:工作流命名按"入口/主链路/派生"分层,
 # 字母排序下在 Actions 左栏聚类显示。本 workflow 是被 mirror 派发或评论触发的主链路。
 
 # Actions 列表里每次 run 的标题:issue 号 + issue 标题 + 触发源。
@@ -17,11 +17,14 @@ run-name: "issue #${{ github.event.issue.number || github.event.client_payload.i
 #    /retry-design     → 强制从 stage 2 重跑
 #    /retry-develop    → 强制从 stage 3 重跑
 #    /retry-pr         → 强制从 stage 6 重跑
-# 2) repository_dispatch(type=mirror-accepted) — atomgit issue 被维护者打 auto-mirror label /
-#    评论 /accept 后,mirror-issues.yml 跑 mirror-accepted-issues.js 自动 dispatch 这个事件,
+#    注意:/accept-geo / /retry-geo 是 **geo 路径**(走 geo-fix.yml,ADR-0024),
+#    本 workflow 的 if-guard 显式排除它们,避免 startsWith('/accept') 误命中。
+# 2) repository_dispatch(type=mirror-accepted) — 主路径:维护者在 atomgit issue 评论 /accept,
+#    mirror-issues.yml 跑 mirror-accepted-issues.js 自动 dispatch 这个事件,
 #    payload.issue_number 是本仓 mirror issue 编号。等价于一条 /accept 评论。
 #    设计原因:GitHub 规定 GITHUB_TOKEN 产生的事件不再触发其他 workflow,
 #    mirror 脚本若用 /accept 评论触发会被静默丢弃(详见 ADR-0015)。
+#    接纳信号详见 ADR-0024。
 on:
   issue_comment:
     types: [created]
@@ -60,6 +63,8 @@ jobs:
   self-service:
     # 两种入口:
     #   - issue_comment: 不是 PR + /accept|/retry 顶格 + 非 kind:geo(避免抢 geo-fix.yml)
+    #     注意:必须显式排除 /accept-geo / /retry-geo —— startsWith('/accept') 也会
+    #     命中 /accept-geo,会误把 geo 评论拽到 portal 链路(ADR-0024)。
     #   - repository_dispatch(mirror-accepted): mirror 脚本派发,默认走 /accept
     #     repository_dispatch 路径不用查 label —— on.repository_dispatch.types 限定
     #     `mirror-accepted`,geo 链路用 `geo-fix-requested` 天然分流,不会进这里
@@ -73,8 +78,8 @@ jobs:
         !github.event.issue.pull_request &&
         !contains(github.event.issue.labels.*.name, 'kind:geo') &&
         (
-          startsWith(github.event.comment.body, '/accept') ||
-          startsWith(github.event.comment.body, '/retry')
+          (startsWith(github.event.comment.body, '/accept') && !startsWith(github.event.comment.body, '/accept-geo')) ||
+          (startsWith(github.event.comment.body, '/retry') && !startsWith(github.event.comment.body, '/retry-geo'))
         )
       )
     runs-on: portal-ci-x86
