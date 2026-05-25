@@ -26,7 +26,7 @@ import { workDir as workDirOf } from './work-context.js';
 import { addIssueComment, updateIssueComment } from './github-api.js';
 import { getStageLabels } from './stages-config.js';
 
-// 6 个阶段的中文名 — 从 config/stages.yml 加载,单一权威(TODO #2)
+// 6 个阶段的中文名 — 从 config/stages.yml 加载,单一权威
 const STAGES = getStageLabels();
 
 const MARK = {

@@ -1,4 +1,4 @@
-// 加载 config/stages.yml 单一权威 enum,暴露给 JS 侧使用(TODO #2)。
+// 加载 config/stages.yml 单一权威 enum,暴露给 JS 侧使用。
 //
 // progress-board.js 渲染 UI 用 label_zh;workflow YAML(yaml 不能 import)继续
 // 自己维护 /retry-<X> 的 case 分支,但 retry_suffix 字段是它的 contract 声明 —

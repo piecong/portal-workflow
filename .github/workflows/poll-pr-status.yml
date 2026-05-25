@@ -27,7 +27,12 @@ jobs:
       PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
     steps:
-      - name: Setup (checkout + pnpm install)
+      # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
+      # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
         uses: ./.github/actions/setup
       - name: Poll PR status
         run: node scripts/poll-pr-status.js

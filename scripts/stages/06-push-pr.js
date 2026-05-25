@@ -126,7 +126,7 @@ const issue = await getIssue({
 //   - portal-workflow 是私仓,issue 号 / 协调链接对 portal master reviewer 无意义,不写进 commit message
 //   - feat/fix/docs/test 等类型按真实改动选,不要硬写 feat
 //   - 优先级:
-//       1) state.change_type — requirement-analyst 从 issue 语义抽出来的(权威,见 ADR / TODO #15)
+//       1) state.change_type — requirement-analyst 从 issue 语义抽出来的(权威,见 ADR)
 //       2) issue labels — 维护者人工打的(次权威)
 //       3) diff 文件路径启发式 — 兜底
 //   - 之前只走 2/3,fix 缺陷会被默认归成 feat;从 stage 1 引入 change_type 后修掉
@@ -326,7 +326,7 @@ await setStageLabel({
 });
 
 // Markdown-safe 截断:取前 N 行,若结尾正好把 ``` 围栏切断,自动补一行收尾。
-// 旧版直接 slice(0, N) 在 fenced code block 中间断,AtomGit 渲染整页崩坏(TODO #9)。
+// 旧版直接 slice(0, N) 在 fenced code block 中间断,AtomGit 渲染整页崩坏。
 // 检测规则:从头到截断点遍历每一行,行首匹配 /^\s*```/ 计数(开 / 关交替),
 // 累计奇数 → 在 code block 内 → 截断处需补 ```;偶数 → 完整,不补。
 // 不解析 inline ``,不解析 fenced 内嵌套(规范 markdown 不允许),够用。
@@ -357,7 +357,7 @@ function testStatusLabel(text) {
 //   3) diff 文件路径全 doc 或全 test → docs / test
 //   4) 默认 feat
 // 历史背景:以前只走 2/3,缺陷修复 issue 没打 label 时被默认归成 feat;
-// TODO #15 从 stage 1 引入 change_type 后,这种误判由 requirement-analyst 在源头消除。
+// 从 stage 1 引入 change_type 后,这种误判由 requirement-analyst 在源头消除。
 function inferCommitType({ stat, issue, changeType }) {
   // 内联 set:之前在模块底部用 `const VALID = new Set(...)` 声明 + 顶部第 134 行的
   // `inferCommitType(...)` 调用,top-level 顺序执行进 TDZ → ReferenceError。

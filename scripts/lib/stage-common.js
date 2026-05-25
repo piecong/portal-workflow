@@ -92,7 +92,7 @@ export function defaultArgs() {
 
 // 构造 agent context 里的 portal_repo 字段。所有 stage 给 agent 的 context 都用同一份,
 // 字段名 / note 文案一处改全处生效;之前 4 个 stage 各自拼一遍(stage 2 叫 portal_repo_info,
-// stage 3/4 叫 portal_repo,note 有 3 个版本),漂移见 TODO #4。
+// stage 3/4 叫 portal_repo,note 有 3 个版本)。
 //
 // variant 微调 note 文案,适配不同 agent 角色:
 //   - 'analyst'   (requirement-analyst): 提醒"不要拼 gh / github URL"

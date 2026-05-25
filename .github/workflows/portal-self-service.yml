@@ -87,7 +87,12 @@ jobs:
       GIT_COMMITTER_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
       ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue_number }}
     steps:
-      - name: Setup (checkout + pnpm install)
+      # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
+      # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
         uses: ./.github/actions/setup
 
       - name: Resolve portal from mirror marker
@@ -122,7 +127,7 @@ jobs:
 
           # 决定 start_stage(注意:retry_suffix → start_stage 的映射必须和
           # config/stages.yml 保持一致 — yaml 不能 import 所以这里手动同步,
-          # 改 stages.yml 时同步改下面 case 分支。TODO #2)。
+          # 改 stages.yml 时同步改下面 case 分支。
           #   /accept           → init
           #   /retry            → 读 state.json 决定(默认 implement,即从 clone+develop 重跑)
           #   /retry-design     → design     (config/stages.yml: retry_suffix=design)
@@ -144,7 +149,7 @@ jobs:
         # 一次性根据 start_stage 算出 6 个 stage 的 should_run_stage_N 布尔值,
         # 后续每个 stage step 的 if: 直接读 steps.decide.outputs.should_run_stage_N。
         # 替代旧的 `if: contains(fromJSON('[...]'), steps.parse.outputs.start_stage)`
-        # 18 处手写枚举 — 加新 stage 只改这一处(TODO #3)。
+        # 18 处手写枚举 — 加新 stage 只改这一处。
         id: decide
         shell: bash
         env:

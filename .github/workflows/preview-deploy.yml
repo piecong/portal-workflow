@@ -64,7 +64,12 @@ jobs:
       PORTAL_OWNER: ${{ github.event.client_payload.portal_owner || github.event.inputs.portal_owner || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ github.event.client_payload.portal_repo || github.event.inputs.portal_repo || 'openEuler-portal' }}
     steps:
-      - name: Setup (checkout + pnpm install)
+      # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
+      # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
         uses: ./.github/actions/setup
 
       - name: Decide action

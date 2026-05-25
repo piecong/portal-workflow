@@ -8,7 +8,7 @@
 //   - `**Change Type**: <feat|fix|docs|refactor|test|chore|style|perf>`(requirement-analyst)
 //
 // 历史:之前 parseVerdict 在 review-verdict.js,extractChangeType 在 stage-common.js,
-// 散在两个文件。TODO #17 合并到本文件,review-verdict.js 退化只留 reviewLoop 控制流。
+// 散在两个文件,现合并到本文件,review-verdict.js 退化只留 reviewLoop 控制流。
 
 // ─── review verdict ──────────────────────────────────────────────────────
 // 取最后一个 marker(避免 agent 在中间举例时误抽)。

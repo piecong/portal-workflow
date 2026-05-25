@@ -37,7 +37,12 @@ jobs:
       MIRROR_LABEL: ${{ vars.MIRROR_LABEL || 'auto-mirror' }}
       MIRROR_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
     steps:
-      - name: Setup (checkout + pnpm install)
+      # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
+      # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
         uses: ./.github/actions/setup
       - name: Mirror accepted atomgit issues
         run: node scripts/mirror-accepted-issues.js

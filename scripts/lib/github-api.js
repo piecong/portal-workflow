@@ -116,7 +116,7 @@ export async function removeIssueLabel({ owner, repo, issue_number, name }) {
 //
 // oldStage(可选):调用方已知上一阶段 label name 时传进来,省一次 getIssue 调用。
 // 不传 → 走 getIssue 兜底扫所有 stage:* label(慢但安全,适合首次设置 / state.json 丢失时)。
-// 之前每个 stage 推进都吃一次 getIssue,6 stage = 6 次额外 API 调用 (TODO #16)。
+// 之前每个 stage 推进都吃一次 getIssue,6 stage = 6 次额外 API 调用。
 export async function setStageLabel({ owner, repo, issue_number, newStage, oldStage }) {
   let oldStageLabels;
   if (oldStage) {

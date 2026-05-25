@@ -103,5 +103,5 @@ export async function fileExists(issueNumber, name) {
   }
 }
 
-// 阶段 enum 已迁到 config/stages.yml,通过 scripts/lib/stages-config.js 读取(TODO #2)。
+// 阶段 enum 已迁到 config/stages.yml,通过 scripts/lib/stages-config.js 读取。
 // 这里之前的 STAGES / stageIndex / nextStageOf 是死代码(无外部 import),已删除。
