@@ -17,7 +17,7 @@ label + `mirror-accepted` 事件。命令本身是路由权威,标题前缀 `[GE
 
 - **协调仓** (本仓): `gzbang/portal-workflow` on **GitHub** — issue 池 + GitHub Actions 触发中枢
 - **实现仓**: 每条 issue 对应**一个** portal,由 mirror marker(`<!-- mirror-of: <o>/<r>#<N> -->`)
-  反查 [`config/portals.yml`](packages/self-service/config/portals.yml) 解出来。所有 portal
+  反查 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 解出来。所有 portal
   都托管在 **AtomGit (atomgit.com)**;当前纳管的清单见下面 [纳管的 portal](#纳管的-portal)
 
 ## 目录
@@ -37,7 +37,7 @@ label + `mirror-accepted` 事件。命令本身是路由权威,标题前缀 `[GE
 
 ## 纳管的 portal
 
-权威注册表在 [`config/portals.yml`](packages/self-service/config/portals.yml)。当前清单:
+权威注册表在 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml)。当前清单:
 
 | alias | display_name | atomgit 仓 | 默认分支 | 官网 |
 | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ portal 信息解出来,下游 10 步统一用。
 
 ## 新增 portal
 
-1. 在 [`config/portals.yml`](packages/self-service/config/portals.yml) 的 `portals:` 列表末尾追加一项:
+1. 在 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 的 `portals:` 列表末尾追加一项:
 
    ```yaml
    - alias: <短名,小写 kebab,长期不变>
@@ -62,7 +62,7 @@ portal 信息解出来,下游 10 步统一用。
      website_url: <官网地址>
    ```
 
-2. 在 [`config/portals.yml`](packages/self-service/config/portals.yml) 该 portal 的
+2. 在 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 该 portal 的
    `accept_users` 字段把维护者的 atomgit 账号加进来。维护者在 atomgit issue 评论
    `/accept`(portal 链路)或 `/accept-geo`(GEO 链路),`mirror-issues.yml` 30 分钟扫一次,
    把新 issue 镜像到本仓并触发对应主链路。
@@ -140,7 +140,7 @@ flowchart TB
 | `PREVIEW_DOMAIN` | repo variable | - | 预览域名,默认 `ai.test.osinfra.cn` |
 
 > portal 的 owner / repo / 默认分支**不再用** repo variable 注入,统一从
-> [`config/portals.yml`](packages/self-service/config/portals.yml) 读;每条本仓 issue 跑主链路前的
+> [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 读;每条本仓 issue 跑主链路前的
 > `Resolve portal` step 根据 mirror marker 解出对应 portal。
 
 self-hosted runner (`portal-ci-x86`) 需要预装:
@@ -173,7 +173,7 @@ GitHub。维护者评估后,在 atomgit 那条 issue 顶格评论以下命令之
 
 匹配规则:命令必须**精确单词匹配**(strip 全部空白 / 换行后等值比较),`/accept now` /
 `please /accept` 等都不算。评论人 atomgit 账号必须在
-[`config/portals.yml`](packages/self-service/config/portals.yml) 该 portal 的 `accept_users`
+[`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 该 portal 的 `accept_users`
 白名单(默认仅 `gzbang`);白名单外评论一律忽略,避免任意访客触发主链路;
 留空数组则完全禁用本 portal 的评论路径。
 
@@ -183,7 +183,7 @@ GitHub。维护者评估后,在 atomgit 那条 issue 顶格评论以下命令之
 
 `mirror-issues.yml` 每 30 分钟跑一次(急用可在 GitHub 仓 Actions 页手动跑),会:
 
-1. 遍历 [`config/portals.yml`](packages/self-service/config/portals.yml) 里**每个**纳管 portal,
+1. 遍历 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml) 里**每个**纳管 portal,
    扫 atomgit 上所有 open issue 的评论,按上面的命令 + 白名单筛出接纳候选
 2. 在本仓自动建一个 `[mirror] <原标题>` 的 issue(带 `mirror:atomgit` label + `kind:portal` /
    `kind:geo` label + `<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->` 去重 + portal 绑定 marker)
@@ -295,19 +295,24 @@ portal-workflow/
 │       ├── clone-portal/                     持久缓存 clone atomgit portal 仓
 │       └── atomgit-pr/                       AtomGit push + createPR 封装
 ├── packages/
+│   ├── shared/                               跨包共享(workspace 内部 deps)
+│   │   └── portal-registry/                  纳管 portal 注册表(权威唯一)
+│   │       ├── portals.yml                   alias / atomgit owner+repo+branch / website_url / accept_users
+│   │       ├── portals.js                    loader + mirror marker 解析(8 个 export)
+│   │       └── package.json                  name=portal-registry, deps=js-yaml
 │   ├── self-service/                         portal 主链路(6 stage)
 │   │   ├── .github/agents/                   6 个 agent prompt (requirement / architect / ... / tester)
 │   │   ├── scripts/
-│   │   │   ├── lib/                          portals.js / atomgit-api / github-api / portal-clone / opencode-run ...
+│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / stage-common ...
 │   │   │   ├── stages/01..06-*.js            6 stage 脚本(含 review loop)
 │   │   │   ├── preview-deploy.js             k8s 部署 (deploy/cleanup/status)
 │   │   │   ├── poll-pr-status.js             cron: 查 portal PR + cleanup + close issue
-│   │   │   ├── resolve-portal.js             workflow step: mirror marker → portals.yml → $GITHUB_OUTPUT
+│   │   │   ├── resolve-portal.js             workflow step: mirror marker → portal-registry → $GITHUB_OUTPUT
 │   │   │   ├── mirror-accepted-issues.js     cron: 多 portal 循环 mirror,按评论命令分流
 │   │   │   └── templates/vite-dev.yaml       k8s manifest 模板
-│   │   ├── config/portals.yml                纳管 portal 注册表(权威唯一)
+│   │   ├── config/stages.yml                 stage enum(发评论 / 打 label / retry)单一权威
 │   │   ├── docs/decisions.md                 ADR 编号制
-│   │   └── package.json                      axios / dotenv / js-yaml
+│   │   └── package.json                      axios / dotenv / js-yaml / portal-registry(workspace)
 │   └── geo-fix/                              GEO 修复链路(scan + fix + critic + comment)
 │       ├── .github/agents/                   geo-fix-prompt.md + geo-critic-prompt.md
 │       ├── scripts/
@@ -317,9 +322,10 @@ portal-workflow/
 │       │   ├── execute-fix-runs.js           opencode fix + critic + push
 │       │   ├── comment-geo-result.js         结果回评 atomgit issue
 │       │   └── poll-portal-status.js         (暂未启用)轮询 GEO PR 状态
+│       ├── config/communities.yml            geo 专属(site_hosts / sitemap_url),按 alias 关联 portal-registry
 │       ├── README.md
-│       └── package.json                      axios / jsdom / playwright-core / yaml
-├── pnpm-workspace.yaml                       packages/* 声明
+│       └── package.json                      axios / jsdom / playwright-core / yaml / portal-registry(workspace)
+├── pnpm-workspace.yaml                       packages/* + packages/shared/* 声明(后者放共享包,前者不递归)
 ├── package.json                              workspace root(name=portal-workflow-monorepo,无 deps)
 └── README.md                                 本文档
 ```
@@ -349,8 +355,9 @@ cd packages/self-service
 ISSUE_NUMBER=42 GITHUB_REPOSITORY=gzbang/portal-workflow \
   node scripts/stages/01-analyze-requirement.js
 
-# 检查 portals.yml 解析 + mirror marker 反查
-node -e "import('./scripts/lib/portals.js').then(m => {
+# 检查 portal-registry 解析 + mirror marker 反查
+# (CWD 在 packages/self-service,workspace symlink 让 import('portal-registry') 解到 shared 包)
+node -e "import('portal-registry').then(m => {
   console.log('portals:', m.loadPortals().map(p => p.alias));
   console.log('marker:', m.findByMirrorMarker('<!-- mirror-of: gzbang/mindspore-portal#42 -->')?.alias);
 })"
@@ -378,7 +385,7 @@ node scripts/scan-geo-issues.js --owner=gzbang --repo=openEuler-portal \
 
 ## 范围与限制
 
-- 纳管多个 portal,清单见 [`config/portals.yml`](packages/self-service/config/portals.yml)(当前: openEuler、MindSpore)
+- 纳管多个 portal,清单见 [`portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml)(当前: openEuler、MindSpore)
 - 不预定义 portal 框架/目录:agent 进仓后自己探(看 `package.json` scripts / `pnpm-workspace.yaml` /
   `*.config.{ts,js}`)。如果探不出来,优先看是不是上游 portal 仓的目录/scripts 命名需要规范化,
   而**不是**在 portal-workflow 这边硬编码

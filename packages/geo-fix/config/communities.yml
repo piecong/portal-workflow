@@ -1,0 +1,35 @@
+# geo-fix 链路专属:每条记录通过 alias 关联到 packages/shared/portal-registry/portals.yml,
+# 补充 geo 链路独有的字段(site_hosts / sitemap_url)。
+#
+# portal owner / repo / default_branch / website_url 不在这里重复 — 运行时由
+# community-map.js 从 portal-registry 派生。新增 portal 的 geo 配置:先在 portal-registry
+# 注册 portal,再在这里加一条 community 关联。
+#
+# 字段说明:
+#   alias            必须对应 portal-registry portals.yml 里某条 portal 的 alias;
+#                    匹配不到则 stderr warn + skip,不抛错(允许 portal-registry 增量
+#                    先于 geo 配置更新)。
+#   community_name   COMMUNITY_MAP 的 key,camelCase / PascalCase(跟历史保持兼容 —
+#                    SUPPORTED_COMMUNITIES 的元素值)。下游 scan-geo-issues /
+#                    inferCommunityFromUrl 都按这个 key 找配置。
+#   site_hosts       官网的所有等价域名(数组,严格匹配)。openEuler 双域名 (.org /
+#                    .openatom.cn) 是同一份代码 + 构建环境变量切换,sitemap 仅产一份,
+#                    matching/收录判断必须先归一才不漏。forum.* / discuss.* / news.*
+#                    等子站不在此列。
+#   sitemap_url      官网根 sitemap.xml,给 analyze-discoverability 拉来比对 URL。
+communities:
+  - alias: openeuler
+    community_name: openEuler
+    site_hosts:
+      - www.openeuler.org
+      - openeuler.org
+      - www.openeuler.openatom.cn
+      - openeuler.openatom.cn
+    sitemap_url: https://www.openeuler.org/sitemap.xml
+
+  - alias: mindspore
+    community_name: MindSpore
+    site_hosts:
+      - www.mindspore.cn
+      - mindspore.cn
+    sitemap_url: https://www.mindspore.cn/sitemap.xml

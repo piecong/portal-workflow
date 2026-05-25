@@ -64,14 +64,14 @@
 
 ### #11 没有 unit test / CI 自检
 
-- **现状**:`scripts/lib/` 全部纯函数(portal-clone 的 cache 状态机、review-verdict 解析、portals.yml 加载、`extractAtomgitPrUrl` 正则、`inferCommitType` 启发式)**完全没有自动化测试**
+- **现状**:`packages/*/scripts/lib/` 全部纯函数(portal-clone 的 cache 状态机、review-verdict 解析、portals.yml 加载、`extractAtomgitPrUrl` 正则、`inferCommitType` 启发式)**完全没有自动化测试**
 - **症状**:所有正则 / 状态机 / git 边界都靠生产事故来发现
 - **建议**:加 `vitest` + `pnpm test` + 一个 PR CI workflow,至少覆盖:
-  - [parseVerdict](scripts/lib/review-verdict.js)
-  - [parseMirrorMarker](scripts/lib/portals.js)
-  - [extractAtomgitPrUrl](scripts/poll-pr-status.js)
-  - [inferCommitType](scripts/stages/06-push-pr.js)
-  - [stripTokenFromRemote](scripts/lib/portal-clone.js) 后置检查
+  - [parseVerdict](packages/self-service/scripts/lib/review-verdict.js)
+  - [parseMirrorMarker](packages/shared/portal-registry/portals.js)
+  - [extractAtomgitPrUrl](packages/self-service/scripts/poll-pr-status.js)
+  - [inferCommitType](packages/self-service/scripts/stages/06-push-pr.js)
+  - [stripTokenFromRemote](packages/self-service/scripts/lib/portal-clone.js) 后置检查
 - **影响面**:新增 `tests/` 目录;`package.json` 加 vitest 依赖 + script;新增 `.github/workflows/ci.yml`
 
 ---

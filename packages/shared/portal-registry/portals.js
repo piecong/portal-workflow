@@ -1,6 +1,6 @@
-// 多 portal 注册表读取层。
+// 多 portal 注册表读取层(monorepo shared 包)。
 //
-// 唯一权威来源:config/portals.yml(同仓根 config 目录)。
+// 唯一权威来源:同目录 portals.yml。
 // 所有需要"我现在在为哪个 portal 干活"的代码都从这里查 — 不要在别处复制 alias
 // 或 atomgit 三元组。新增 portal 改 yml,代码 0 行改动。
 //
@@ -17,8 +17,8 @@ import yaml from 'js-yaml';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// config/portals.yml 在仓根。lib/portals.js → ../../config/portals.yml
-const PORTALS_YML = path.resolve(__dirname, '..', '..', 'config', 'portals.yml');
+// portals.yml 与本文件同目录(扁平包结构)
+const PORTALS_YML = path.resolve(__dirname, 'portals.yml');
 
 let cached = null;
 
@@ -27,11 +27,11 @@ export function loadPortals() {
   const raw = readFileSync(PORTALS_YML, 'utf8');
   const parsed = yaml.load(raw);
   if (!parsed || !Array.isArray(parsed.portals) || parsed.portals.length === 0) {
-    throw new Error(`config/portals.yml: portals 字段缺失或为空`);
+    throw new Error(`portals.yml: portals 字段缺失或为空`);
   }
   for (const p of parsed.portals) {
     if (!p.alias || !p.atomgit || !p.atomgit.owner || !p.atomgit.repo || !p.atomgit.default_branch) {
-      throw new Error(`config/portals.yml: 条目字段缺失 — ${JSON.stringify(p)}`);
+      throw new Error(`portals.yml: 条目字段缺失 — ${JSON.stringify(p)}`);
     }
     // accept_users 字段统一成"小写 atomgit_id 字符串数组"。yml 写错类型(数字、null)
     // 时降级成空数组而非抛错 — 抛错会卡死整个 mirror 流程,不如静默禁用 /accept 路径

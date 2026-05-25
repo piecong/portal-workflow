@@ -154,7 +154,7 @@ jobs:
           echo "gh_mirror=$GH_MIRROR" >> $GITHUB_OUTPUT
           # 单 issue 模式:owner+repo+issue 都有 → 走 single-issue 路径
           # 单 portal 全量:owner+repo 有,issue 空 → 跑该 portal 所有 [GEO]
-          # 全 portal 全量:owner 空 → 循环 portals.yml
+          # 全 portal 全量:owner 空 → 循环 portal-registry
           if [ -n "$OWNER" ] && [ -n "$REPO" ] && [ -n "$ISSUE" ]; then
             MODE=single
           elif [ -n "$OWNER" ] && [ -n "$REPO" ]; then
@@ -182,10 +182,12 @@ jobs:
           T_REPO: ${{ steps.target.outputs.repo }}
         run: |
           set -euo pipefail
-          # all-portals 模式从 config/portals.yml 拉出每个 portal 的 atomgit ref
+          # all-portals 模式从 portal-registry 拉出每个 portal 的 atomgit ref
+          # (CWD 是 packages/geo-fix,workspace symlink 让 import('portal-registry') 解到
+          # packages/shared/portal-registry/)
           if [ "$MODE" = "all-portals" ]; then
             node -e "
-              import('../self-service/scripts/lib/portals.js').then(m => {
+              import('portal-registry').then(m => {
                 const list = m.loadPortals().map(p => ({owner:p.atomgit.owner, repo:p.atomgit.repo, alias:p.alias}));
                 console.log(JSON.stringify(list));
               });

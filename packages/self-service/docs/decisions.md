@@ -977,3 +977,82 @@
     那是 GEO 链路内部对 atomgit 全量 issue 的缩窗,不是主路径路由
   - 提交者体验更明确:atomgit 评论 `/accept-geo` 就走 GEO 链路,评论 `/accept` 就走
     portal 链路,**不依赖标题怎么写**;同时白名单仍然 gated,任意访客评论无效
+
+## ADR-0025: portal-registry 抽出 packages/shared/ 共享包,geo 专属字段拆到 communities.yml
+
+- 日期: 2026-05-25
+- 状态: 已采纳
+- 关联: `packages/shared/portal-registry/{portals.yml,portals.js,package.json}`(新增) /
+  `packages/geo-fix/config/communities.yml`(新增) /
+  `packages/geo-fix/scripts/lib/community-map.js`(改写为适配层) /
+  `packages/self-service/scripts/{mirror-accepted-issues,resolve-portal,poll-pr-status,lib/stage-common}.js`
+  (改 import) / `.github/workflows/geo-fix.yml`(改跨包 import 路径);
+  上承 ADR-0018(多 portal 注册表)+ ADR-0022(monorepo 合并)
+- 上下文:
+  ADR-0022 monorepo 化之后,portal 元数据(owner / repo / default_branch)被**两处维护**:
+  1. `packages/self-service/config/portals.yml` — portal 链路用的权威源
+  2. `packages/geo-fix/scripts/lib/community-map.js` 顶部硬编码字典 ——
+     owner / repo / branch 跟 portals.yml **完全重复**,外加 geo 链路独有的
+     `site_hosts` / `sitemap_url`
+
+  实际表现:
+  - geo-fix.yml 已经在跨包 import `../self-service/scripts/lib/portals.js`(loadPortals
+    枚举 portal list),证明 geo 链路其实在用 self-service 包的内部文件;monorepo
+    内"跨包用 lib 里的相对路径"是 anti-pattern,要么抽公共,要么定明确依赖
+  - community-map.js 文件头注释早就承诺过 "后续 monorepo 化之后
+    (packages/shared/portal-registry/portals.yml) community-map 将退役" —— 现在已经
+    monorepo,该兑现
+  - 新增 portal(如 MindSpore)时,owner / repo 在 portals.yml 和 community-map.js
+    必须同步改,容易漂移
+- 选项:
+  - A. 维持现状,接受跨包 import lib 文件 + 双写 portal 元数据
+  - B. **portals.yml + loader 抽到 `packages/shared/portal-registry/` 共享包**,
+    geo 专属字段独立到 `packages/geo-fix/config/communities.yml`,通过 `alias` 关联
+    回 portal-registry;community-map.js 保留作为适配层(API 表面 0 改动,内部从
+    portal-registry + communities.yml merge),5 个 consumer
+    (scan-geo-issues / build-fix-tasks / poll-portal-status / analyze-discoverability /
+    url-normalize)0 改动
+  - C. 把 geo 专属字段塞进 portals.yml(加 `geo:` 子字段)而不是独立文件 ——
+    portal-registry 会被 geo 概念污染,语义不干净
+- 决定: B
+- 后果:
+  - **新建 `packages/shared/portal-registry/`**:
+    - `package.json` (name=`portal-registry`, type=module, exports=`./portals.js`,
+      deps=js-yaml)
+    - `portals.yml`(从 self-service 搬,内容不变)
+    - `portals.js`(从 self-service 搬,只改 PORTALS_YML 路径为同目录;8 个 export
+      保持:`loadPortals` / `findByAlias` / `findByAtomgit` / `findByMirrorMarker` /
+      `parseMirrorMarker` / `mirrorMarker` / `defaultPortal` / `_resetCacheForTests`)
+  - **新建 `packages/geo-fix/config/communities.yml`**:每条记录通过 `alias` 关联
+    portal-registry,只放 geo 专属的 `community_name` / `site_hosts` / `sitemap_url`
+    三字段,owner/repo/branch 运行时从 portal-registry 派生(避免双写漂移)
+  - **community-map.js 改成适配层**:`buildMap()` 在模块 load 时跑一次(yml IO 极小,
+    不需要 Proxy 懒加载),merge portal-registry 数据 + communities.yml geo 字段;
+    `site_hosts` 缺省时回退到 portal-registry 的 `website_hosts`;alias 在
+    portal-registry 找不到对应 portal → stderr warn + skip(不抛,允许 registry 增量
+    先于 geo 配置更新)
+  - **API 表面 0 改动**:`COMMUNITY_MAP` / `SUPPORTED_COMMUNITIES` / `getCommunity` /
+    `inferCommunityFromUrl` / `isOfficialHost` / `canonicalizeUrlHost` /
+    `inferCommunityFromRepoName` 7 个 export 全部保留,5 个 consumer 不需要改一行
+  - **改 import**:self-service 4 个脚本和 geo-fix.yml 一处跨包 import 全部从
+    `'./lib/portals.js'` / `'../self-service/scripts/lib/portals.js'` 改成
+    `'portal-registry'`,走 pnpm workspace symlink 解析(CWD 在 `packages/<pkg>`,
+    `node_modules/portal-registry` 是 workspace symlink → `packages/shared/portal-registry`)
+  - **删除** `packages/self-service/config/portals.yml` +
+    `packages/self-service/scripts/lib/portals.js`(用 `git rm`,避免遗留同名旧文件
+    在 pnpm 缓存里被误 resolve)
+  - **新增 portal 的标准动作**(更新 ADR-0018 的步骤):
+    1. 在 `packages/shared/portal-registry/portals.yml` 加 4 行(必须)
+    2. 如要走 geo 链路,**额外**在 `packages/geo-fix/config/communities.yml` 加一条
+       关联(可选,不加则只走 portal 主链路)
+    3. 仍然不需要碰任何代码 / agent prompt
+  - **长期 contract**:
+    - portal-registry 作为 workspace 内 unscoped 包名(`portal-registry`),
+      跟现有 `self-service` / `geo-fix` 风格一致;改名需要更新所有 import
+    - portal-registry **不放** geo 专属字段;后续如果再有第三个链路(假设有 SEO 之外
+      的新链路)也走同一模式 —— 自己的包 config/ 下加 alias-关联的 yml,不污染
+      portal-registry
+  - **不在本 ADR 范围**:
+    - portal-registry 不引入 unit test(TODO #11 待办,本次仍 punt)
+    - communities.yml 不引入 schema 验证(误填只会 stderr warn,不阻塞)
+    - accept_users 仍在 portals.yml(它是 portal 协调链路语义,不是 geo 专属)

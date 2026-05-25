@@ -4,7 +4,7 @@ name: "[1·入口] Mirror AtomGit Issues (cron 30min)"
 # 哪几个 workflow 是"被触发的下游"。详见 ADR-0023(命名约定)。
 run-name: "Mirror ← ${{ github.event_name }}${{ github.event.inputs.dry_run == 'true' && ' (dry-run)' || '' }}"
 
-# 30 分钟一次,扫 config/portals.yml 注册的每个 portal 的 atomgit 仓:
+# 30 分钟一次,扫 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal 的 atomgit 仓:
 #   - 接纳信号(ADR-0024): atomgit issue 上有评论(strip 空白后精确等于):
 #       /accept       → 派发 mirror-accepted    → portal-self-service.yml
 #       /accept-geo   → 派发 geo-fix-requested  → geo-fix.yml
@@ -47,7 +47,7 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
-      # PORTAL_OWNER / PORTAL_REPO_NAME 不再单独配置 — 脚本从 config/portals.yml
+      # PORTAL_OWNER / PORTAL_REPO_NAME 不再单独配置 — 脚本从 portal-registry
       # 循环所有注册的 portal,各自跑 mirror 逻辑(ADR-0018)
       # 接纳信号(ADR-0024)从 atomgit 评论命令 /accept / /accept-geo 派生 —
       # 不再有 MIRROR_LABEL / MIRROR_IN_PROGRESS_STATE 环境变量

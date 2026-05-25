@@ -3,10 +3,11 @@
 // (ADR-0014 / 0015 / 0016 / 0018 / 0024)
 //
 // 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
-// 多 portal: 循环 config/portals.yml 注册的每个 portal,逐个跑 mirror 逻辑(ADR-0018)
+// 多 portal: 循环 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal,
+//   逐个跑 mirror 逻辑(ADR-0018)
 //
 // 接纳信号(ADR-0024):atomgit issue 任一评论顶格匹配命令,且评论人 atomgit_id
-// 在 portals.yml 的 `accept_users` 白名单内。命令同时也是**路由权威**(决定走 portal
+// 在 portal-registry 的 `accept_users` 白名单内。命令同时也是**路由权威**(决定走 portal
 // 还是 geo);atomgit issue 标题里的 `[GEO]` 前缀仅作社区软约定(肉眼可见),
 // **不参与代码路由判断**。
 //
@@ -42,7 +43,7 @@ import {
   listOpenIssuesByLabel,
   dispatchEvent,
 } from './lib/github-api.js';
-import { loadPortals, parseMirrorMarker, mirrorMarker } from './lib/portals.js';
+import { loadPortals, parseMirrorMarker, mirrorMarker } from 'portal-registry';
 
 const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');

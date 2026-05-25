@@ -19,6 +19,7 @@
     "axios": "^1.13.6",
     "jsdom": "^28.1.0",
     "playwright-core": "^1.58.2",
+    "portal-registry": "workspace:*",
     "yaml": "^2.9.0"
   }
 }

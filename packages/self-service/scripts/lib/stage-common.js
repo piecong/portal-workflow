@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addIssueComment } from './github-api.js';
-import { findByAlias, defaultPortal } from './portals.js';
+import { findByAlias, defaultPortal } from 'portal-registry';
 
 const __filename = fileURLToPath(import.meta.url);
 const PROJECT_ROOT = path.resolve(__filename, '../../..');
@@ -20,7 +20,8 @@ export function agentPromptFile(name) {
 // 从 GitHub Actions env 解析公共参数。
 //
 // PORTAL_* env 由 portal-self-service.yml 的 Resolve portal step 从
-// config/portals.yml 解析后写 $GITHUB_ENV(详见 scripts/resolve-portal.js)。
+// portal-registry (packages/shared/portal-registry/portals.yml) 解析后写 $GITHUB_ENV
+// (详见 scripts/resolve-portal.js)。
 // 这里读 env 不再硬编码默认 portal — alias 缺失才 fallback defaultPortal()
 // (兼容旧测试场景或本地手跑)。
 export function parseEnv() {

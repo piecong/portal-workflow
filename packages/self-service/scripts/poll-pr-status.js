@@ -23,7 +23,7 @@ import {
   getIssue,
 } from './lib/github-api.js';
 import { getPullRequest, addIssueComment as atomgitAddComment } from './lib/atomgit-api.js';
-import { parseMirrorMarker } from './lib/portals.js';
+import { parseMirrorMarker } from 'portal-registry';
 
 const POLL_LABEL = process.env.POLL_LABEL || 'stage:pr-created';
 const ghRepo = process.env.GITHUB_REPOSITORY;

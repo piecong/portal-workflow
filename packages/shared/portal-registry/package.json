@@ -1,0 +1,10 @@
+{
+  "name": "portal-registry",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./portals.js",
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  }
+}

@@ -1,29 +1,70 @@
-// 与 portal-workflow 的 config/portals.yml 对齐 — portal-workflow 是 mirror + /accept
-// 触发的唯一权威,这里两边 owner/branch 必须一致才能正确联动。后续 monorepo 化
-// 之后(packages/shared/portal-registry/portals.yml)community-map 将退役,改为
-// 直接读共享 yml,这里只是过渡期适配。
+// 社区 → portal 元数据 + geo 专属字段 的映射。
 //
-// 当前用 gzbang 个人 fork 跑通流程,生产切换真实社区账号时,改本文件 + portals.yml
-// 两处的 portal_owner / atomgit.owner 即可。
-export const COMMUNITY_MAP = {
-  openEuler: {
-    portal_owner: 'gzbang',
-    portal_repo: 'openEuler-portal',
-    portal_default_branch: 'master',
-    site_base: 'https://www.openeuler.org',
-    // 严格匹配 — forum.openeuler.org / discuss.* / news.* 等子站不在此列
-    site_hosts: ['www.openeuler.org', 'openeuler.org', 'www.openeuler.openatom.cn', 'openeuler.openatom.cn'],
-    sitemap_url: 'https://www.openeuler.org/sitemap.xml',
-  },
-  MindSpore: {
-    portal_owner: 'gzbang',
-    portal_repo: 'mindspore-portal',
-    portal_default_branch: 'dev',
-    site_base: 'https://www.mindspore.cn',
-    site_hosts: ['www.mindspore.cn', 'mindspore.cn'],
-    sitemap_url: 'https://www.mindspore.cn/sitemap.xml',
-  },
-};
+// 数据源:
+//   - packages/shared/portal-registry/portals.yml(权威):owner / repo / default_branch / website_url
+//   - packages/geo-fix/config/communities.yml(geo 专属):community_name(=本 MAP 的 key) /
+//     site_hosts / sitemap_url,通过 alias 关联回 portal-registry
+//
+// 新增 portal 的 geo 配置:
+//   1) 先在 portal-registry 注册 portal(必须)
+//   2) 再在 communities.yml 加一条 community 关联(可选 — 不加就只走 portal 主链路,
+//      geo 链路不处理该 portal)
+//
+// 历史:本文件原来是手写 JS 字典,owner/repo/branch 跟 portals.yml 双写易漂移。
+// monorepo 化后(ADR-0022)抽出 portal-registry 共享包,本文件改为适配层,API 表面不变,
+// 5 个 consumer(scan-geo-issues / build-fix-tasks / poll-portal-status /
+// analyze-discoverability / url-normalize)0 改动。
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import yaml from 'yaml';
+import { loadPortals } from 'portal-registry';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// communities.yml 在包根 config/ 下:scripts/lib/community-map.js → ../../config/communities.yml
+const COMMUNITIES_YML = path.resolve(__dirname, '..', '..', 'config', 'communities.yml');
+
+function buildMap() {
+  const portals = loadPortals();
+  const raw = yaml.parse(readFileSync(COMMUNITIES_YML, 'utf8'));
+  const communities = Array.isArray(raw?.communities) ? raw.communities : [];
+  const map = {};
+  for (const c of communities) {
+    if (!c?.alias || !c?.community_name) {
+      console.warn(`[community-map] communities.yml 条目缺 alias / community_name,skipped: ${JSON.stringify(c)}`);
+      continue;
+    }
+    const p = portals.find((x) => x.alias === c.alias);
+    if (!p) {
+      // alias 找不到对应 portal-registry 条目 → skip + stderr warn(不抛,允许 portal-registry
+      // 增量先于 geo 配置更新;反过来也允许 communities.yml 临时留旧条目)
+      console.warn(`[community-map] alias=${c.alias} 在 portal-registry 找不到对应 portal,skipped`);
+      continue;
+    }
+    const siteHosts = Array.isArray(c.site_hosts) && c.site_hosts.length > 0
+      ? c.site_hosts.map((h) => String(h).toLowerCase())
+      // 兜底:communities.yml 没列 site_hosts 时用 portal-registry 的 website_hosts(loader 已
+      // 保证非空,从 website_url 推导一条)
+      : (p.website_hosts || []);
+    // site_base:去掉 website_url 末尾斜杠,跟原硬编码字典保持一致(原值 'https://www.openeuler.org' 无尾斜杠)
+    const siteBase = (p.website_url || '').replace(/\/+$/, '');
+    map[c.community_name] = {
+      portal_owner: p.atomgit.owner,
+      portal_repo: p.atomgit.repo,
+      portal_default_branch: p.atomgit.default_branch,
+      site_base: siteBase,
+      site_hosts: siteHosts,
+      sitemap_url: c.sitemap_url || `${siteBase}/sitemap.xml`,
+    };
+  }
+  return map;
+}
+
+// 模块 load 时同步算出来。yml IO 极小(< 1KB),consumer 直接 Object.entries / Object.keys
+// 不需要 Proxy 兜底懒加载。
+export const COMMUNITY_MAP = buildMap();
 
 export const SUPPORTED_COMMUNITIES = Object.keys(COMMUNITY_MAP);
 
