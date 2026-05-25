@@ -81,6 +81,7 @@ await setStageLabel({
   repo: env.repo,
   issue_number: env.issueNumber,
   newStage: 'stage:tested',
+  oldStage: 'stage:implement',
 });
 
 logStage('test', '✅ done');

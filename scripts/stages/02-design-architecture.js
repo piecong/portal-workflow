@@ -145,6 +145,7 @@ await setStageLabel({
   repo: env.repo,
   issue_number: env.issueNumber,
   newStage: 'stage:design',
+  oldStage: 'stage:requirement',
 });
 
 logStage('design', '✅ done');

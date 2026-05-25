@@ -94,6 +94,7 @@ await setStageLabel({
   repo: env.repo,
   issue_number: env.issueNumber,
   newStage: 'stage:built',
+  oldStage: 'stage:tested',
 });
 
 logStage('build', `✅ smoke done (ok=${buildOk}, phase=${phase})`);

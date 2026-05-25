@@ -322,6 +322,7 @@ await setStageLabel({
   repo: env.repo,
   issue_number: env.issueNumber,
   newStage: 'stage:pr-created',
+  oldStage: 'stage:built',
 });
 
 // Markdown-safe 截断:取前 N 行,若结尾正好把 ``` 围栏切断,自动补一行收尾。

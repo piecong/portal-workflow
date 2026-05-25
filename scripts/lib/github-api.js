@@ -98,12 +98,21 @@ export async function removeIssueLabel({ owner, repo, issue_number, name }) {
   }, `removeIssueLabel(${owner}/${repo}#${issue_number} -${name})`);
 }
 
-// 删除该 issue 上以 stage: 开头的所有 label,然后加上指定的新 stage label,实现状态机切换
-export async function setStageLabel({ owner, repo, issue_number, newStage }) {
-  const issue = await getIssue({ owner, repo, issue_number });
-  const oldStageLabels = (issue.labels || [])
-    .map((l) => (typeof l === 'string' ? l : l.name))
-    .filter((n) => n && n.startsWith('stage:'));
+// 删除该 issue 上以 stage: 开头的所有 label,然后加上指定的新 stage label,实现状态机切换。
+//
+// oldStage(可选):调用方已知上一阶段 label name 时传进来,省一次 getIssue 调用。
+// 不传 → 走 getIssue 兜底扫所有 stage:* label(慢但安全,适合首次设置 / state.json 丢失时)。
+// 之前每个 stage 推进都吃一次 getIssue,6 stage = 6 次额外 API 调用 (TODO #16)。
+export async function setStageLabel({ owner, repo, issue_number, newStage, oldStage }) {
+  let oldStageLabels;
+  if (oldStage) {
+    oldStageLabels = oldStage === newStage ? [] : [oldStage];
+  } else {
+    const issue = await getIssue({ owner, repo, issue_number });
+    oldStageLabels = (issue.labels || [])
+      .map((l) => (typeof l === 'string' ? l : l.name))
+      .filter((n) => n && n.startsWith('stage:'));
+  }
   for (const name of oldStageLabels) {
     if (name === newStage) continue;
     try {

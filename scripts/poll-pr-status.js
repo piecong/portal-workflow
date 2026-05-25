@@ -156,7 +156,7 @@ async function processIssue(issue) {
     } catch (e) {
       console.log(`  (回评 atomgit 原 issue 失败,不影响 close: ${e.message})`);
     }
-    await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:merged' });
+    await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:merged', oldStage: 'stage:pr-created' });
     await closeIssue({
       owner,
       repo,
@@ -171,7 +171,7 @@ async function processIssue(issue) {
       issue_number: num,
       body: `${POLL_MARKER}\n## ⚠️ PR 已关闭(未合并)\n\n- AtomGit PR: ${pr.url}\n- 通常意味着 reviewer 选择不采纳本次自动化方案。\n\n${cleanupSection}\n\n*state=closed*`,
     });
-    await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:closed' });
+    await setStageLabel({ owner, repo, issue_number: num, newStage: 'stage:closed', oldStage: 'stage:pr-created' });
     await closeIssue({
       owner,
       repo,

@@ -130,18 +130,6 @@
 
 ---
 
-### #16 一些"幽灵"参数和不必要的 fallback
-
-- **现状**:
-  - [scripts/stages/02-design-architecture.js:33-38](scripts/stages/02-design-architecture.js#L33-L38) 拉远端 default_branch 覆盖 yml,但 yml 才是权威(ADR-0018)
-  - [scripts/lib/github-api.js:102-118](scripts/lib/github-api.js#L102-L118) 的 `setStageLabel` 每次 stage 推进都 `getIssue` 一次,6 stage = 6 次额外 API 调用
-- **建议**:
-  - 删 stage 2 的 getRepo 反查
-  - `setStageLabel` 接收 `oldStage` 参数,由调用方记录,省一次 fetch
-- **影响面**:`02-design-architecture.js` / `github-api.js`
-
----
-
 ## 建议执行顺序
 
 如果只能挑 3 件做,按 ROI 排序:
@@ -159,6 +147,16 @@
 ---
 
 ## Done
+
+### #16 幽灵参数和不必要的 fallback — 2026-05-25
+
+- **方案**:
+  - **stage 2 getRepo 反查**:已在 #4 顺手删除 — yml 才是 portal default_branch 权威(ADR-0018)
+  - **setStageLabel oldStage**:加可选参数,调用方传入已知的前置 label 时跳过 getIssue,
+    省一次 API 调用。stage 1 保留全量扫(首次跑可能有 `failed` 残留),stage 2–6 + poll
+    都按确定的前置 label 传 hint。
+- **改动**:[scripts/lib/github-api.js](scripts/lib/github-api.js) `setStageLabel` 加
+  `oldStage` 参数;5 个 stage 脚本 + poll-pr-status 各加一行 `oldStage`。
 
 ### #9 PR body 暴力截断破坏 Markdown 结构 — 2026-05-25
 
