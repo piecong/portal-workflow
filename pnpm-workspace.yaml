@@ -1,0 +1,5 @@
+# pnpm workspace 声明 — 两个 package 共享 root node_modules / lockfile / runner。
+# 每个 package 自己的 package.json 声明依赖,根 package.json 不持有运行时依赖。
+# 新增 package 直接放 packages/<name>/,无需改本文件。
+packages:
+  - packages/*
