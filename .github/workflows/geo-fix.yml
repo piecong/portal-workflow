@@ -1,0 +1,285 @@
+name: GEO Fix (mirror dispatch / /accept on kind:geo)
+
+# 触发:
+#   - repository_dispatch(geo-fix-requested):
+#       mirror-accepted-issues.js 在镜像 [GEO] 前缀 issue 后派发。
+#       client_payload 含 atomgit_owner/atomgit_repo/atomgit_issue/issue_number(=GH 协调 issue)
+#   - issue_comment 上 /accept | /retry:仅当 issue 带 kind:geo label 时跑。
+#       从 mirror 协调 issue body 反解 <!-- mirror-of: <owner>/<repo>#<N> --> marker 拿到 atomgit ref。
+#   - schedule:每 4 小时一次扫所有注册 portal 的 [GEO] 开放 issue 兜底
+#       (atomgit 没 webhook,新 issue 必须 mirror cron 才进来;这里多兜一层防 mirror 漏掉)
+#   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo
+#
+# 设计上等价于老 geo-develop 仓的 geo-auto-fix.yml,但:
+#   1) 跟 portal-self-service 共 runner(portal-ci-x86,monorepo Step 3)
+#   2) repository_dispatch + label 路由(ADR-0019,与 portal 主链路统一)
+#   3) /accept 接纳信号(原先是 cron 全自动)
+#
+# scan-geo-issues.js 仍然是"列 atomgit 全部 [GEO] open issue + checkIssueSkipStatus 过滤"
+# 的全量扫,单 issue 触发时用 jq filter 收敛到目标。
+on:
+  repository_dispatch:
+    types: [geo-fix-requested]
+  issue_comment:
+    types: [created]
+  schedule:
+    # 偏 :41 分,避开 mirror :23/:53 + poll-pr :17
+    - cron: '41 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      atomgit_owner:
+        description: 'AtomGit owner (单 portal 模式必填)'
+        required: false
+        default: ''
+      atomgit_repo:
+        description: 'AtomGit repo'
+        required: false
+        default: ''
+      atomgit_issue:
+        description: 'AtomGit issue 编号(只跑单条;留空跑该 portal 全部 [GEO])'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Dry run(仅 scan 不执行 fix)'
+        required: false
+        default: 'false'
+
+concurrency:
+  # 同一 atomgit 仓的 GEO 修复串行,避免并发 push 同分支冲突。
+  # repository_dispatch / issue_comment 走 atomgit_owner+repo;cron / 手动跑全部走固定 group。
+  group: >
+    geo-fix-${{
+      github.event.client_payload.atomgit_owner ||
+      github.event.inputs.atomgit_owner ||
+      'all'
+    }}-${{
+      github.event.client_payload.atomgit_repo ||
+      github.event.inputs.atomgit_repo ||
+      'all'
+    }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+defaults:
+  # monorepo:geo 脚本都在 packages/geo-develop/。`defaults` 只影响 `run:`,不影响
+  # `uses:` 里的相对路径(`./.github/actions/...` 始终从 repo root 看)。
+  run:
+    working-directory: packages/geo-develop
+
+jobs:
+  geo-fix:
+    # routing guard:
+    #   - repository_dispatch → 已经按 event_type 收敛,无条件跑
+    #   - issue_comment → 必须 kind:geo + /accept|/retry,排除 PR
+    #   - schedule / workflow_dispatch → 无条件跑
+    if: >-
+      github.event_name == 'repository_dispatch' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request == null &&
+       contains(github.event.issue.labels.*.name, 'kind:geo') &&
+       (startsWith(github.event.comment.body, '/accept') ||
+        startsWith(github.event.comment.body, '/retry')))
+    runs-on: portal-ci-x86
+    timeout-minutes: 60
+    env:
+      AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5' }}
+      AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+      AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GEO_GITHUB_TOKEN: ${{ secrets.GEO_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+      # geo agent prompt 路径:打到 workspace 绝对路径,因为 execute-fix-runs.js 透传给 opencode
+      # 命令行,opencode 的 CWD 是 portal cache 目录(克隆下来的上游 portal 仓),不是 repo root。
+      AGENT_FILE: ${{ github.workspace }}/packages/geo-develop/.github/agents/geo-fix-prompt.md
+      CRITIC_AGENT_FILE: ${{ github.workspace }}/packages/geo-develop/.github/agents/geo-critic-prompt.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
+        uses: ./.github/actions/setup
+
+      - name: Resolve geo target
+        id: target
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          # repository_dispatch payload(mirror 派发时填)
+          DP_OWNER: ${{ github.event.client_payload.atomgit_owner }}
+          DP_REPO: ${{ github.event.client_payload.atomgit_repo }}
+          DP_ISSUE: ${{ github.event.client_payload.atomgit_issue }}
+          # issue_comment 时 GH issue body 含 mirror marker;用 GH API 拿原文反解
+          GH_ISSUE: ${{ github.event.issue.number }}
+          # workflow_dispatch inputs
+          IN_OWNER: ${{ github.event.inputs.atomgit_owner }}
+          IN_REPO: ${{ github.event.inputs.atomgit_repo }}
+          IN_ISSUE: ${{ github.event.inputs.atomgit_issue }}
+        run: |
+          set -euo pipefail
+          OWNER=""; REPO=""; ISSUE=""
+          case "$EVENT_NAME" in
+            repository_dispatch)
+              OWNER="$DP_OWNER"; REPO="$DP_REPO"; ISSUE="$DP_ISSUE" ;;
+            issue_comment)
+              # 反解 mirror marker: <!-- mirror-of: <owner>/<repo>#<N> -->
+              BODY=$(gh issue view "$GH_ISSUE" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+              MARKER=$(printf '%s' "$BODY" | grep -oE '<!-- mirror-of: [^/]+/[^#]+#[0-9]+ -->' | head -n1 || true)
+              if [ -z "$MARKER" ]; then
+                echo "::error::issue #$GH_ISSUE 没有 mirror-of marker,无法反解 atomgit 目标"; exit 1
+              fi
+              OWNER=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: ([^/]+)\/[^#]+#[0-9]+ -->/\1/')
+              REPO=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/([^#]+)#[0-9]+ -->/\1/')
+              ISSUE=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/[^#]+#([0-9]+) -->/\1/') ;;
+            workflow_dispatch)
+              OWNER="$IN_OWNER"; REPO="$IN_REPO"; ISSUE="$IN_ISSUE" ;;
+            schedule)
+              # cron 兜底:owner/repo 留空,下游 step 走 portal registry 循环
+              ;;
+          esac
+          echo "owner=$OWNER" >> $GITHUB_OUTPUT
+          echo "repo=$REPO" >> $GITHUB_OUTPUT
+          echo "issue=$ISSUE" >> $GITHUB_OUTPUT
+          # 单 issue 模式:owner+repo+issue 都有 → 走 single-issue 路径
+          # 单 portal 全量:owner+repo 有,issue 空 → 跑该 portal 所有 [GEO]
+          # 全 portal 全量:owner 空 → 循环 portals.yml
+          if [ -n "$OWNER" ] && [ -n "$REPO" ] && [ -n "$ISSUE" ]; then
+            MODE=single
+          elif [ -n "$OWNER" ] && [ -n "$REPO" ]; then
+            MODE=portal-all
+          else
+            MODE=all-portals
+          fi
+          echo "mode=$MODE" >> $GITHUB_OUTPUT
+          echo "[resolve] event=$EVENT_NAME mode=$MODE owner=$OWNER repo=$REPO issue=$ISSUE"
+
+      - name: Prepare run dir
+        id: prepare
+        shell: bash
+        run: |
+          RUN_DIR="${RUNNER_TEMP}/geo-fix-$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir -p "$RUN_DIR"
+          echo "run_dir=$RUN_DIR" >> $GITHUB_OUTPUT
+
+      - name: Build target list
+        id: targets
+        shell: bash
+        env:
+          MODE: ${{ steps.target.outputs.mode }}
+          T_OWNER: ${{ steps.target.outputs.owner }}
+          T_REPO: ${{ steps.target.outputs.repo }}
+        run: |
+          set -euo pipefail
+          # all-portals 模式从 config/portals.yml 拉出每个 portal 的 atomgit ref
+          if [ "$MODE" = "all-portals" ]; then
+            node -e "
+              import('../portal-workflow/scripts/lib/portals.js').then(m => {
+                const list = m.loadPortals().map(p => ({owner:p.atomgit.owner, repo:p.atomgit.repo, alias:p.alias}));
+                console.log(JSON.stringify(list));
+              });
+            " > "${{ steps.prepare.outputs.run_dir }}/portals.json"
+          else
+            printf '[{"owner":"%s","repo":"%s","alias":""}]\n' "$T_OWNER" "$T_REPO" > "${{ steps.prepare.outputs.run_dir }}/portals.json"
+          fi
+          echo "--- target portals ---"
+          cat "${{ steps.prepare.outputs.run_dir }}/portals.json"
+
+      - name: Scan + fix each portal
+        if: github.event.inputs.dry_run != 'true'
+        shell: bash
+        env:
+          RUN_DIR: ${{ steps.prepare.outputs.run_dir }}
+          MODE: ${{ steps.target.outputs.mode }}
+          ONLY_ISSUE: ${{ steps.target.outputs.issue }}
+        run: |
+          set -euo pipefail
+          TOTAL_PROCESSED=0
+          TOTAL_FAILED=0
+
+          jq -c '.[]' "$RUN_DIR/portals.json" | while read PORTAL; do
+            OWNER=$(echo "$PORTAL" | jq -r '.owner')
+            REPO=$(echo "$PORTAL" | jq -r '.repo')
+            ALIAS=$(echo "$PORTAL" | jq -r '.alias // empty')
+            SAFE_KEY=$(echo "${OWNER}_${REPO}" | tr '/' '_')
+            ISSUES_FILE="$RUN_DIR/issues-$SAFE_KEY.json"
+
+            echo ""
+            echo "================================================"
+            echo "[geo-fix] scanning $OWNER/$REPO (alias=$ALIAS mode=$MODE)"
+            echo "================================================"
+
+            # scan: 列 atomgit 全部 [GEO] open issue + checkIssueSkipStatus 过滤
+            node scripts/scan-geo-issues.js \
+              --owner="$OWNER" \
+              --repo="$REPO" \
+              > "$ISSUES_FILE"
+
+            # single 模式:用 jq filter 到目标 issue
+            if [ "$MODE" = "single" ] && [ -n "$ONLY_ISSUE" ]; then
+              jq --argjson n "$ONLY_ISSUE" '.issues |= map(select(.number == $n))' \
+                "$ISSUES_FILE" > "$ISSUES_FILE.tmp"
+              mv "$ISSUES_FILE.tmp" "$ISSUES_FILE"
+            fi
+
+            ISSUE_COUNT=$(jq '.issues | length' "$ISSUES_FILE")
+            COMMUNITY=$(jq -r '.community' "$ISSUES_FILE")
+            echo "[geo-fix] $OWNER/$REPO → $ISSUE_COUNT issue 待处理(community=$COMMUNITY)"
+
+            if [ "$ISSUE_COUNT" -eq 0 ]; then
+              continue
+            fi
+
+            jq -c '.issues[]' "$ISSUES_FILE" | while read ISSUE; do
+              NUM=$(echo "$ISSUE" | jq -r '.number')
+              TITLE=$(echo "$ISSUE" | jq -r '.title')
+              echo ""
+              echo "[geo-fix] >>> $OWNER/$REPO#$NUM : $TITLE"
+
+              echo "$ISSUE" | jq -c --arg c "$COMMUNITY" '. + {community: $c}' \
+                > "$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json"
+
+              if node scripts/build-fix-tasks.js --input="$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json" \
+                | node scripts/execute-fix-runs.js \
+                | tee "$RUN_DIR/result-${SAFE_KEY}-${NUM}.json" \
+                | node scripts/comment-geo-result.js --owner="$OWNER" --repo="$REPO"; then
+                echo "[geo-fix] <<< $OWNER/$REPO#$NUM done"
+                TOTAL_PROCESSED=$((TOTAL_PROCESSED + 1))
+              else
+                echo "::warning::[geo-fix] $OWNER/$REPO#$NUM 处理失败,继续下一条"
+                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+              fi
+            done
+          done
+
+          echo ""
+          echo "=== geo-fix summary: processed=$TOTAL_PROCESSED failed=$TOTAL_FAILED ==="
+
+      - name: Dry run summary
+        if: github.event.inputs.dry_run == 'true'
+        shell: bash
+        env:
+          RUN_DIR: ${{ steps.prepare.outputs.run_dir }}
+        run: |
+          set -euo pipefail
+          jq -c '.[]' "$RUN_DIR/portals.json" | while read PORTAL; do
+            OWNER=$(echo "$PORTAL" | jq -r '.owner')
+            REPO=$(echo "$PORTAL" | jq -r '.repo')
+            echo "=== Dry run $OWNER/$REPO ==="
+            node scripts/scan-geo-issues.js --owner="$OWNER" --repo="$REPO" | jq '.'
+          done
+
+      - name: Comment failure summary
+        if: failure() && github.event_name == 'repository_dispatch' && github.event.client_payload.issue_number != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIRROR_ISSUE: ${{ github.event.client_payload.issue_number }}
+        run: |
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY=$'❌ GEO 修复 workflow 运行失败,请查看日志:'"$RUN_URL"$'\n\n可在本 issue 评论 `/retry` 重新触发。'
+          gh issue comment "$MIRROR_ISSUE" --repo "${{ github.repository }}" --body "$BODY"
