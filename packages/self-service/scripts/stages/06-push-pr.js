@@ -207,7 +207,8 @@ if (existingList.length > 0) {
     title: prTitle,
     body: prBody,
   });
-  if (!pr) pr = existingList[0];
+  // AtomGit PATCH /pulls/{N} 响应缺 number 字段(跟 list 不一致),强制用已知值覆盖
+  pr = { ...(pr || existingList[0]), number: existingNumber };
 } else {
   try {
     pr = await createPullRequest({
@@ -228,7 +229,7 @@ if (existingList.length > 0) {
         title: prTitle,
         body: prBody,
       });
-      if (!pr) pr = { number: e.existingNumber };
+      pr = { ...(pr || {}), number: e.existingNumber };
     } else {
       throw e;
     }
