@@ -91,7 +91,7 @@ export function parsePayload(input) {
     portal_base_branch: portal.base_branch || 'master',
     geo_issue_number: issueNum,
     geo_issue_url: firstIssue?.url || input.issue_url,
-    geo_issue_title: firstIssue?.title || input.issue_title || `[GEO] #${issueNum}`,
+    geo_issue_title: firstIssue?.title || input.issue_title || `[GEO] ${issueNum}`,
     branch_name: `geo/fix-${community.toLowerCase()}-${issueNum}`,
     urls: input.urls,
     problems,
@@ -306,6 +306,20 @@ function cell(s) {
   return String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
+// 剥裸 `#数字`(`fix #99` / `issue #27` → `fix 99` / `issue 27`)。
+// 目的:
+//   1) atomgit 把 PR body / title / commit 里裸 `#N` 当成自己仓 issue 自动 cross-link,
+//      但这里的 N 通常是 GitHub 协调仓号 / atomgit 上游号,语义不匹配 →
+//      错位链到 /issues/N。
+//   2) `fix #N` / `fixes #N` 是 atomgit 合并后自动关 issue 的关键字,这里关 issue
+//      由 poll-pr-status.yml 4h cron 独占职责,不让 PR 抢。
+// 不动:markdown 显式链接 `[issue #27](url)` 里 `#27` 是 link text 不被 atomgit 解析;
+//      `#abc` hex 颜色不动;`### Header` 不动(`#` 后非数字)。
+function stripIssueRefs(s) {
+  if (!s) return s;
+  return String(s).replace(/(^|[^a-zA-Z0-9_])#(\d+)\b/g, '$1$2');
+}
+
 export function buildPrBody(run, verify, critic, buildInfo) {
   const relations = [run.geo_issue_url ? `[issue #${run.geo_issue_number}](${run.geo_issue_url})` : null].filter(Boolean);
 
@@ -333,7 +347,7 @@ export function buildPrBody(run, verify, critic, buildInfo) {
 
   if (critic?.body) {
     const verdictBadge = { pass: '🟢', warn: '🟡', block: '🔴' }[critic.verdict] || '❓';
-    lines.push('', '<details open>', `<summary>📋 代码评审: ${verdictBadge} ${critic.verdict}</summary>`, '', critic.body.slice(0, 3000), '', '</details>');
+    lines.push('', '<details open>', `<summary>📋 代码评审: ${verdictBadge} ${critic.verdict}</summary>`, '', stripIssueRefs(critic.body.slice(0, 3000)), '', '</details>');
   }
 
   lines.push('', '<sub>由 geo-fix 自动化生成</sub>');
@@ -363,7 +377,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     return { has_changes: false };
   }
   log(`  📑 staged ${staged.split('\n').length} file(s):\n${staged.split('\n').map(s => `      ${s}`).join('\n')}`);
-  const msg = `feat(geo): fix discoverability for issue #${run.geo_issue_number} (${run.community})`;
+  const msg = `feat(geo): fix discoverability for issue ${run.geo_issue_number} (${run.community})`;
   sh(`git commit -m "${msg}"`, { cwd: workDir });
 
   const localSha = sh('git rev-parse HEAD', { cwd: workDir }).trim();
@@ -397,7 +411,9 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     log(`  ✅ pushed to ${run.branch_name} (${remoteBeforeSha === '(none)' ? '新建分支' : `${remoteBeforeSha.slice(0, 12)} → ${remoteAfterSha.slice(0, 12)}`})`);
   }
 
-  const prTitle = `[GEO] fix #${run.geo_issue_number}: ${run.geo_issue_title}`;
+  // PR title 不带 `#` —— atomgit 会把 `fix #N` 当成合并自动关 issue 的关键字,
+  // 我们要让 poll-pr-status.yml 独占关 issue 职责。issue 关联走 PR body 显式链接(`[issue #N](url)`)。
+  const prTitle = `[GEO] fix ${run.geo_issue_number}: ${stripIssueRefs(run.geo_issue_title)}`;
   const prBody = buildPrBody(run, verify, critic, buildInfo);
 
   const existing = await listPullRequests({

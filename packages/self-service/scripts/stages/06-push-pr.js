@@ -335,6 +335,13 @@ await setStageLabel({
 // 检测规则:从头到截断点遍历每一行,行首匹配 /^\s*```/ 计数(开 / 关交替),
 // 累计奇数 → 在 code block 内 → 截断处需补 ```;偶数 → 完整,不补。
 // 不解析 inline ``,不解析 fenced 内嵌套(规范 markdown 不允许),够用。
+//
+// 额外:剥掉裸 `#数字` 引用 — requirement-analyst 写的 requirements.md 里
+// 经常出现 `issue #27`(指 GitHub 协调仓 issue 号),原样落到 atomgit PR body
+// 后会被 atomgit 自动解析成自己仓的 /issues/27,跨链错位(协调仓号 ≠ atomgit 号)。
+// 同时也避免 `fix #N` 这类被 atomgit 当成 PR 合并自动关 issue 的关键字 —
+// 关 issue 由 poll-pr-status.yml 做,不让 atomgit 抢。
+// 仅匹配前导非字母数字字符 + `#` + 数字,不动 `#abc`(hex 颜色)或 `### header`。
 function excerpt(md, lines) {
   if (!md) return '_(空)_';
   const head = md.split('\n').slice(0, lines);
@@ -343,7 +350,7 @@ function excerpt(md, lines) {
     if (/^\s*```/.test(line)) fenceOpen = !fenceOpen;
   }
   if (fenceOpen) head.push('```');
-  return head.join('\n');
+  return head.join('\n').replace(/(^|[^a-zA-Z0-9_])#(\d+)\b/g, '$1$2');
 }
 
 function testStatusLabel(text) {
