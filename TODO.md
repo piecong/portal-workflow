@@ -220,11 +220,12 @@
   - 整体重写 [.github/workflows/geo-fix.yml](.github/workflows/geo-fix.yml)
     (Parse + Decide 双 step + 5 stage 三段式 step + retry 命令扩展)
   - 改 [geo-progress-board.js](packages/geo-fix/scripts/lib/geo-progress-board.js) 适配 5 槽位模板
-  - 剥离 [comment-geo-result.js](packages/geo-fix/scripts/comment-geo-result.js) 内 atomgit 上游回评段
-    (信息进 PR 描述,跟 self-service 对齐)
+  - 剥离 `comment-geo-result.js` 内 atomgit 上游回评段(信息进 PR 描述,跟 self-service 对齐;
+    该文件后续在 ADR-0027 收尾时整体删除)
   - 文档:根 [README.md](README.md) + [docs/design.md](docs/design.md) 同步,
     [docs/decisions.md](docs/decisions.md) 追加 ADR-0026
 - **后续**:
   - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict)
-  - 删 `execute-fix-runs.js` / `comment-geo-result.js`(5 stage 稳定 1-2 轮生产后)
+  - ~~删 `execute-fix-runs.js` / `comment-geo-result.js`(5 stage 稳定 1-2 轮生产后)~~
+    → 已完成,详见 ADR-0027(同时清理了 `scan-geo-issues.js` + workflow legacy mode)
 <!-- 改完一项 → 把该 section 整段移到这里,加完成日期 -->

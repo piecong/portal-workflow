@@ -1,9 +1,5 @@
-// geo-fix 5 stage 共享 runner:从 execute-fix-runs.js 抽出的 stage 脚本(stages/02..05)
-// 都要用的工具函数。
-//
-// 为什么不直接从 execute-fix-runs.js import:plan 把 execute-fix-runs.js 列为 "不动",
-// 它仍然是 dry-run 路径 + 本地 debug 兜底。stage 脚本稳定后(等同语义对照过)再考虑
-// 删 execute-fix-runs.js 并合并到这里。本次先复制(~300 LOC),换 stage 脚本能动起来。
+// geo-fix 5 stage 共享 runner:stages/02..05 都要用的工具函数。
+// 原从 execute-fix-runs.js 抽出,后者已删(legacy monolithic 路径下线)。
 //
 // 公开 API:
 //   - clonePortal(run)                              clone / refresh portal 工作目录
@@ -57,7 +53,14 @@ function tryRun(cmd, opts) {
   }
 }
 
-// build-fix-tasks.js 输出 → "run" payload(execute-fix-runs / stage 02 都用)
+// 01-parse.js 输出 → "run" payload(stage 02..05 用)。
+//
+// 两种 tasks 形态都进这条入口:
+//   - 标准:01-parse 走 build-fix-tasks.js → 有 problems[] + question 派生的 urls[]
+//   - sniff(非标准 body):01-parse 自己造 tasks → sniff_mode=true + issue_body 透传 +
+//     从 issue body 正则提到的 urls[](problems[] = [])
+// sniff_mode + issue_body 在 buildSlimContext 里再拼进 agent 上下文,告知 agent
+// 这是兜底场景、要自己读 issue 里的描述决定要改什么。
 export function parsePayload(input) {
   if (input.skip) {
     return { skip: true, skip_reason: input.skip_reason, ...input };
@@ -96,6 +99,10 @@ export function parsePayload(input) {
     urls: input.urls,
     problems,
     portal,
+    // sniff fallback:01-parse 标记非标准 issue 走 agent 嗅探;下游 buildSlimContext
+    // 据此把 issue_body 原文塞进 agent context。两个字段都 optional,标准路径里都缺。
+    sniff_mode: input.sniff_mode === true,
+    issue_body: input.issue_body || null,
   };
 }
 
@@ -229,11 +236,18 @@ export function buildSlimContext(run, workDir, outputFile) {
       });
     }
   }
-  return {
+  const ctx = {
     portal: { owner: run.portal_owner, repo: run.portal_repo, work_dir: workDir, base_branch: run.portal_base_branch },
     fixes: [...byUrl.values()],
     output_file: outputFile,
   };
+  // sniff 模式:agent 拿不到 problems(分析跳过),只有 urls + 原 issue body。
+  // mode 字段 + issue_body 给 agent 一个明确的入口走"自己嗅探"分支(读描述、决定维度)。
+  if (run.sniff_mode) {
+    ctx.mode = 'sniff';
+    ctx.issue_body = run.issue_body || '';
+  }
+  return ctx;
 }
 
 export async function runCritic(run, workDir, ctxDir, agentOutput, verify) {

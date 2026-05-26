@@ -1,7 +1,7 @@
 name: "[2·主链路] GEO Fix (官网 GEO)"
 # 前缀 [2·主链路] 见 ADR-0023:工作流命名分层,字母排序下在 Actions 左栏聚类。
 # GEO 修复跟 Portal Self-Service 是平行主链路,都由 mirror 派发或评论触发。
-run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner || 'all' }}/${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo || '*' }} ← ${{ github.event.client_payload.source || github.event_name }}"
+run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner || github.event.issue.number }}/${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo || '?' }} ← ${{ github.event.client_payload.source || github.event_name }}"
 
 # 触发(详见 ADR-0025):
 #   - repository_dispatch(geo-fix-requested):**主路径**
@@ -12,17 +12,14 @@ run-name: "GEO ${{ github.event.client_payload.atomgit_owner || github.event.inp
 #       / `/retry-test` / `/retry-pr`:GH-side fallback + per-stage 重试。
 #       仅当 issue 带 kind:geo label 时跑;从 mirror 协调 issue body 反解
 #       <!-- mirror-of: <owner>/<repo>#<N> --> marker 拿到 atomgit ref。
-#   - workflow_dispatch:手动触发,需要显式传 atomgit_owner/repo;不传 owner/repo 即
-#       走 all-portals 兜底(等价于以前的 cron 全量扫,需要时手动跑一次即可)。
+#   - workflow_dispatch:手动触发,必须显式传 atomgit_owner/repo/issue。
+#       (legacy 全量 / portal-all 模式已下线 — 没 cron、跟单 issue 状态机不兼容,
+#       要批量扫请直接在 atomgit 上挨条 /accept-geo。)
 #
-# 流程(single 模式,ADR-0025 5 stage 状态机,跟 self-service.yml 同构):
+# 流程(ADR-0025 5 stage 状态机,跟 self-service.yml 同构):
 #   parse → implement → built → tested → push-pr,每个 stage 独立 step + retry 命令,
 #   状态在 $HOME/portal-workflow-data/geo-work/<community>-<issue>/state.json 持久化,
 #   `/retry-<X>` 通过 Parse + Decide step 算出 should_run_stage_N 跳过已完成的 stage。
-#
-# portal-all / all-portals 模式(workflow_dispatch 不指定 issue)走老的 monolithic
-# "Scan + fix each portal" 循环,调 execute-fix-runs.js 一把梭(没有 GH 协调 issue,
-# 没有 per-stage retry 概念,本来就跟单 issue 状态机不兼容)。
 on:
   repository_dispatch:
     types: [geo-fix-requested]
@@ -31,34 +28,28 @@ on:
   workflow_dispatch:
     inputs:
       atomgit_owner:
-        description: 'AtomGit owner (单 portal 模式必填)'
-        required: false
-        default: ''
+        description: 'AtomGit owner(必填)'
+        required: true
       atomgit_repo:
-        description: 'AtomGit repo'
-        required: false
-        default: ''
+        description: 'AtomGit repo(必填)'
+        required: true
       atomgit_issue:
-        description: 'AtomGit issue 编号(只跑单条;留空跑该 portal 全部 [GEO])'
-        required: false
-        default: ''
-      dry_run:
-        description: 'Dry run(仅 scan 不执行 fix)'
-        required: false
-        default: 'false'
+        description: 'AtomGit issue 编号(必填)'
+        required: true
 
 concurrency:
   # 同一 atomgit 仓的 GEO 修复串行,避免并发 push 同分支冲突。
-  # repository_dispatch / issue_comment 走 atomgit_owner+repo;workflow_dispatch 跑全部走固定 group。
+  # repository_dispatch / workflow_dispatch 直接取 atomgit_owner/repo;
+  # issue_comment 时这俩字段没有,fallback 到 GH issue 号(已足够区分并发的 retry)。
   group: >
     geo-fix-${{
       github.event.client_payload.atomgit_owner ||
       github.event.inputs.atomgit_owner ||
-      'all'
+      github.event.issue.number
     }}-${{
       github.event.client_payload.atomgit_repo ||
       github.event.inputs.atomgit_repo ||
-      'all'
+      'comment'
     }}
   cancel-in-progress: false
 
@@ -154,32 +145,24 @@ jobs:
               ISSUE=$(echo "$MARKER" | sed -E 's/<!-- mirror-of: [^/]+\/[^#]+#([0-9]+) -->/\1/')
               GH_MIRROR="$GH_ISSUE" ;;
             workflow_dispatch)
-              # owner/repo/issue 留空 → 下游走 portal registry 全量循环(all-portals 模式)
-              # 此路径没有 GH 协调 issue,GH_MIRROR 保持空 → 下游 stage-comment / progress-board 自动 no-op
+              # owner/repo/issue 全部 required;手动模式没有 GH 协调 issue,GH_MIRROR 留空 →
+              # 下游 stage-comment / progress-board 自动 no-op(本地 debug 友好)
               OWNER="$IN_OWNER"; REPO="$IN_REPO"; ISSUE="$IN_ISSUE" ;;
           esac
+          if [ -z "$OWNER" ] || [ -z "$REPO" ] || [ -z "$ISSUE" ]; then
+            echo "::error::owner/repo/issue 必填,got owner=$OWNER repo=$REPO issue=$ISSUE"; exit 1
+          fi
           echo "owner=$OWNER" >> $GITHUB_OUTPUT
           echo "repo=$REPO" >> $GITHUB_OUTPUT
           echo "issue=$ISSUE" >> $GITHUB_OUTPUT
           echo "gh_mirror=$GH_MIRROR" >> $GITHUB_OUTPUT
-          # 单 issue 模式:owner+repo+issue 都有 → 走 single-issue 5 stage 路径
-          # 单 portal 全量:owner+repo 有,issue 空 → legacy monolithic 跑该 portal 所有 [GEO]
-          # 全 portal 全量:owner 空 → legacy monolithic 循环 portal-registry
-          if [ -n "$OWNER" ] && [ -n "$REPO" ] && [ -n "$ISSUE" ]; then
-            MODE=single
-          elif [ -n "$OWNER" ] && [ -n "$REPO" ]; then
-            MODE=portal-all
-          else
-            MODE=all-portals
-          fi
-          echo "mode=$MODE" >> $GITHUB_OUTPUT
-          echo "[resolve] event=$EVENT_NAME mode=$MODE owner=$OWNER repo=$REPO issue=$ISSUE gh_mirror=$GH_MIRROR"
+          echo "[resolve] event=$EVENT_NAME owner=$OWNER repo=$REPO issue=$ISSUE gh_mirror=$GH_MIRROR"
 
-      # Parse + Decide:仿 self-service.yml 同名 step。仅 single 模式有 per-stage 重试语义,
-      # legacy(portal-all / all-portals)走 workflow_dispatch 路径,没有命令解析,直接跑全循环。
+      # Parse + Decide:仿 self-service.yml 同名 step,从 issue_comment / dispatch 算出
+      # start_stage(/accept-geo → init,/retry-<X> → 对应 stage),后面 Decide 把它展开成
+      # 5 个布尔 should_run_stage_N 喂给每个 stage 的 if guard。
       - name: Parse command
         id: parse
-        if: steps.target.outputs.mode == 'single'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -222,7 +205,6 @@ jobs:
         # 后续每个 stage step 的 if: 直接读 steps.decide.outputs.should_run_stage_N。
         # 跟 self-service.yml 同样的模式,加 stage 只改这一处的 case + 增量 step。
         id: decide
-        if: steps.target.outputs.mode == 'single'
         shell: bash
         env:
           START: ${{ steps.parse.outputs.start_stage }}
@@ -254,34 +236,6 @@ jobs:
           mkdir -p "$RUN_DIR"
           echo "run_dir=$RUN_DIR" >> $GITHUB_OUTPUT
 
-      - name: Build target list (legacy modes)
-        # 只有 legacy(portal-all / all-portals)模式需要 portal 列表;single 模式直接读
-        # steps.target.outputs.owner/repo/issue,不走这一步。
-        id: targets
-        if: steps.target.outputs.mode != 'single'
-        shell: bash
-        env:
-          MODE: ${{ steps.target.outputs.mode }}
-          T_OWNER: ${{ steps.target.outputs.owner }}
-          T_REPO: ${{ steps.target.outputs.repo }}
-        run: |
-          set -euo pipefail
-          # all-portals 模式从 portal-registry 拉出每个 portal 的 atomgit ref
-          # (CWD 是 packages/geo-fix,workspace symlink 让 import('portal-registry') 解到
-          # packages/shared/portal-registry/)
-          if [ "$MODE" = "all-portals" ]; then
-            node -e "
-              import('portal-registry').then(m => {
-                const list = m.loadPortals().map(p => ({owner:p.atomgit.owner, repo:p.atomgit.repo, alias:p.alias}));
-                console.log(JSON.stringify(list));
-              });
-            " > "${{ steps.prepare.outputs.run_dir }}/portals.json"
-          else
-            printf '[{"owner":"%s","repo":"%s","alias":""}]\n' "$T_OWNER" "$T_REPO" > "${{ steps.prepare.outputs.run_dir }}/portals.json"
-          fi
-          echo "--- target portals ---"
-          cat "${{ steps.prepare.outputs.run_dir }}/portals.json"
-
       - name: Set run URL
         id: runurl
         shell: bash
@@ -289,9 +243,9 @@ jobs:
           echo "url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> $GITHUB_OUTPUT
 
       # 进度板:仿 self-service,在 GH 协调 mirror issue 上贴一条可持续 update 的 5 步进度评论
-      # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(legacy 模式天然跳过)。
+      # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(workflow_dispatch
+      # 不传 GH 协调 issue 时天然跳过)。
       - name: Init geo progress board
-        if: github.event.inputs.dry_run != 'true' && steps.target.outputs.mode == 'single'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -303,13 +257,13 @@ jobs:
             --command="${{ steps.parse.outputs.command }}"
 
       # ──────────────────────────────────────────────────────────────────────────
-      # Single-mode 5 stage 状态机(ADR-0025)。每 stage 三段:🔄 开始 / 跑 / ✅ 完成。
+      # 5 stage 状态机(ADR-0025)。每 stage 三段:🔄 开始 / 跑 / ✅ 完成。
       # 所有 stage step 共享 env:GEO_ATOMGIT_* / GH_MIRROR_ISSUE / 进度板 helper 读环境。
       # 失败兜底由最后的 "Comment failure summary" step 处理(读各 stage 的 outcome)。
       # ──────────────────────────────────────────────────────────────────────────
 
       - name: '[1/5] 🔄 解析 GEO 问题 — 开始'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_1 == 'true'
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
@@ -317,11 +271,11 @@ jobs:
           node scripts/lib/geo-progress-board.js mark --stage=1 --state=in_progress
           if [ -n "$GH_MIRROR_ISSUE" ]; then
             gh issue comment "$GH_MIRROR_ISSUE" --repo "$GITHUB_REPOSITORY" --body \
-              $'🔄 **[1/5] 解析 GEO 问题** 进行中…\n\n- agent: `parse`(scan + build-fix-tasks)\n- 实时日志: '"${{ steps.runurl.outputs.url }}" || true
+              $'🔄 **[1/5] 解析 GEO 问题** 进行中…\n\n- agent: `parse`\n- 实时日志: '"${{ steps.runurl.outputs.url }}" || true
           fi
       - name: 'Stage 1: parse'
         id: stage1
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_1 == 'true'
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         env:
           GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
@@ -330,14 +284,14 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/stages/01-parse.js
       - name: '[1/5] ✅ 解析 GEO 问题 — 完成'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_1 == 'true'
+        if: steps.decide.outputs.should_run_stage_1 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=1 --state=done
 
       - name: '[2/5] 🔄 代码开发 + 评审 — 开始'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_2 == 'true'
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
@@ -349,7 +303,7 @@ jobs:
           fi
       - name: 'Stage 2: implement (geo-developer + geo-code-reviewer)'
         id: stage2
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_2 == 'true'
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         env:
           GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
@@ -358,14 +312,14 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/stages/02-implement.js
       - name: '[2/5] ✅ 代码开发 + 评审 — 完成'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_2 == 'true'
+        if: steps.decide.outputs.should_run_stage_2 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=2 --state=done
 
       - name: '[3/5] 🔄 Build — 开始'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_3 == 'true'
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
@@ -377,7 +331,7 @@ jobs:
           fi
       - name: 'Stage 3: built'
         id: stage3
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_3 == 'true'
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         env:
           GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
@@ -386,14 +340,14 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/stages/03-build.js
       - name: '[3/5] ✅ Build — 完成'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_3 == 'true'
+        if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=3 --state=done
 
       - name: '[4/5] 🔄 SEO 静态校验 — 开始'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_4 == 'true'
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
@@ -405,7 +359,7 @@ jobs:
           fi
       - name: 'Stage 4: tested (SEO 静态校验)'
         id: stage4
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_4 == 'true'
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         env:
           GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
@@ -414,14 +368,14 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/stages/04-test.js
       - name: '[4/5] ✅ SEO 静态校验 — 完成'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_4 == 'true'
+        if: steps.decide.outputs.should_run_stage_4 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=4 --state=done
 
       - name: '[5/5] 🔄 提 PR — 开始'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_5 == 'true'
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
@@ -433,7 +387,7 @@ jobs:
           fi
       - name: 'Stage 5: push-pr'
         id: stage5
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_5 == 'true'
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         env:
           GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
@@ -442,115 +396,17 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/stages/05-push-pr.js
       - name: '[5/5] ✅ 提 PR — 完成'
-        if: steps.target.outputs.mode == 'single' && steps.decide.outputs.should_run_stage_5 == 'true'
+        if: steps.decide.outputs.should_run_stage_5 == 'true'
         shell: bash
         env:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=5 --state=done
 
-      # ──────────────────────────────────────────────────────────────────────────
-      # Legacy 路径:portal-all / all-portals 模式(workflow_dispatch 不传 issue)。
-      # 没有 GH 协调 issue、没有 per-stage retry,直接调老的 execute-fix-runs.js
-      # 一把梭。保留兜底,详见 ADR-0025 "execute-fix-runs.js 不删"。
-      # ──────────────────────────────────────────────────────────────────────────
-
-      - name: Scan + fix each portal (legacy modes)
-        if: steps.target.outputs.mode != 'single' && github.event.inputs.dry_run != 'true'
-        shell: bash
-        env:
-          RUN_DIR: ${{ steps.prepare.outputs.run_dir }}
-          MODE: ${{ steps.target.outputs.mode }}
-          ONLY_ISSUE: ${{ steps.target.outputs.issue }}
-          # legacy 路径没有 GH 协调 issue,所有下游 GH 评论 helper(comment-geo-stage.js /
-          # geo-progress-board.js)自动 no-op,不需要 if guard
-          GH_MIRROR: ${{ steps.target.outputs.gh_mirror }}
-        run: |
-          set -euo pipefail
-          export GH_MIRROR_ISSUE="$GH_MIRROR"
-          TOTAL_PROCESSED=0
-          TOTAL_FAILED=0
-          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
-          jq -c '.[]' "$RUN_DIR/portals.json" | while read PORTAL; do
-            OWNER=$(echo "$PORTAL" | jq -r '.owner')
-            REPO=$(echo "$PORTAL" | jq -r '.repo')
-            ALIAS=$(echo "$PORTAL" | jq -r '.alias // empty')
-            SAFE_KEY=$(echo "${OWNER}_${REPO}" | tr '/' '_')
-            ISSUES_FILE="$RUN_DIR/issues-$SAFE_KEY.json"
-
-            echo ""
-            echo "================================================"
-            echo "[geo-fix-legacy] scanning $OWNER/$REPO (alias=$ALIAS mode=$MODE)"
-            echo "================================================"
-
-            node scripts/scan-geo-issues.js \
-              --owner="$OWNER" \
-              --repo="$REPO" \
-              > "$ISSUES_FILE"
-
-            ISSUE_COUNT=$(jq '.issues | length' "$ISSUES_FILE")
-            COMMUNITY=$(jq -r '.community' "$ISSUES_FILE")
-            echo "[geo-fix-legacy] $OWNER/$REPO → $ISSUE_COUNT issue 待处理(community=$COMMUNITY)"
-
-            if [ "$ISSUE_COUNT" -eq 0 ]; then continue; fi
-
-            jq -c '.issues[]' "$ISSUES_FILE" | while read ISSUE; do
-              NUM=$(echo "$ISSUE" | jq -r '.number')
-              TITLE=$(echo "$ISSUE" | jq -r '.title')
-
-              echo "$ISSUE" | jq -c --arg c "$COMMUNITY" '. + {community: $c}' \
-                > "$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json"
-
-              TASKS_FILE="$RUN_DIR/tasks-${SAFE_KEY}-${NUM}.json"
-              RESULT_FILE="$RUN_DIR/result-${SAFE_KEY}-${NUM}.json"
-
-              if ! node scripts/build-fix-tasks.js \
-                   --input="$RUN_DIR/issue-${SAFE_KEY}-${NUM}.json" \
-                   > "$TASKS_FILE"; then
-                echo "::warning::[geo-fix-legacy] $OWNER/$REPO#$NUM build-fix-tasks 失败"
-                TOTAL_FAILED=$((TOTAL_FAILED + 1))
-                continue
-              fi
-
-              if ! node scripts/execute-fix-runs.js --input="$TASKS_FILE" > "$RESULT_FILE"; then
-                echo "::warning::[geo-fix-legacy] $OWNER/$REPO#$NUM execute-fix-runs 失败"
-                TOTAL_FAILED=$((TOTAL_FAILED + 1))
-                continue
-              fi
-
-              if ! node scripts/comment-geo-result.js \
-                   --input="$RESULT_FILE" --owner="$OWNER" --repo="$REPO"; then
-                echo "::warning::[geo-fix-legacy] $OWNER/$REPO#$NUM comment-geo-result 失败"
-                TOTAL_FAILED=$((TOTAL_FAILED + 1))
-                continue
-              fi
-
-              echo "[geo-fix-legacy] <<< $OWNER/$REPO#$NUM done"
-              TOTAL_PROCESSED=$((TOTAL_PROCESSED + 1))
-            done
-          done
-
-          echo ""
-          echo "=== geo-fix-legacy summary: processed=$TOTAL_PROCESSED failed=$TOTAL_FAILED ==="
-
-      - name: Dry run summary
-        if: github.event.inputs.dry_run == 'true' && steps.target.outputs.mode != 'single'
-        shell: bash
-        env:
-          RUN_DIR: ${{ steps.prepare.outputs.run_dir }}
-        run: |
-          set -euo pipefail
-          jq -c '.[]' "$RUN_DIR/portals.json" | while read PORTAL; do
-            OWNER=$(echo "$PORTAL" | jq -r '.owner')
-            REPO=$(echo "$PORTAL" | jq -r '.repo')
-            echo "=== Dry run $OWNER/$REPO ==="
-            node scripts/scan-geo-issues.js --owner="$OWNER" --repo="$REPO" | jq '.'
-          done
-
       - name: Comment failure summary
         # 任一前序 step 抛出 → 在 GH 协调 issue 上叠加 `failed` label(不带 stage: 前缀,
         # 跟 self-service.yml#L439 完全一致;保留原 stage:* label 以便看在哪一步炸的)+
-        # 发失败评论 + 进度板对应步标 ❌。只在有 GH mirror 时跑(legacy 全量模式没 mirror 可评)。
+        # 发失败评论 + 进度板对应步标 ❌。只在有 GH mirror 时跑(workflow_dispatch 不传
+        # GH 协调 issue 时也是这里 if 守住,不评)。
         # 仿 self-service.yml#L389:第一个 outcome=failure 的 stage → (人读阶段名, retry 命令)。
         # `mark --stage=current` 读 board.json 的 current 字段反解最后 in_progress 的步;
         # board / current 缺失 → helper 自身 no-op,不会再二次失败。
@@ -572,8 +428,8 @@ jobs:
           set -euo pipefail
           RUN_URL="${{ steps.runurl.outputs.url }}"
 
-          # Stage 1 (parse) 失败:没有专属 retry 命令,只能 /accept-geo 重头 — 因为
-          # parse 是 scan + build-fix-tasks 合并,跳过它后续 stage 拿不到 tasks
+          # Stage 1 (parse) 失败:没有专属 retry 命令,只能 /accept-geo 重头 — parse
+          # 拿不到 tasks.json,后续 stage 没有输入
           if   [ "$OUTCOME_STAGE1" = "failure" ]; then STAGE_LABEL='[1/5] 解析 GEO 问题';      RETRY='/accept-geo'   ; AGENT='parse'
           elif [ "$OUTCOME_STAGE2" = "failure" ]; then STAGE_LABEL='[2/5] 代码开发 + 评审';      RETRY='/retry-develop'; AGENT='geo-developer + geo-code-reviewer'
           elif [ "$OUTCOME_STAGE3" = "failure" ]; then STAGE_LABEL='[3/5] Build';            RETRY='/retry-build'  ; AGENT='portal-build'
@@ -599,8 +455,9 @@ jobs:
         # 把 GEO 流水线失败也透出给 atomgit 提交者,跟 self-service.yml 的同名 step 对称。
         # GH 协调仓是私仓,atomgit 用户没权限看,没这个 hook 时 atomgit 那头会停留在最初的
         # "已接纳本 issue" 直到永久。GEO_ATOMGIT_OWNER/REPO/ISSUE 来自 steps.target.outputs,
-        # legacy 全量模式 / 手工 GH issue 没有 atomgit 上游 → 脚本自身 no-op。回评失败不阻塞。
-        if: failure() && steps.target.outputs.mode == 'single'
+        # owner/repo/issue 必填(workflow_dispatch / dispatch / issue_comment 都能反解);
+        # 真有缺失则脚本自身 no-op。回评失败不阻塞。
+        if: failure()
         continue-on-error: true
         shell: bash
         env:

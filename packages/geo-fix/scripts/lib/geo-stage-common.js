@@ -18,7 +18,7 @@
 //   portal           = findByAtomgit(owner, repo) || defaultPortal()  (portal-registry)
 //   community        = inferCommunityFromRepoName(owner, repo)        (community-map)
 //   communityConfig  = COMMUNITY_MAP[community]   (site_hosts / sitemap_url 等 geo 专属)
-//   branchName       = `geo/fix-${community.toLowerCase()}-${issue}`  (跟 execute-fix-runs.js 一致)
+//   branchName       = `geo/fix-${community.toLowerCase()}-${issue}`
 import { findByAtomgit, defaultPortal } from 'portal-registry';
 import { COMMUNITY_MAP, inferCommunityFromRepoName } from './community-map.js';
 
@@ -40,7 +40,7 @@ export function parseEnv() {
   // portal-registry 优先,defaultPortal 兜底(允许测试 portal 不在 registry)
   const portal = findByAtomgit({ owner: portalOwner, repo: portalRepo }) || defaultPortal();
 
-  // community 反查:scan-geo-issues.js / build-fix-tasks.js 用同一套 community-map
+  // community 反查:build-fix-tasks.js / 01-parse.js 共用同一套 community-map
   const community =
     inferCommunityFromRepoName(portalOwner, portalRepo) ||
     process.env.GEO_COMMUNITY ||

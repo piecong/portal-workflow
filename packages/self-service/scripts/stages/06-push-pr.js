@@ -144,7 +144,7 @@ const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultB
 if (!committed) {
   logStage('push-pr', '无新改动可 commit,跳过 push');
 }
-// 单 token 模型(ADR-0020,参考 geo-fix/scripts/execute-fix-runs.js):
+// 单 token 模型(ADR-0020,参考 geo-fix/scripts/lib/geo-runner.js):
 // 全程用 ATOMGIT_TOKEN,push 到不存在的远端分支时 atomgit 自动建分支(refspec
 // `HEAD:refs/heads/<branch>`),不需要 ensureRemoteBranch 预创建。
 // 真正决定 push 能否成功的不是 token 权限(只要账号有该仓 push 权限),而是

@@ -1074,7 +1074,7 @@
     - **self-service**:6 stage 状态机([config/stages.yml](../packages/self-service/config/stages.yml))
       requirement → design → implement → tested → built → push-pr,每 stage 独立脚本
       + state.json 持久化 + `/retry-<stage>` 精细化重试 + `stage:*` label 标识
-    - **geo-fix**:**单 job monolithic**,[execute-fix-runs.js](../packages/geo-fix/scripts/execute-fix-runs.js)
+    - **geo-fix**:**单 job monolithic**,`execute-fix-runs.js`(后于 ADR-0027 删除)
       一个文件里黑盒跑"clone → opencode → verify → critic → PR" 7 phase,失败兜底
       回到第 1 步重跑(已写好的代码改动 + 已构建的 dist 全丢)
   - 实际暴露的问题:
@@ -1164,9 +1164,10 @@
     `comment-geo-result.js`(剥离 atomgit 回评段)、`.github/workflows/geo-fix.yml`
     (整体重写:Parse + Decide 双 step + 5 stage step + retry 命令扩展 +
     AGENT_FILE/CRITIC_AGENT_FILE 路径同步改)
-  - **保留**(不在本次删除范围):`execute-fix-runs.js`(dry-run / 兜底路径仍在用)、
-    `comment-geo-result.js`(同上,仅剥离 atomgit 回评段)— 5 stage 主链路稳定 1-2 轮
-    生产后再决定删
+  - **~~保留~~**(原计划:`execute-fix-runs.js` / `comment-geo-result.js` 留作 dry-run
+    / 兜底)→ 已删,见 ADR-0027(scan-geo-issues.js / execute-fix-runs.js /
+    comment-geo-result.js 一并清理 + geo-fix.yml legacy mode 拆除 + 01-parse 内联
+    `getIssue` + sniff fallback)
   - **新增 portal 的影响**:0 改动 — portal-registry + communities.yml 改动同 ADR-0025,
     不需要碰 stage 脚本 / agent prompt
   - **观测信号**:GH 协调 issue 上的 `stage:*` label 是单一权威(实施时已反转命名空间,
@@ -1176,9 +1177,79 @@
     定位在哪炸,跟 self-service.yml 完全一致)。进度板评论是辅助可观测信号,不参与决策
 - 不在范围:
   - critic 改 reviewLoop ≤3 轮(geo 当前单轮 verdict,作为 followup)
-  - 删除 `execute-fix-runs.js` / `comment-geo-result.js`(本次保留兜底,5 stage 稳定后
-    下一轮)
+  - ~~删除 `execute-fix-runs.js` / `comment-geo-result.js`(本次保留兜底,5 stage 稳定后
+    下一轮)~~ → 已删,见 ADR-0027
   - GEO 链路接 poll-portal-status / 自动 close issue(GEO 当前未启用,借 self-service
     的 `poll-pr-status` 兜底)
   - self-service 加 `/retry-build`(self-service 的 build smoke 是 best-effort,无需 retry)
 
+## ADR-0027: geo-fix 收尾清理 — 删 monolithic + legacy mode,parse 内联 + sniff fallback
+
+- 日期: 2026-05-26
+- 状态: 已采纳
+- 关联: 删除 `packages/geo-fix/scripts/{scan-geo-issues,execute-fix-runs,comment-geo-result}.js` /
+  `.github/workflows/geo-fix.yml`(拆 `portal-all` / `all-portals` 模式) /
+  `packages/geo-fix/scripts/stages/01-parse.js`(内联 `getIssue` + sniff fallback) /
+  `packages/geo-fix/AGENTS.md`(全量重写) /
+  `packages/geo-fix/package.json`(scripts 收敛);承接 ADR-0026 的"5 stage 主链路稳定后清理"
+- 上下文:
+  - ADR-0026 落地后 5 stage 主链路跑了几轮稳定,但仓里还留着 3 个"过渡兜底":
+    - `scan-geo-issues.js`(原 4h cron 全量扫,5 stage 不再用)
+    - `execute-fix-runs.js`(原 monolithic 7 phase 跑,5 stage 已抽到 lib/geo-runner.js)
+    - `comment-geo-result.js`(原 dry-run 用,5 stage 走 comment-geo-stage.js)
+    - workflow 里 `portal-all` / `all-portals` 两个 mode 分支(同样依赖 scan + execute-fix-runs)
+  - 同时 01-parse.js 还在 spawn `scan-geo-issues.js` 当子进程,绕了一圈才拿到 issue body
+  - 实际暴露的问题:
+    1. 死代码增加 reviewer 阅读负担(`grep execute-fix-runs` 仍有数十处注释 / doc 引用)
+    2. workflow `if: steps.target.outputs.mode == 'single'` 散布在 15 处 step guard,
+       维护时容易漏改
+    3. 非标准格式 issue(无 "涉及 question" 表格)走 scan 路径会直接 skip,变相要求上游
+       严格按模板;但 geo SEO 类 issue 大量是社区贡献者随手写的纯文本,sniff 能力缺失
+- 选项:
+  - A. 维持现状(全部留着兜底)— 缺点:技术债越攒越厚
+  - B. **本次全删 + 01-parse.js 内联 getIssue + sniff fallback**(标准格式走
+    `parseProblemIdsFromBody` 提 problem_ids;非标准 → mode='sniff' + 原 issue_body 同时
+    塞给 agent,filtered URLs 走 community.site_hosts 白名单)— 推荐
+  - C. 删 monolithic 但留 scan(scan 改成单 issue 模式给 01-parse 用)— 缺点:scan 的
+    全 portal 遍历能力没人用,精简成 single 模式也是绕一层
+- 决定: B
+- 关键设计点:
+  - **01-parse.js 双路径**:
+    - 标准路径:`parseProblemIdsFromBody(body)` → 拿 `[problemId, ...]` 数组 →
+      `buildFixTasksForIssue` → tasks.json(已有逻辑,保持)
+    - sniff 路径:正则抽 issue body 里所有 URL → 按 `community.site_hosts` 过滤
+      官方域 → 同时把过滤后的 URLs **+** 原始 issue_body 一并塞给 agent
+      (`buildSlimContext` 注 `mode: 'sniff'` + `issue_body` 字段;agent 自己判该修哪些 URL
+      的 TDK / schema)
+  - **mirror 层去重靠 needsRedispatch**:不再用 scan 的全量遍历去重,
+    `mirror-accepted-issues.js` 已有 `needsRedispatch` 在 GH label 层判 dedup,够用
+  - **workflow if guard 全量简化**:5 stage × 3 step 各自 `if:` 前的
+    `steps.target.outputs.mode == 'single' &&` 前缀全删(共 15 处);删 "Build target list (legacy modes)" /
+    "Scan + fix each portal (legacy modes)" / "Dry run summary" 三个 step;
+    `Init geo progress board` 和 `Comment failure to atomgit upstream` 的 mode guard
+    简化为无条件 / 仅 failure() 触发(helper 在 GH_MIRROR_ISSUE 空时自然 no-op)
+  - **AGENTS.md 全量重写**:原 doc 描述的是 4h cron + monolithic 流水线,跟现在的
+    repository_dispatch / issue_comment 触发 + 5 stage state machine 已完全不符 →
+    重写覆盖触发器矩阵 / per-stage retry / 标准 vs sniff 双路径 / 本地调试命令
+  - **community-map.js / communities.yml 的 consumer 注释收敛**:
+    旧注释列了 5 个 consumer(含 scan-geo-issues),改为当前实际 consumer
+    (build-fix-tasks / poll-portal-status / analyze-discoverability / url-normalize /
+    stages/01-parse 经 geo-stage-common)
+  - **self-service 内对 execute-fix-runs.js 的注释引用**:redirect 到
+    `lib/geo-runner.js`(保留跨包注解的意图,但指向真实存在的文件)
+- 后果:
+  - 删 3 个脚本 + 3 个 workflow step + 15 处 mode guard;reviewer 不再被 monolithic 历史
+    版本干扰
+  - `package.json` scripts 从 6 个收敛到 3 个(analyze / build-tasks / poll)
+  - 01-parse.js 从"spawn 子进程 + 解析 stdout"变成"直接 getIssue + 解析 body",
+    单次 GHA 节约 ~30s(无 child process 冷启动)
+  - sniff fallback 让非标准格式 issue 也能进 5 stage 链路,降低社区贡献者的门槛
+  - 历史 ADR(0024 / 0025 / 0026)里描述 scan / execute-fix-runs / comment-geo-result
+    的段落**保留不动**——它们记录的是"那个时间点的设计",删掉会丢失决策追溯能力。
+    本 ADR 是 update,而不是改写历史
+  - docs/design.md 的"辅助脚本表" / "目录树" / "本地调试 GEO 片段"同步更新到当前真实状态
+- 不在范围:
+  - 删 geo-daily-check(用户明确"先不删,我到时候再看")
+  - critic 改 reviewLoop ≤3 轮(继续作为 followup,ADR-0026 也是这么标的)
+  - sniff 路径的精确度评估(本次先上线;若 false-positive 多再加正则约束 / agent prompt 微调)
+  - portal-registry 加 geo 专属字段(已在 ADR-0025 分离到 communities.yml,本次零改动)

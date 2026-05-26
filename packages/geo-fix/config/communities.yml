@@ -10,8 +10,8 @@
 #                    匹配不到则 stderr warn + skip,不抛错(允许 portal-registry 增量
 #                    先于 geo 配置更新)。
 #   community_name   COMMUNITY_MAP 的 key,camelCase / PascalCase(跟历史保持兼容 —
-#                    SUPPORTED_COMMUNITIES 的元素值)。下游 scan-geo-issues /
-#                    inferCommunityFromUrl 都按这个 key 找配置。
+#                    SUPPORTED_COMMUNITIES 的元素值)。下游 build-fix-tasks /
+#                    inferCommunityFromUrl / stages/01-parse 都按这个 key 找配置。
 #   site_hosts       官网的所有等价域名(数组,严格匹配)。openEuler 双域名 (.org /
 #                    .openatom.cn) 是同一份代码 + 构建环境变量切换,sitemap 仅产一份,
 #                    matching/收录判断必须先归一才不漏。forum.* / discuss.* / news.*

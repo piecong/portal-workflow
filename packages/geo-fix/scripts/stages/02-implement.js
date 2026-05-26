@@ -6,7 +6,6 @@
 //   2) runOpencode(AGENT_FILE):geo-developer agent 自动改源码
 //   3) runCritic(CRITIC_AGENT_FILE):geo-code-reviewer 单轮 verdict — pass/warn/block
 //
-// 跟 execute-fix-runs.js phase 1+3+6 的等价拆分(中间的 baseline build 移到 stage 3 单独跑)。
 // critic 当前是**单轮**(plan:本次保持,不接 reviewLoop ≤3 轮 — 那是 followup)。
 //
 // 输入:state.parse_result → tasks.json,包含 portal/community/urls/problems 等

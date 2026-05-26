@@ -25,8 +25,8 @@
 
 社区贡献者直接到对应 portal 的 atomgit 仓提 issue,标题 + 正文写清楚要改什么 + 验收标准。
 
-geo-fix 链路要求标题以 `[GEO]` 开头 + 正文含 `## 涉及问题` 表格(详见
-[docs/design.md#geo-fix-链路5-stage](docs/design.md#geo-fix-链路5-stage))。
+geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
+[docs/design.md#geo-fix-链路5-stage](docs/design.md#geo-fix-链路5-stage));标题无前缀要求。
 
 ### 2. 维护者接纳
 

@@ -6,9 +6,6 @@
   "scripts": {
     "analyze": "node scripts/analyze-discoverability.js",
     "build-tasks": "node scripts/build-fix-tasks.js",
-    "comment-result": "node scripts/comment-geo-result.js",
-    "execute-fix": "node scripts/execute-fix-runs.js",
-    "scan": "node scripts/scan-geo-issues.js",
     "poll": "node scripts/poll-portal-status.js"
   },
   "keywords": ["geo", "seo", "automation"],

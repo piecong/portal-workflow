@@ -11,9 +11,9 @@
 //      geo 链路不处理该 portal)
 //
 // 历史:本文件原来是手写 JS 字典,owner/repo/branch 跟 portals.yml 双写易漂移。
-// monorepo 化后(ADR-0022)抽出 portal-registry 共享包,本文件改为适配层,API 表面不变,
-// 5 个 consumer(scan-geo-issues / build-fix-tasks / poll-portal-status /
-// analyze-discoverability / url-normalize)0 改动。
+// monorepo 化后(ADR-0022)抽出 portal-registry 共享包,本文件改为适配层,API 表面不变。
+// 当前 consumer:build-fix-tasks / poll-portal-status / analyze-discoverability /
+// url-normalize / stages/01-parse(经 geo-stage-common)。
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

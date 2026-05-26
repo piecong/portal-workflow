@@ -30,6 +30,30 @@
 }
 ```
 
+### Sniff 模式(`mode: "sniff"` + `issue_body`)
+
+非标准 issue(body 没填 `## 涉及问题` 表格)走兜底分支,上下文形如:
+
+```json
+{
+  "portal": {...},
+  "fixes": [{"url": "...", "issues": [{"question_id": null, "question_text": "(sniff: 见 issue_body)"}]}],
+  "mode": "sniff",
+  "issue_body": "<issue 原文 markdown>",
+  "output_file": "..."
+}
+```
+
+此时 `fixes[*].issues` 没有 `dimension/description` — 候选 URL 已被 site_hosts 过滤过,
+但**要改什么维度**得你自己读 `issue_body` 决定:
+
+1. 通读 `issue_body`(用户用自然语言描述的问题)
+2. 对每个候选 URL 走完整 Step 1(curl 抓现网),把现状跟 issue 描述对照
+3. 自己决定 dimension(schema / tdk / sitemap_inclusion / static_render)再走 Step 2..5
+4. 写不出确凿数据来源(issue 没具体说 + 现网也读不出依据)→ 归 ⏭/❌,不要瞎猜
+
+其余规则(白名单、最小改动、output.md 格式)跟标准模式一致。
+
 ## 工作步骤 — 每个 URL × dimension 严格走完 5 步
 
 ### Step 1: 摸清现网真页(强制)

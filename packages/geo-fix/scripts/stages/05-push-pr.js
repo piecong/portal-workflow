@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stage 5 / 5:提 PR
 //
-// 复用 geo-runner.js 的 pushAndPr(从 execute-fix-runs.js 抽出),完成:
+// 复用 geo-runner.js 的 pushAndPr,完成:
 //   1) git add -A + commit + force-push 到 geo/fix-<community>-<issue> 分支
 //   2) listPullRequests:存在 open PR → updatePullRequest;否则 createPullRequest
 //      createPullRequest 抛 PullRequestAlreadyExistsError → fallback 到 update(竞态保护)

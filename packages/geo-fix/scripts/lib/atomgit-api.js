@@ -59,6 +59,19 @@ function rejectOn4xx(res, label) {
   }
 }
 
+// 单条 issue:GET /api/v5/repos/{owner}/{repo}/issues/{number}
+// repo-scoped,与 create 的 owner-scoped 路径不同。retry 通用规则覆盖 5xx/网络。
+export async function getIssue({ owner, repo, issue_number }) {
+  return retry(
+    async () => {
+      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}`);
+      rejectOn4xx(res, 'getIssue');
+      return res.data;
+    },
+    { label: `getIssue(${owner}/${repo}#${issue_number})` }
+  );
+}
+
 // AtomGit Issue 接口是 owner-scoped:repo 字段在 body 里
 export async function createIssue({ owner, repo, title, body, labels }) {
   const payload = { repo, title, body };

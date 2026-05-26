@@ -1,6 +1,6 @@
 // opencode 调用统一封装
 //
-// 关键工程要点(对齐 geo-fix/scripts/execute-fix-runs.js 的 runOpencode):
+// 关键工程要点(对齐 geo-fix/scripts/lib/geo-runner.js 的 runOpencode):
 //
 //   1. 用 bash + 真实管道喂 prompt:`cat $promptFile | opencode run - ...`
 //      (不要用 node 的 child.stdin.write —— glm-5.1 后端在 node-pipe 形态下偶发不发送 EOF,

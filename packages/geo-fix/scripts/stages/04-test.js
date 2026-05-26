@@ -11,7 +11,7 @@
 // 失败语义:
 //   - verifyFixesInWorkDir 抛错 → exit 1,workflow 失败兜底接 /retry-test
 //   - summary.still_failing > 0 但 blocking=false(部分进展)→ 不失败,继续 push-pr,
-//     让 reviewer 在 PR body 的 verify 表里自己看(沿用 execute-fix-runs.js 现有行为)
+//     让 reviewer 在 PR body 的 verify 表里自己看
 //   - summary.blocking=true(零进展 + 全错)→ 当前**仍然继续**(geo 现有行为),
 //     不在本次重构范围(改成 block 是 followup,见 plan "不在范围")
 //

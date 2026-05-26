@@ -200,7 +200,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    USER[/"atomgit issue<br/>标题 [GEO](社区软约定)"/]
+    USER[/"atomgit issue<br/>body 含 ## 涉及问题 表格"/]
     ACCEPT[/"维护者评论 /accept-geo<br/>(mirror cron 30min 扫)"/]
     MIRROR["mirror-issues.yml<br/>dispatch type=geo-fix-requested"]
 
@@ -248,7 +248,7 @@ stage 同名 retry 命令跟 self-service 共享,workflow 按 `kind:geo` label �
 
 | 脚本 | Stage | 用途 |
 | --- | --- | --- |
-| `stages/01-parse.js` | parse | scan atomgit [GEO] issue → questions.json → tasks.json |
+| `stages/01-parse.js` | parse | scan atomgit open issue(候选门槛 body 含 `## 涉及问题` 表格)→ questions.json → tasks.json |
 | `stages/02-implement.js` | implement | clone portal + geo-developer 自动修复 + geo-code-reviewer 评审 |
 | `stages/03-build.js` | built | 调 `portal-build.buildPortal(workDir)` 自探 pm + build script + output dir |
 | `stages/04-test.js` | tested | 调 `verifyFixesInWorkDir(...)` 在 dist 上跑 SEO 静态校验 |
@@ -258,11 +258,10 @@ stage 同名 retry 命令跟 self-service 共享,workflow 按 `kind:geo` label �
 
 | 脚本 | 用途 |
 | --- | --- |
-| `scan-geo-issues.js` | 列 atomgit `[GEO]` open issue + 过滤已处理(被 01-parse 调用) |
-| `build-fix-tasks.js` | 从 issue 抽 problem_ids,查 questions.json,构建 tasks(被 01-parse 调用) |
+| `build-fix-tasks.js` | 从 issue 抽 problem_ids,查 questions.json,构建 tasks(标准链路,被 01-parse 调用) |
 | `comment-geo-stage.js` | GH 协调 issue 切 stage 标签 + 阶段评论 |
-| `comment-geo-result.js` | GH 协调 issue 终态评论(stage 化主链路不走;execute-fix-runs.js / dry-run 兜底用) |
-| `execute-fix-runs.js` | (legacy)旧 monolithic 修复脚本,5 stage 稳定后下一轮删 |
+| `comment-failure-to-upstream.js` | 失败时回评 atomgit 上游 issue,把 GH 失败透出给提交者 |
+| `analyze-discoverability.js` | 跑现网 URL 抓取 + 分析,build-fix-tasks 内部调 |
 | `poll-portal-status.js` | (暂未启用)轮询 portal PR 合并 + 关 issue,目前借 self-service 的 `poll-pr-status` 兜底 |
 
 ### state.json schema(geo-fix)
@@ -312,9 +311,9 @@ stage 同名 retry 命令跟 self-service 共享,workflow 按 `kind:geo` label �
 
 ### Issue 格式要求
 
-标题:必须以 `[GEO]` 开头(社区软约定,仅作扫窗过滤,不参与路由)。
+标题:无前缀要求(/accept-geo 命令本身就是路由权威,scan 不再按标题前缀过滤)。
 
-Body 必须包含 `## 涉及问题` 表格:
+Body 必须包含 `## 涉及问题` 表格(scan 的唯一候选门槛):
 
 ```markdown
 ## 涉及问题
@@ -467,10 +466,10 @@ portal-workflow/
 │       │   ├── lib/                          atomgit-api / community-map / geo-stage-common / geo-state / portal-build ...
 │       │   ├── stages/                       geo 5 stage 脚本(01-parse / 02-implement / 03-build / 04-test / 05-push-pr)
 │       │   ├── checks/                       SEO 静态校验(tdk / schema / sitemap / static-render / post-fix-verify)
-│       │   ├── scan-geo-issues.js            列 atomgit [GEO] open issue + 过滤已处理
-│       │   ├── build-fix-tasks.js            issue → fix-task 队列(含 questions.json)
-│       │   ├── execute-fix-runs.js           (legacy / dry-run 兜底)
-│       │   ├── comment-geo-result.js         GH mirror 结果评论 + stage 终态 label
+│       │   ├── build-fix-tasks.js            issue problem_ids → fix-task 队列(含 questions.json + analyze)
+│       │   ├── analyze-discoverability.js    现网 URL 抓取 + GEO 维度分析
+│       │   ├── comment-geo-stage.js          GH mirror 切 stage label + 阶段评论
+│       │   ├── comment-failure-to-upstream.js 失败回评 atomgit 上游 issue
 │       │   └── poll-portal-status.js         (暂未启用)
 │       ├── config/communities.yml            geo 专属(site_hosts / sitemap_url),按 alias 关联 portal-registry
 │       ├── config/stages.yml                 geo 5 stage enum,单一权威
@@ -563,14 +562,15 @@ GITHUB_REPOSITORY=gzbang/portal-workflow node scripts/poll-pr-status.js
 # === GEO 链路(packages/geo-fix/) ===
 cd ../geo-fix
 
-# scan 某 portal 的 [GEO] open issue(stdout JSON)
-node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal | jq .
+# 跑单 stage(env 必填 GEO_ATOMGIT_OWNER/REPO/ISSUE,后续 stage 读 state.json 续跑)
+GEO_ATOMGIT_OWNER=openeuler GEO_ATOMGIT_REPO=openEuler-portal GEO_ATOMGIT_ISSUE=123 \
+  node scripts/stages/01-parse.js
 
-# 单 issue dry-run(把 scan 结果 jq 到目标 issue 后串 build-fix-tasks)
-node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal \
-  | jq '.issues |= map(select(.number == 123))' \
-  | jq '.issues[0] + {community: .community}' \
-  | node scripts/build-fix-tasks.js
+# 单 issue dry-run build-fix-tasks(标准链路,需要预先构造 issue payload)
+echo '{
+  "portal": {"owner":"openeuler","repo":"openEuler-portal"},
+  "issues": [{"number":123,"problem_ids":["q_074"]}]
+}' | node scripts/build-fix-tasks.js
 ```
 
 ## 范围与限制
