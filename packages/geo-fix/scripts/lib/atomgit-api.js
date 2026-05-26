@@ -150,15 +150,25 @@ export class PullRequestAlreadyExistsError extends Error {
   }
 }
 
-export async function createPullRequest({ owner, repo, title, body, head, base }) {
+// close_related_issue: false —— AtomGit PR 资源里有这个字段(默认 true),控制"合并后
+// 是否自动关闭已关联的 issue"。本仓 poll-pr-status.yml 4h cron 独占关 issue 职责
+// (语义统一、可重试、可观测),不让 atomgit 抢。所有 createPullRequest 调用都显式传 false。
+//
+// issue: AtomGit PR 创建 body 里有专门的 `issue` 字段,填上游 issue 号后会把 PR 显式
+// 关联到该 issue(atomgit web 上"关联 Issue"区域显示),比靠 body 里 markdown 链接
+// 更可控。仅当上游 issue 号确实存在时传,否则忽略字段。
+export async function createPullRequest({ owner, repo, title, body, head, base, issue }) {
   return retry(
     async () => {
-      const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, {
+      const payload = {
         title,
         body,
         head,
         base,
-      });
+        close_related_issue: false,
+      };
+      if (issue !== undefined && issue !== null) payload.issue = issue;
+      const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
       if (res.status >= 300) {
         // 业务错:同源分支已有 open MR — 抛专用类型,上层走 update 流程
         const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
@@ -172,11 +182,15 @@ export async function createPullRequest({ owner, repo, title, body, head, base }
   );
 }
 
-export async function updatePullRequest({ owner, repo, number, title, body }) {
+export async function updatePullRequest({ owner, repo, number, title, body, issue }) {
   const payload = {};
   if (title !== undefined) payload.title = title;
   if (body !== undefined) payload.body = body;
+  if (issue !== undefined && issue !== null) payload.issue = issue;
   if (Object.keys(payload).length === 0) return null;
+  // 同 createPullRequest:update 也强制把"合并后关 issue"关掉,避免 atomgit
+  // 在 PATCH 时把字段重置回默认 true。
+  payload.close_related_issue = false;
   return retry(
     async () => {
       const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);

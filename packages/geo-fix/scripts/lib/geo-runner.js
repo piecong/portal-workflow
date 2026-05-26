@@ -423,6 +423,13 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     state: 'open',
   });
 
+  // atomgit createPR `issue` 字段:填上游 issue 号后,PR 页"关联 Issue" UI 区域会显式
+  // 挂上该 issue,比单靠 body 里 markdown 链接稳。仅在 run.geo_issue_number 是正整数
+  // 时传(防 0 / NaN 触发 4xx)。
+  const upstreamIssueNumber = Number.isInteger(run.geo_issue_number) && run.geo_issue_number > 0
+    ? run.geo_issue_number
+    : null;
+
   let pr, action;
   if (Array.isArray(existing) && existing.length > 0) {
     log(`  ♻️ PR existed (#${existing[0].number}), updating`);
@@ -432,6 +439,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
       number: existing[0].number,
       title: prTitle,
       body: prBody,
+      issue: upstreamIssueNumber,
     }) || existing[0];
     action = 'updated';
   } else {
@@ -444,6 +452,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
         body: prBody,
         head: run.branch_name,
         base: run.portal_base_branch,
+        issue: upstreamIssueNumber,
       });
       action = 'created';
     } catch (err) {
@@ -455,6 +464,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
           number: err.existingNumber,
           title: prTitle,
           body: prBody,
+          issue: upstreamIssueNumber,
         }) || { number: err.existingNumber };
         action = 'updated';
       } else {

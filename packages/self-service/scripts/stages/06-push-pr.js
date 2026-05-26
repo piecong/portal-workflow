@@ -165,22 +165,40 @@ const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 // PR title / body 都不能出现 "portal-workflow" 字样、不能链回协调 issue 的 GitHub URL —
 // portal-workflow 是私仓,AtomGit 这边的 reviewer 没权限点,暴露也无价值。
 // 段落之间用 <hr> 分隔以便 AtomGit web 上阅读时区块边界清晰。
+//
+// 关联 issue 用两条腿:
+//   1) atomgit createPR 的 `issue` 字段(本文件下方 createPullRequest 调用传过去) —
+//      触发 atomgit web "关联 Issue" 区域(UI 区块),最终用户看 PR 时一眼能看到关联;
+//      同时配 close_related_issue:false 防止合并自动关 issue(那是 poll-pr-status 4h cron 的活)
+//   2) body 里再放一条显式 markdown 链接 —— 给 reviewer 一个 fallback 可点跳转,
+//      也避免 atomgit "关联 Issue" UI 出 bug 时彻底失联
+// 都仅在 portalIssueNumber 是从 mirror marker 解出的真实上游号时才用,否则跳过。
 const prTitle = `${commitType}: ${cleanTitle}`;
+const portalIssueNumber =
+  process.env.PORTAL_ISSUE_NUMBER && /^\d+$/.test(process.env.PORTAL_ISSUE_NUMBER)
+    ? Number(env.portalIssueNumber)
+    : null;
+const portalIssueLine =
+  portalIssueNumber !== null
+    ? `**关联 issue**: [#${portalIssueNumber}](https://${env.portalHost}/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber})`
+    : null;
 const prBody = [
+  portalIssueLine,
+  portalIssueLine ? `` : null,
   `## 需求摘要`,
-  excerpt(requirements, 60),
+  sanitizeForUpstream(excerpt(requirements, 60)),
   ``,
   `<hr>`,
   ``,
   `## 设计概览`,
-  excerpt(design, 80),
+  sanitizeForUpstream(excerpt(design, 80)),
   ``,
   `<hr>`,
   ``,
   `## 自动化校验`,
   `- Build smoke: ${state.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
   `- 单元测试: ${testStatusLabel(testResults)}`,
-].join('\n');
+].filter((l) => l !== null).join('\n');
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
 
@@ -206,6 +224,7 @@ if (existingList.length > 0) {
     number: existingNumber,
     title: prTitle,
     body: prBody,
+    issue: portalIssueNumber,
   });
   // AtomGit PATCH /pulls/{N} 响应缺 number 字段(跟 list 不一致),强制用已知值覆盖
   pr = { ...(pr || existingList[0]), number: existingNumber };
@@ -218,6 +237,7 @@ if (existingList.length > 0) {
       body: prBody,
       head: branch,
       base: env.portalDefaultBranch,
+      issue: portalIssueNumber,
     });
   } catch (e) {
     if (e instanceof PullRequestAlreadyExistsError) {
@@ -228,6 +248,7 @@ if (existingList.length > 0) {
         number: e.existingNumber,
         title: prTitle,
         body: prBody,
+        issue: portalIssueNumber,
       });
       pr = { ...(pr || {}), number: e.existingNumber };
     } else {
@@ -351,6 +372,27 @@ function excerpt(md, lines) {
   }
   if (fenceOpen) head.push('```');
   return head.join('\n').replace(/(^|[^a-zA-Z0-9_])#(\d+)\b/g, '$1$2');
+}
+
+// 剥掉协调仓内部细节,避免暴露给 atomgit 上游 reviewer。
+// requirement-analyst agent 输出的 requirements.md 经常带 "**来源**: @github-actions[bot] 提的 issue NNN"
+// 这种行,issue 号是协调仓的 GH 号(已被 excerpt() 剥 # 但 actor 名仍在),
+// 对 atomgit reviewer 没意义,反而让人误以为协调流程外泄。
+// 规则:
+//   1) 整行剥:行内含 `@github-actions[bot]` 或 `github-actions[bot]` → 整行删除
+//   2) 整行剥:行匹配 `^\s*[-*]?\s*\*\*来源\*\*\s*[::]` → 整行删除("来源:" 段是协调侧概念,不外露)
+// 不动 markdown 其它结构,保持 fenced code 完整(此函数在 excerpt 之后跑,围栏闭合
+// 由 excerpt 自己保证)。
+function sanitizeForUpstream(text) {
+  if (!text) return text;
+  return text
+    .split('\n')
+    .filter((line) => {
+      if (/@?github-actions\[bot\]/i.test(line)) return false;
+      if (/^\s*[-*]?\s*\*\*\s*来源\s*\*\*\s*[::]/.test(line)) return false;
+      return true;
+    })
+    .join('\n');
 }
 
 function testStatusLabel(text) {
