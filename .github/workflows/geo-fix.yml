@@ -591,3 +591,20 @@ jobs:
             node scripts/comment-geo-stage.js || true
 
           node scripts/lib/geo-progress-board.js mark --stage=current --state=failed || true
+
+          # 透传给下一 step(回评 atomgit 上游)用 — 人话阶段名,如 "[2/5] 代码开发 + 评审"
+          echo "FAILED_STAGE_LABEL=${STAGE_LABEL}" >> "$GITHUB_ENV"
+
+      - name: Comment failure to atomgit upstream
+        # 把 GEO 流水线失败也透出给 atomgit 提交者,跟 self-service.yml 的同名 step 对称。
+        # GH 协调仓是私仓,atomgit 用户没权限看,没这个 hook 时 atomgit 那头会停留在最初的
+        # "已接纳本 issue" 直到永久。GEO_ATOMGIT_OWNER/REPO/ISSUE 来自 steps.target.outputs,
+        # legacy 全量模式 / 手工 GH issue 没有 atomgit 上游 → 脚本自身 no-op。回评失败不阻塞。
+        if: failure() && steps.target.outputs.mode == 'single'
+        continue-on-error: true
+        shell: bash
+        env:
+          GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
+          GEO_ATOMGIT_REPO: ${{ steps.target.outputs.repo }}
+          GEO_ATOMGIT_ISSUE: ${{ steps.target.outputs.issue }}
+        run: node scripts/comment-failure-to-upstream.js

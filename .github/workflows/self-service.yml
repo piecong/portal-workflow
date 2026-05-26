@@ -437,3 +437,18 @@ jobs:
           > 也可以 \`/retry\` 让流程自己决定从哪一步续跑(读 \`state.json\`)。"
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body "$BODY"
           gh issue edit $ISSUE_NUMBER --repo ${{ github.repository }} --add-label "failed" || true
+
+          # 透传给下一 step(回评 atomgit 上游)用 — 人话阶段名,如 "[4/6] 代码开发 + 评审"
+          echo "FAILED_STAGE_LABEL=${STAGE}" >> "$GITHUB_ENV"
+
+      - name: Comment failure to atomgit upstream
+        # 跟 06-push-pr.js / poll-pr-status.js 的 "PR 创建" / "PR 合并" 回评对称,把
+        # "流水线失败" 也透出给 atomgit 提交者。GH 协调仓是私仓,atomgit 用户没权限看,
+        # 没这个 hook 时 atomgit 那头会停留在最初的 "已接纳本 issue" 直到永久。
+        # PORTAL_OWNER / PORTAL_REPO_NAME / PORTAL_ISSUE_NUMBER 由 resolve-portal.js
+        # 写到 $GITHUB_ENV;mirror marker 缺失 / 非数字 → 脚本自身 no-op,不需要 if 守。
+        # 回评失败也不阻塞 workflow(continue-on-error)。
+        if: failure()
+        continue-on-error: true
+        shell: bash
+        run: node scripts/comment-failure-to-upstream.js
