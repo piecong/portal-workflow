@@ -592,5 +592,5 @@ node scripts/scan-geo-issues.js --owner=openeuler --repo=openEuler-portal \
 ## 参考
 
 - [架构决策历史(26 条 ADR)](decisions.md)
-- [根 README · 使用说明](../README.md)
+- [README · 使用说明](../README.md)
 - [TODO · followup 清单](../TODO.md)

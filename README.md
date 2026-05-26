@@ -1,6 +1,6 @@
-# portal-workflow
+# Portal Workflow
 
-openEuler 系**多社区官网** portal 仓的自动化运维协调仓。接 atomgit 上游 issue,自动跑
+开源社区官网的自动化运维协调仓。接 atomgit 上游 issue,自动跑
 **需求 → 设计 → 实现 → 自检 → 提 PR** 链路,合并后自动关 issue。
 
 集成两条独立的链路:
