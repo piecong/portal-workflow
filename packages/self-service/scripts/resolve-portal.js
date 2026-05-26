@@ -26,7 +26,7 @@
 //   3) 查 portal-registry (packages/shared/portal-registry/portals.yml) 拿整条 portal 配置
 //   4) 写 $GITHUB_OUTPUT + $GITHUB_ENV
 // fallback:marker 缺失 / 指向未注册 portal → defaultPortal()(yml 第一条),
-// log 提示,exit 0。让旧的手工 issue 仍能跑通(yml 第一条按约定是 openeuler)。
+// log 提示,exit 0。让旧的手工 issue 仍能跑通(yml 第一条按约定是 openEuler)。
 import { promises as fs } from 'node:fs';
 import { getIssue } from './lib/github-api.js';
 import { findByMirrorMarker, defaultPortal, parseMirrorMarker } from 'portal-registry';

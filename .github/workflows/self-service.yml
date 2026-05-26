@@ -121,7 +121,7 @@ jobs:
         # portal-registry,把 portal_owner / portal_repo / portal_default_branch /
         # portal_alias / portal_display_name / portal_website_url 同时写入
         # $GITHUB_OUTPUT(供 with: 引用) 和 $GITHUB_ENV(供 Node parseEnv 透传)。
-        # marker 缺失或指向未注册 portal 时 fallback 到 yml 第一条(openeuler)。
+        # marker 缺失或指向未注册 portal 时 fallback 到 yml 第一条(openEuler)。
         id: resolve
         shell: bash
         env:

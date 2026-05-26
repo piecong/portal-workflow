@@ -16,8 +16,8 @@
 
 | alias | display_name | atomgit 仓 | 官网 |
 | --- | --- | --- | --- |
-| `openeuler` | openEuler 社区官网 | [`openeuler/openEuler-portal`](https://atomgit.com/openeuler/openEuler-portal) | <https://www.openeuler.org/> |
-| `mindspore` | 昇思 MindSpore 社区官网 | [`mindspore/mindspore-portal`](https://atomgit.com/mindspore/mindspore-portal) | <https://www.mindspore.cn/> |
+| `openEuler` | openEuler 社区官网 | [`openeuler/openEuler-portal`](https://atomgit.com/openeuler/openEuler-portal) | <https://www.openeuler.org/> |
+| `MindSpore` | 昇思 MindSpore 社区官网 | [`mindspore/mindspore-portal`](https://atomgit.com/mindspore/mindspore-portal) | <https://www.mindspore.cn/> |
 
 ## 用法
 

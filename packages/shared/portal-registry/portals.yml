@@ -7,7 +7,10 @@
 # 规范化,不是 portal-workflow 该硬编码上游层级。详见 ADR-0018。
 #
 # 字段说明:
-#   alias          短名,小写 kebab,长期不变(改名等同新增 portal)
+#   alias          短名(用真实大小写品牌名,如 openEuler / MindSpore),长期不变
+#                  (改名等同新增 portal)。findByAlias 严格相等比较;同步:
+#                  packages/geo-fix/config/communities.yml 的 alias 必须一致,
+#                  否则 community-map 匹配失败,geo 链路停摆。
 #   display_name   PR 描述 / 评论文案用,可中文
 #   atomgit        在 AtomGit 上的三元组(owner / repo / default_branch)。
 #                  default_branch 注意各 portal 不一样(openEuler 是 master,
@@ -25,7 +28,7 @@
 #                  =进行中 路径不受此白名单限制 — 它们本身就是 maintainer 操作。
 #                  留空数组 → 完全禁用 /accept 评论路径(只剩 label 和状态)。
 portals:
-  - alias: openeuler
+  - alias: openEuler
     display_name: openEuler 社区官网
     atomgit:
       owner: openeuler
@@ -42,7 +45,7 @@ portals:
       - persimmonzzz
 
 
-  - alias: mindspore
+  - alias: MindSpore
     display_name: MindSpore 社区官网
     atomgit:
       owner: mindspore
@@ -56,7 +59,7 @@ portals:
       - gzbang
       - cctvcat
 
-  - alias: opengauss
+  - alias: openGauss
     display_name: openGauss 社区官网
     atomgit:
       owner: opengauss

@@ -18,7 +18,7 @@
 #                    等子站不在此列。
 #   sitemap_url      官网根 sitemap.xml,给 analyze-discoverability 拉来比对 URL。
 communities:
-  - alias: openeuler
+  - alias: openEuler
     community_name: openEuler
     site_hosts:
       - www.openeuler.org
@@ -27,7 +27,7 @@ communities:
       - openeuler.openatom.cn
     sitemap_url: https://www.openeuler.org/sitemap.xml
 
-  - alias: mindspore
+  - alias: MindSpore
     community_name: MindSpore
     site_hosts:
       - www.mindspore.cn

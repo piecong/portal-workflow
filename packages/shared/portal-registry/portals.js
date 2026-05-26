@@ -90,7 +90,7 @@ export function mirrorMarker({ owner, repo, number }) {
 }
 
 // fallback:yml 第一条。用于 marker 解析失败时兜底(老的人工 issue / 测试场景)。
-// 第一条按业务约定放 openeuler,但代码不依赖这点 — 哪条在第一位就是 default。
+// 第一条按业务约定放 openEuler,但代码不依赖这点 — 哪条在第一位就是 default。
 export function defaultPortal() {
   return loadPortals()[0];
 }
