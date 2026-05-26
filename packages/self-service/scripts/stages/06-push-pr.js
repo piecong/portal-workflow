@@ -132,10 +132,12 @@ const issue = await getIssue({
 //   - 之前只走 2/3,fix 缺陷会被默认归成 feat;从 stage 1 引入 change_type 后修掉
 const state = (await readState(env.issueNumber)) || {};
 const commitType = inferCommitType({ stat, issue, changeType: state.change_type });
-// mirror 出来的 GH issue title 是 `[mirror] <atomgit 原标题>`,但 commit / PR 推回 atomgit
-// 后,原始提交者看不懂 [mirror](那是 portal-workflow 协调侧的内部标记),要剥掉。
+// mirror 出来的 GH issue title 是 `[mirror][<atomgit-repo>] <原标题>`(老格式
+// `[mirror] <标题>` 仍兼容,正则两段 tag 都吃)。回推 atomgit 的 commit / PR 标题里这两段
+// 都得剥 —— 原始提交者看不懂 [mirror](协调侧内部标记)更看不懂 [openEuler-portal]
+// (他就在这个仓里,不需要再标一遍),留着只会污染对方仓的 PR 列表。
 // 非 mirror 路径(手工开的 GH issue)走原标题不变。
-const cleanTitle = issue.title.replace(/^\s*\[mirror\]\s*/i, '').trim();
+const cleanTitle = issue.title.replace(/^\s*\[mirror\](?:\[[^\]]+\])?\s*/i, '').trim();
 const commitMsg = `${commitType}: ${cleanTitle}`;
 
 const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultBranch: env.portalDefaultBranch });

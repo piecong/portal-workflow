@@ -255,7 +255,13 @@ async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acce
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
-  const title = `[mirror] ${atomgitIssue.title}`;
+  // 多 portal 时 GH 协调仓 issue 列表会混在一起,光看 `[mirror]` 区分不出来自哪个仓 ——
+  // 加上 atomgit.repo 前缀(`[mirror][openEuler-portal]`)一眼能分清。
+  // 用 atomgit.repo 而非 alias:同一社区将来可能纳管多个仓(主站 portal + 文档站 + 论坛
+  // portal 等),alias 是"社区"粒度区分不开,repo 是仓库粒度天然唯一。
+  // 06-push-pr.js 的 cleanTitle 正则同步认 `[mirror][<repo>]` 整段剥掉,
+  // 不污染回推 atomgit 的 PR / commit 标题。
+  const title = `[mirror][${portalRepo}] ${atomgitIssue.title}`;
   const body = buildMirrorBody({ portal, atomgitIssue });
 
   if (DRY_RUN) {
