@@ -3,7 +3,9 @@
 //
 // 输入: $HOME/portal-workflow-data/work/<issue>/requirements.md
 // 输出: $HOME/portal-workflow-data/work/<issue>/architecture-design.md + review-design-N.md
-// 评审循环最多 3 轮, PASSED 才进下一步, FAILED 抛错
+// 评审循环最多 2 轮 — 第 1 轮 NEEDS_ADJUSTMENT 后 architect 改一次,第 2 轮强制收口:
+// 要么 PASSED 要么 FAILED(显式重大问题),NEEDS_ADJUSTMENT 撞顶按 PASSED 处理。
+// 设计阶段不追求完美,真正把关由 stage 03 的 code-reviewer 负责。
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from '../lib/opencode-run.js';
@@ -114,7 +116,8 @@ const result = await reviewLoop({
   produce: produceDesign,
   reproduce: reproduceDesign,
   review: reviewDesign,
-  maxIter: 3,
+  maxIter: 2,
+  passOnMaxIterAdjust: true,
   onIteration,
   onPhaseStart,
 });

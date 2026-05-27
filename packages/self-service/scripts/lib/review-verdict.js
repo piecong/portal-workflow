@@ -19,10 +19,13 @@ export async function reviewLoop({
   reproduce,      // (reviewMd) => Promise<{ productPath, productMd }>
   review,         // (productMd, iteration) => Promise<{ reviewPath, reviewMd }>
   maxIter = 3,
+  passOnMaxIterAdjust = false,
+                  // true 时:NEEDS_ADJUSTMENT 撞顶视为 PASSED_MAX_ITER(通过)
+                  // false 时(默认):撞顶视为 FAILED_MAX_ITER(失败)
+                  // 设计评审场景适合 true — 第二轮如果只是次要问题,实现阶段还有 code-reviewer 把关
   onIteration,    // (i, {productMd, reviewMd, verdict}) => Promise<void>
   onPhaseStart,   // (phase, i) => Promise<void>  phase ∈ {'produce','review','reproduce'}
                   //   给调用方机会在每个耗时子阶段开始前发"进行中"评论
-                  //   (一次 review loop 最多 3 轮 × 2 phase = 6 次回调)
 }) {
   if (onPhaseStart) await onPhaseStart('produce', 1);
   let { productPath, productMd } = await produce();
@@ -39,7 +42,9 @@ export async function reviewLoop({
       return { passed: false, iterations: i, finalVerdict: verdict, productPath, reviewPath };
     }
     if (i === maxIter) {
-      // NEEDS_ADJUSTMENT 撞到上限 → 强制降级 FAILED
+      if (passOnMaxIterAdjust) {
+        return { passed: true, iterations: i, finalVerdict: 'PASSED_MAX_ITER', productPath, reviewPath };
+      }
       return { passed: false, iterations: i, finalVerdict: 'FAILED_MAX_ITER', productPath, reviewPath };
     }
     if (onPhaseStart) await onPhaseStart('reproduce', i + 1);

@@ -16,7 +16,7 @@
 
 - `requirements` — 需求文档(权威依据)
 - `design` — architect 输出的设计文档
-- `iteration` — 第几轮评审(1 / 2 / 3),3 轮没过会被强制 FAIL
+- `iteration` — 第几轮评审(1 / 2)。第 2 轮是最后一轮:NEEDS_ADJUSTMENT 会被自动放行(交给后续 code-reviewer 把关),所以只在真正阻塞的情况下给 FAILED
 
 ## 输出文件
 
@@ -59,7 +59,7 @@
 
 - **PASSED**: 0 个 🔴 问题,且所有需求验收点 ✅
 - **NEEDS_ADJUSTMENT**: 1~3 个 🔴 问题但可改;或有 ⚠ 验收点
-- **FAILED**: 4+ 个 🔴 问题,或需求被严重漏判,或第 3 轮还在 NEEDS_ADJUSTMENT
+- **FAILED**: 4+ 个 🔴 问题,或需求被严重漏判(只在**真正阻塞**实现时给,例如 §0 仓情完全错位、设计与需求严重不符)
 
 末尾 HTML 注释 `<!-- review-verdict: X -->` 的 `X` 必须是 PASSED / NEEDS_ADJUSTMENT / FAILED 之一,
 **所有其他文本都不要再带这种注释 marker**(避免脚本误抽)。
@@ -75,5 +75,6 @@
   - 新依赖是否真的必要
   - 设计文档 §0(仓情概览)有没有真实反映 portal 框架 / 业务代码位置 —— 如果空着或与
     实际仓不符,这是 🔴(developer 会按错位置改)
-- 第 3 轮(iteration=3) 仍有 🔴 → verdict 直接 FAILED,不再给 NEEDS_ADJUSTMENT 机会
+- 第 2 轮(iteration=2)是最后一轮:NEEDS_ADJUSTMENT 会被流水线自动放行,只在**真正阻塞**时给 FAILED
+- 不要在第 2 轮鸡蛋里挑骨头 — 真正的代码质量把关在 stage 03 的 code-reviewer,设计阶段过严浪费 5-15 分钟/轮
 - 不需要 `**Decision**: ` 段(评审不产生新的架构决策)
