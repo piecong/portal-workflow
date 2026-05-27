@@ -26,6 +26,7 @@ function client() {
 
 // 通用重试:网络错误 + 5xx + 429,指数退避
 // 业务异常(err.nonRetryable=true)直接抛,不再尝试
+// AtomGit 反人类:限流时 HTTP status=400,真实 429 藏在 body.error_code(见 rejectOn4xx)
 async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
   let lastErr;
   for (let i = 0; i < max; i++) {
@@ -38,13 +39,15 @@ async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
         throw err;
       }
       const status = err.response?.status;
-      const retryable = !status || status >= 500 || status === 429;
+      const is429 = status === 429 || err.atomgitErrorCode === 429;
+      const retryable = !status || status >= 500 || is429;
       if (!retryable || i === max - 1) {
-        log(`❌ ${label} failed (attempt ${i + 1}/${max}, status=${status || 'network'}): ${err.message}`);
+        log(`❌ ${label} failed (attempt ${i + 1}/${max}, status=${status || 'network'}${is429 ? ',429' : ''}): ${err.message}`);
         throw err;
       }
-      const delay = baseDelayMs * Math.pow(2, i);
-      log(`⚠ ${label} attempt ${i + 1}/${max} failed (${status || 'network'}), retry in ${delay}ms: ${err.message.slice(0, 120)}`);
+      // 429 用线性长退避(AtomGit 限额 50/min,要跨过 60s 窗口);其余走原指数退避
+      const delay = is429 ? 30000 * (i + 1) : baseDelayMs * Math.pow(2, i);
+      log(`⚠ ${label} attempt ${i + 1}/${max} failed (${status || 'network'}${is429 ? ',429' : ''}), retry in ${delay}ms: ${err.message.slice(0, 120)}`);
       await new Promise((r) => setTimeout(r, delay));
     }
   }
@@ -55,6 +58,10 @@ function rejectOn4xx(res, label) {
   if (res.status >= 300) {
     const e = new Error(`${label} failed: ${res.status} ${JSON.stringify(res.data).slice(0, 500)}`);
     e.response = res;
+    // AtomGit 限流编码塞在 body.error_code(HTTP 状态可能是 400),exposed 给 retry 判断
+    if (res.data && typeof res.data === 'object' && Number(res.data.error_code) === 429) {
+      e.atomgitErrorCode = 429;
+    }
     throw e;
   }
 }
