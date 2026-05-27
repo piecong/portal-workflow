@@ -10,6 +10,9 @@ importers:
 
   packages/geo-fix:
     dependencies:
+      atomgit-pr-reviews:
+        specifier: workspace:*
+        version: link:../shared/atomgit-pr-reviews
       axios:
         specifier: ^1.13.6
         version: 1.16.1
@@ -28,6 +31,9 @@ importers:
 
   packages/self-service:
     dependencies:
+      atomgit-pr-reviews:
+        specifier: workspace:*
+        version: link:../shared/atomgit-pr-reviews
       axios:
         specifier: ^1.7.7
         version: 1.16.1
@@ -40,6 +46,12 @@ importers:
       portal-registry:
         specifier: workspace:*
         version: link:../shared/portal-registry
+
+  packages/shared/atomgit-pr-reviews:
+    dependencies:
+      axios:
+        specifier: ^1.7.7
+        version: 1.16.1
 
   packages/shared/portal-registry:
     dependencies:
