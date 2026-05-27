@@ -14,6 +14,9 @@
 // 命令(精确单词匹配 — 把 body 内所有空白 / 换行 strip 掉后等值比较):
 //   /accept       → portal 路由 → dispatch mirror-accepted    → self-service.yml
 //   /accept-geo   → geo    路由 → dispatch geo-fix-requested  → geo-fix.yml
+//   /draft        → draft  路由 → dispatch draft-requested    → draft.yml
+//                   (不创建 GH mirror issue,不打 label;每次评论生成一份新版草案
+//                    回评 atomgit。/draft 可重复触发,版本号自增。)
 //
 // 本次去除的历史路径(详见 ADR-0024):
 //   - `auto-mirror` label 路径:当前 atomgit 仓还没拿到 label 创建权限(申请中)。
@@ -43,6 +46,7 @@ import {
   listOpenIssuesByLabel,
   dispatchEvent,
   addIssueComment as ghAddIssueComment,
+  addIssueLabels,
 } from './lib/github-api.js';
 import { loadPortals, parseMirrorMarker, mirrorMarker } from 'portal-registry';
 
@@ -61,9 +65,17 @@ const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 // `kind:*` label 留在 GH mirror 上是为了:
 //   1) 自愈重派路径(routeFromExisting)知道老 mirror 当时是哪条路由
 //   2) issue_comment 路径(/retry / /retry-geo)在 workflow if-guard 里防错路由
+//
+// 此外每个 GH mirror 还会带一个 `community:<portal.alias>` label(由 mirrorOne 注入),
+// 用于在 GH issue 列表里按社区筛选 / 维护者一眼分清来自哪个上游(不参与 workflow 路由
+// 判断 —— 路由信号在 mirror-of marker + kind:* label)。alias 用 portal-registry 里
+// 的品牌大小写(openEuler / MindSpore / openGauss),GH label 大小写敏感保留显示。
 const COMMAND_ROUTES = {
   '/accept':     { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted'   },
   '/accept-geo': { kind: 'geo',    label: 'kind:geo',    eventType: 'geo-fix-requested' },
+  // /draft 是辅助命令:不创建 GH mirror issue、不打 label、可重复触发。
+  // mirrorOne 流程整个跳过,只在 collectAccepted 主循环里走 dispatchDraft 分支。
+  '/draft':      { kind: 'draft',  label: null,          eventType: 'draft-requested'   },
 };
 
 // 评论 body → 精确单词匹配:strip 全部空白(空格 / tab / 换行 / CR)后等值比较。
@@ -120,6 +132,39 @@ function routeFromExisting(mirrorIssue) {
   return COMMAND_ROUTES['/accept'];
 }
 
+// /draft 命令路径:不创建 GH mirror issue,不打 label,只派发 draft-requested 事件
+// → draft.yml → draft-runner.js 拉评论 + 喂 draft-writer agent → 回评 atomgit。
+// 可重复触发 —— 不写去重标记;版本号自增由 draft-runner 扫现有 marker 算出。
+// 失败兜底:本函数失败 → caller 循环里捕获,下一轮 cron 重试;atomgit 上是否回提示
+// 由 draft-runner 失败路径自己负责(此函数只 dispatch,不直接动 atomgit)。
+async function dispatchDraft({ portal, atomgitIssue, comment }) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
+  const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
+
+  if (DRY_RUN) {
+    console.log(
+      `[mirror][${portal.alias}][DRY] would dispatch draft-requested for ${key} (comment id=${comment.id})`
+    );
+    return;
+  }
+
+  await dispatchEvent({
+    owner,
+    repo,
+    event_type: 'draft-requested',
+    client_payload: {
+      atomgit_owner: portalOwner,
+      atomgit_repo: portalRepo,
+      atomgit_issue_number: atomgitIssue.number,
+      atomgit_comment_id: comment.id,
+      portal_alias: portal.alias,
+      source: 'mirror',
+    },
+  });
+  console.log(`[mirror][${portal.alias}] ✓ dispatch(draft-requested) ← atomgit ${key} (comment id=${comment.id})`);
+}
+
 async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
   const route = routeFromExisting(mirrorIssue);
   if (DRY_RUN) {
@@ -163,12 +208,26 @@ async function loadExistingMirrorsAllPortals() {
   return map;
 }
 
-// 唯一接纳信号(ADR-0024):atomgit issue 上有匹配命令(/accept / /accept-geo)的评论,
-// 且评论人 atomgit_id 在 portal.accept_users 白名单里。白名单空 → 完全禁用本 portal
-// 的评论路径(避免任意访客触发主链路)。
+// `<!-- portal-draft v? -->` marker:draft-runner 写回的草案 marker;collectAccepted
+// 据此判断"最后一次 /draft 请求之后是否已经有响应",避免 cron 重复触发同一条 /draft。
+const DRAFT_MARKER_RE = /<!--\s*portal-draft\s+v(\d+)\s*-->/i;
+
+function commentTimeMs(c) {
+  return c && c.created_at ? new Date(c.created_at).getTime() : 0;
+}
+
+// 唯一接纳信号(ADR-0024 / 0028):atomgit issue 上有匹配命令的评论,且评论人在白名单。
+// 白名单空 → 完全禁用本 portal 的评论路径。
 //
-// 一条 issue 上多条匹配评论时,**第一条命中**胜出 — 路由方向以最早的明确意图为准。
-// 真要切换路由(portal ↔ geo),关闭现有 mirror 重接纳。
+// 一条 issue 上多条匹配评论的处理策略按命令分:
+//   - /accept / /accept-geo:**第一条命中**胜出 — 路由方向以最早的明确意图为准。
+//     真要切换路由(portal ↔ geo),关闭现有 mirror 重接纳。
+//   - /draft:取**最后一条** `/draft`,且只在该 `/draft` 之后**没有**新的
+//     `<!-- portal-draft v? -->` 响应评论时才触发。否则 cron 每 30 分钟都会重新派发
+//     一份同样的草案。
+//
+// 注:同一条 issue 上既有 /accept(-geo) 又有 /draft 时,两条命令可独立触发各自路径
+// (互不冲突 —— accept 走主链路单次,draft 可重复)。
 async function collectAccepted(portal) {
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
@@ -193,24 +252,63 @@ async function collectAccepted(portal) {
       console.error(`[mirror][${portal.alias}] 扫 atomgit #${i.number} 评论失败,跳过: ${e.message}`);
       continue;
     }
-    // 评论按时间顺序 — 第一条命中即停。user.login 大小写不敏感(atomgit 自身也不区分)。
-    let hit = null;
+
+    // accept 路径:首条命中胜出
+    let acceptHit = null;
+    // draft 路径:取最后一条白名单 /draft 评论
+    let lastDraft = null;
+    // 同时记最后一条 `<!-- portal-draft v? -->` 响应 —— 与 lastDraft 的 created_at 比较
+    let lastDraftResponse = null;
+
     for (const c of comments) {
+      // 响应 marker(不需要白名单 —— 只用做时间戳锚)
+      if (c && c.body && DRAFT_MARKER_RE.test(c.body)) {
+        if (!lastDraftResponse || commentTimeMs(c) > commentTimeMs(lastDraftResponse)) {
+          lastDraftResponse = c;
+        }
+        continue;
+      }
       const route = classifyComment(c.body);
       if (!route) continue;
       if (!c.user || typeof c.user.login !== 'string') continue;
       if (!acceptUsers.has(c.user.login.toLowerCase())) continue;
-      hit = { route, comment: c };
-      break;
+
+      if (route.kind === 'draft') {
+        if (!lastDraft || commentTimeMs(c) > commentTimeMs(lastDraft.comment)) {
+          lastDraft = { route, comment: c };
+        }
+      } else if (!acceptHit) {
+        // accept-类:首条命中
+        acceptHit = { route, comment: c };
+      }
     }
-    if (hit) {
-      const cmd = (hit.comment.body || '').replace(/\s+/g, '');
+
+    if (acceptHit) {
+      const cmd = (acceptHit.comment.body || '').replace(/\s+/g, '');
       accepted.push({
         issue: i,
-        reason: `评论 ${cmd} by @${hit.comment.user.login}`,
-        route: hit.route,
-        acceptedBy: hit.comment.user.login,
+        reason: `评论 ${cmd} by @${acceptHit.comment.user.login}`,
+        route: acceptHit.route,
+        acceptedBy: acceptHit.comment.user.login,
         acceptedCmd: cmd,
+      });
+    }
+
+    if (lastDraft) {
+      // 只在 lastDraft 之后没有更新的 draft 响应时才触发
+      const draftTime = commentTimeMs(lastDraft.comment);
+      const responseTime = commentTimeMs(lastDraftResponse);
+      if (responseTime > draftTime) {
+        // 最新 /draft 已被响应过 —— 跳过(避免 cron 重复触发同一条命令)
+        continue;
+      }
+      accepted.push({
+        issue: i,
+        reason: `评论 /draft by @${lastDraft.comment.user.login}`,
+        route: lastDraft.route,
+        acceptedBy: lastDraft.comment.user.login,
+        acceptedCmd: '/draft',
+        comment: lastDraft.comment,
       });
     }
   }
@@ -269,14 +367,17 @@ async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acce
     return null;
   }
 
+  // community:<alias> 是社区归属标签 —— GH issue 列表里按社区筛选 / 区分多 portal
+  // 共存。GitHub REST API 在 POST /issues 时会自动创建不存在的 label,无需提前 ensure。
+  const communityLabel = `community:${portal.alias}`;
   const created = await createIssue({
     owner,
     repo,
     title,
     body,
-    labels: [MIRROR_TRACK_LABEL, route.label],
+    labels: [MIRROR_TRACK_LABEL, route.label, communityLabel],
   });
-  console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label})`);
+  console.log(`[mirror][${portal.alias}] ✓ 创建 GH issue #${created.number} ← atomgit ${key} (${route.label}, ${communityLabel})`);
 
   // 来源 metadata 评论(GH 协调 issue 内部可见,维护者一眼能看到镜像自哪儿、谁接纳的)。
   // 失败不抛 —— 评论只是 metadata,不影响主链路 dispatch。
@@ -348,18 +449,49 @@ async function processPortal({ portal, existingAll }) {
       `accept_users=${acceptUsersStr}`
   );
 
+  // Backfill: 给现有 open mirror 补 community:<alias> 标签(本次新加的语义)。
+  // addIssueLabels 是 additive(POST /labels),已有标签不重复添加;in-memory 先
+  // 比对 issue.labels 跳过已带标签的 mirror,正常情况零 API 调用。失败不阻断主流程。
+  const communityLabel = `community:${portal.alias}`;
+  let backfilled = 0;
+  for (const [, mirror] of existingAll) {
+    const ref = parseMirrorMarker(mirror.body);
+    if (!ref) continue;
+    if (ref.owner !== portal.atomgit.owner || ref.repo !== portal.atomgit.repo) continue;
+    if (issueLabelNames(mirror).includes(communityLabel)) continue;
+    if (DRY_RUN) {
+      console.log(`[mirror][${portal.alias}][DRY] would backfill ${communityLabel} → GH #${mirror.number}`);
+      continue;
+    }
+    try {
+      await addIssueLabels({ owner, repo, issue_number: mirror.number, labels: [communityLabel] });
+      backfilled++;
+      console.log(`[mirror][${portal.alias}] ✓ backfill ${communityLabel} → GH #${mirror.number}`);
+    } catch (e) {
+      console.error(`[mirror][${portal.alias}] ⚠ backfill ${communityLabel} → GH #${mirror.number} 失败: ${e.message}`);
+    }
+  }
+  if (backfilled > 0) console.log(`[mirror][${portal.alias}] community label 回填: ${backfilled} 个 mirror`);
+
   let candidates;
   try {
     candidates = await collectAccepted(portal);
   } catch (e) {
     console.error(`[mirror][${portal.alias}] ✗ collectAccepted 失败: ${e.message}`);
-    return { portal: portal.alias, todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, skipped: 0, error: e.message };
+    return { portal: portal.alias, todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, draft: 0, draftOk: 0, draftFail: 0, skipped: 0, error: e.message };
   }
   console.log(`[mirror][${portal.alias}] atomgit 已接纳候选: ${candidates.length}`);
 
   const todo = [];
   const toRedispatch = [];
-  for (const { issue, reason, route, acceptedBy, acceptedCmd } of candidates) {
+  const drafts = [];
+  for (const cand of candidates) {
+    const { issue, reason, route, acceptedBy, acceptedCmd, comment } = cand;
+    // /draft 命令路径独立 —— 不创建 GH mirror,不查 existingAll,直接 dispatch
+    if (route.kind === 'draft') {
+      drafts.push({ issue, comment });
+      continue;
+    }
     const key = `${portal.atomgit.owner}/${portal.atomgit.repo}#${issue.number}`;
     const existed = existingAll.get(key);
     if (!existed) {
@@ -381,7 +513,9 @@ async function processPortal({ portal, existingAll }) {
       );
     }
   }
-  console.log(`[mirror][${portal.alias}] 新增待 mirror: ${todo.length}  自愈待重派: ${toRedispatch.length}`);
+  console.log(
+    `[mirror][${portal.alias}] 新增待 mirror: ${todo.length}  自愈待重派: ${toRedispatch.length}  /draft 派发: ${drafts.length}`
+  );
 
   let ok = 0;
   let fail = 0;
@@ -409,7 +543,21 @@ async function processPortal({ portal, existingAll }) {
     }
   }
 
-  const skipped = candidates.length - todo.length - toRedispatch.length;
+  let draftOk = 0;
+  let draftFail = 0;
+  for (const { issue, comment } of drafts) {
+    try {
+      await dispatchDraft({ portal, atomgitIssue: issue, comment });
+      draftOk++;
+    } catch (e) {
+      console.error(
+        `[mirror][${portal.alias}] ✗ /draft dispatch atomgit #${issue.number} 失败: ${e.message}`
+      );
+      draftFail++;
+    }
+  }
+
+  const skipped = candidates.length - todo.length - toRedispatch.length - drafts.length;
   return {
     portal: portal.alias,
     todo: todo.length,
@@ -418,6 +566,9 @@ async function processPortal({ portal, existingAll }) {
     heal: toRedispatch.length,
     healOk,
     healFail,
+    draft: drafts.length,
+    draftOk,
+    draftFail,
     skipped,
   };
 }
@@ -449,14 +600,19 @@ async function main() {
       heal: acc.heal + (r.heal || 0),
       healOk: acc.healOk + (r.healOk || 0),
       healFail: acc.healFail + (r.healFail || 0),
+      draft: acc.draft + (r.draft || 0),
+      draftOk: acc.draftOk + (r.draftOk || 0),
+      draftFail: acc.draftFail + (r.draftFail || 0),
       skipped: acc.skipped + (r.skipped || 0),
     }),
-    { todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, skipped: 0 }
+    { todo: 0, ok: 0, fail: 0, heal: 0, healOk: 0, healFail: 0, draft: 0, draftOk: 0, draftFail: 0, skipped: 0 }
   );
   const summary =
     `mirror done; portals=${portals.length} ` +
     `new=${totals.todo} ok=${totals.ok} fail=${totals.fail} ` +
-    `heal=${totals.heal} healOk=${totals.healOk} healFail=${totals.healFail} skipped=${totals.skipped}`;
+    `heal=${totals.heal} healOk=${totals.healOk} healFail=${totals.healFail} ` +
+    `draft=${totals.draft} draftOk=${totals.draftOk} draftFail=${totals.draftFail} ` +
+    `skipped=${totals.skipped}`;
   console.log(`[mirror] ${summary}`);
 
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -465,12 +621,12 @@ async function main() {
       `### Mirror summary`,
       `- ${summary}`,
       ``,
-      `| portal | new | ok | fail | heal | healOk | healFail | skipped | error |`,
-      `|---|---:|---:|---:|---:|---:|---:|---:|---|`,
+      `| portal | new | ok | fail | heal | healOk | healFail | draft | draftOk | draftFail | skipped | error |`,
+      `|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|`,
     ];
     for (const r of results) {
       lines.push(
-        `| ${r.portal} | ${r.todo ?? '-'} | ${r.ok ?? '-'} | ${r.fail ?? '-'} | ${r.heal ?? '-'} | ${r.healOk ?? '-'} | ${r.healFail ?? '-'} | ${r.skipped ?? '-'} | ${r.error || ''} |`
+        `| ${r.portal} | ${r.todo ?? '-'} | ${r.ok ?? '-'} | ${r.fail ?? '-'} | ${r.heal ?? '-'} | ${r.healOk ?? '-'} | ${r.healFail ?? '-'} | ${r.draft ?? '-'} | ${r.draftOk ?? '-'} | ${r.draftFail ?? '-'} | ${r.skipped ?? '-'} | ${r.error || ''} |`
       );
     }
     await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
