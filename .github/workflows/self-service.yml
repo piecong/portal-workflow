@@ -68,9 +68,10 @@ jobs:
     #   - repository_dispatch(mirror-accepted): mirror 脚本派发,默认走 /accept
     #     repository_dispatch 路径不用查 label —— on.repository_dispatch.types 限定
     #     `mirror-accepted`,geo 链路用 `geo-fix-requested` 天然分流,不会进这里
-    # issue_comment 守卫故意写成 "排除 kind:geo" 而非 "要求 kind:portal":
-    #   - 老的 mirror issue 在分流标签上线前没有 kind:*,允许它们继续按 portal 流程跑
-    #   - 新 mirror issue 由 mirror 脚本统一打 kind:portal / kind:geo
+    # issue_comment 守卫故意写成 "排除 kind:geo" 而非 "要求 kind:self-service":
+    #   - 老的 mirror issue 在分流标签上线前没有 kind:*(或仍是 kind:portal 旧名),
+    #     允许它们继续按 self-service 流程跑,不需要批量回填标签
+    #   - 新 mirror issue 由 mirror 脚本统一打 kind:self-service / kind:geo
     if: |
       (github.event_name == 'repository_dispatch' && github.event.action == 'mirror-accepted') ||
       (

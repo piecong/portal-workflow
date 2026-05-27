@@ -14,7 +14,7 @@
 #     的 requirement+design 合并体)
 #   - 跟 self-service 共享语义的阶段 → 不加前缀,**共用同一个 GitHub label**
 #     (implement / built / tested / pr-created)
-#   理由:`kind:portal` / `kind:geo` label 已经在 workflow 层做了路由分流,stage label
+#   理由:`kind:self-service` / `kind:geo` label 已经在 workflow 层做了路由分流,stage label
 #   不需要再分一次命名空间,反而能让 poll-pr-status 这种共用 cron 自动覆盖 geo 流。
 #
 # geo 跟 self-service 的关键差异:
