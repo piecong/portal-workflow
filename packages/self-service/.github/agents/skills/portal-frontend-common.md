@@ -1,0 +1,75 @@
+# Portal 前端跨仓共性硬约束
+
+这份 skill 列的是 **openEuler-portal 和 mindspore-portal 两个仓都成立** 的硬规则,
+也是 self-service 流水线踩过坑后沉淀下来的红线。
+
+> portal 仓自己的 `AGENTS.md` / `CLAUDE.md` / `rules/` 才是单仓最权威的来源(更细、更新更勤)。
+> 这份只列两仓共性。**遇到本文件与 portal 仓内文档冲突,以 portal 仓为准。**
+
+## 一、组件选型
+
+- UI 组件优先用 `@opensig/opendesign`(`OButton` / `OSelect` / `OTable` / `OIcon` / `OLink` 等);
+  其次用 `@opendesign-plus` 扩展套件。
+- **禁止**用原生 HTML 元素替代已有 OpenDesign 组件(`<button>` / `<select>` / `<table>`)。
+- 需要覆盖 OpenDesign 内部样式 → 用 `:deep(...)`,**不要**重新实现一个同名组件。
+
+## 二、样式 / Design Token
+
+- **禁止硬编码颜色**(`#fff` / `rgb(...)` / `rgba(...)`),全部走 CSS 变量(token)。
+  - openEuler 用 `var(--o-color-info1)` / `var(--o-color-brand1)` 等(`@opensig/opendesign` 生成)
+  - mindspore 走 `packages/tokens` 输出的同体系 token
+- **禁止硬编码断点像素值**(`@media (max-width: 768px)`),用 portal 仓提供的响应式 mixin。
+- 禁止 `!important`;禁止 SCSS 嵌套超过 3 层;禁止内联 `style="..."`(纯动态值除外)。
+
+## 三、i18n 双语强同步
+
+- 改动涉及任何文案 / 文案键,**必须同时改 zh 和 en 两份**(目录布局两仓不同,但规则一致)。
+- 键名、占位符、复数 / 数量字段 必须一一对应 — **改一忘一 = code reviewer 必判 🔴**。
+- 文案模块名格式:`{module}.{camelCase}`(例:`common.confirm` / `download.versionTip`)。
+- 引文写法用 portal 仓提供的 composable / hook 调用方式,**不要**直接 import i18n 原始对象。
+
+## 四、TypeScript 类型命名后缀
+
+| 用途 | 后缀 | 示例 |
+|---|---|---|
+| 单条数据 | `T` | `SigItemT` / `NewsItemT` |
+| 列表响应 | `ListT` | `SigListT` |
+| 详情响应 | `DetailT` | `SigDetailT` |
+| 请求参数 | `QueryT` / `ParamsT` | `SigListParamsT` / `NewsQueryT` |
+| 组件 Props | `PropsT` | `CardPropsT` |
+
+- 对象结构用 `interface`;联合 / 工具类型用 `type`。
+- 禁止 `@ts-ignore` / `as any` 蒙混(必须修类型);禁止空 `catch {}`(至少 `console.error`)。
+
+## 五、SSR / SSG 安全(crash 高危区)
+
+任何浏览器专属 API(`window` / `document` / `localStorage` / `navigator`)**只能**在以下场景出现:
+
+- `onMounted(() => { ... })` 内
+- Nuxt 3:`import.meta.client` 守护下,或 `<ClientOnly>` 包裹的组件内
+- VitePress:同样需在 `onMounted` 内访问,SSR 阶段不能触发
+
+直接在 `<script setup>` 顶层用 `window` = **构建期 / 首屏直接 crash**。这是历史最高频的 stage-tested 失败原因。
+
+## 六、文件 / 组件 / API 命名
+
+- Vue 单文件组件:PascalCase(`AppSection.vue`、`CveFilter.vue`)
+- 通用基础组件以 `App` 起头;页面级以 `The` 起头(`TheHeader.vue`)
+- Composable:`useXxx.ts`(返回对象而非单值,便于扩展)
+- API 函数:动词 + 名词(`getNewsData` / `postComment`),文件 `api-{module}.ts`
+- SCSS 文件:kebab-case(`screen.scss`、`font.scss`)
+- CSS 类名:BEM(`block__element--modifier`),全小写短横线;**禁止** camelCase 作 CSS 类。
+
+## 七、改动规模(self-service 流水线红线)
+
+- 单个 issue 的 PR 改动文件数应在设计文档列出文件数 ± 2 以内。
+- 触及 30+ 文件 → 立即停,设计阶段先拆 issue。
+- **禁止**把 SEO / i18n 目录批量重写成另一 portal 风格(踩过的坑:1084 文件失控 PR)。
+
+## 八、不属于业务代码的副产物
+
+PR diff 里**绝对不应该出现**:
+- `.claude/` `.opencode/` `.cursor/` 等 agent 痕迹
+- `*.log` `.DS_Store` `node_modules/` 等环境文件
+- 设计未涉及的 `package.json` dependencies 改动(若必须新装包,在 `Decision:` 段单独说明)
+- `pnpm-lock.yaml` 单独提交(应跟随 dependencies 改动一起)
