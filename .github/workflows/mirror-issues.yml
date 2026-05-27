@@ -52,6 +52,8 @@ jobs:
       # 接纳信号(ADR-0024)从 atomgit 评论命令 /accept / /accept-geo 派生 —
       # 不再有 MIRROR_LABEL / MIRROR_IN_PROGRESS_STATE 环境变量
       MIRROR_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
+      # 测试 portal 注入(详见 self-service.yml 同名注释 + portals.yml 头部说明)
+      PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
     steps:
       # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
       # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上

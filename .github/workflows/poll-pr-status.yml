@@ -34,6 +34,8 @@ jobs:
       GITHUB_REPOSITORY: ${{ github.repository }}
       PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
+      # 测试 portal 注入(详见 self-service.yml 同名注释 + portals.yml 头部说明)
+      PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
     steps:
       # checkout 必须显式放 workflow 一级:composite action 自身要被发现,
       # 必须先把 .github/actions/setup/action.yml 拉到 runner 磁盘上

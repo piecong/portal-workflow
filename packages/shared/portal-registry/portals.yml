@@ -6,6 +6,17 @@
 # 预定义。如果 agent 探不出来,那是上游 portal 仓需要把目录结构 / scripts 命名
 # 规范化,不是 portal-workflow 该硬编码上游层级。详见 ADR-0018。
 #
+# 测试用 override(不动本文件就能跑测试 portal):
+#   - 在 GH repo Settings → Variables 建 PORTAL_OVERRIDES_JSON,值为 JSON 数组,
+#     字段同下面的 portal 条目。所有 workflow yml job env 已透传该变量。
+#   - portal-registry loadPortals() 按 alias 合并:已存在 → 整条替换;新 alias → 追加。
+#   - 用途:用一个独立测试 atomgit 仓跑全流程,而不需要往这份生产 yml 加测试条目。
+#     测试 portal 配置只存在于 GH UI,test 分支零文件改动,merge 回 main 无冲突。
+#   - 示例值(填到 GH Variables):
+#       [{"alias":"test","display_name":"Test Portal","atomgit":{"owner":"you",
+#        "repo":"portal-test","default_branch":"master"},"website_url":"https://test.example.com",
+#        "accept_users":["you"]}]
+#
 # 字段说明:
 #   alias          短名(用真实大小写品牌名,如 openEuler / MindSpore),长期不变
 #                  (改名等同新增 portal)。findByAlias 严格相等比较;同步:

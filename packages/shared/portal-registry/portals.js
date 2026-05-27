@@ -29,6 +29,34 @@ export function loadPortals() {
   if (!parsed || !Array.isArray(parsed.portals) || parsed.portals.length === 0) {
     throw new Error(`portals.yml: portals 字段缺失或为空`);
   }
+
+  // PORTAL_OVERRIDES_JSON env(测试用):不动 portals.yml 注入额外/替换 portal 条目。
+  // 形如 `[{"alias":"test","atomgit":{"owner":"...","repo":"...","default_branch":"master"},
+  //        "website_url":"...","accept_users":["..."]}, ...]`,字段同 yml 条目。
+  // 匹配规则:alias 已存在 → 整条替换;否则追加。GH repo Settings → Variables 里挂
+  // PORTAL_OVERRIDES_JSON,workflow yml env 透传过来 — 测试 portal 不进 git,merge 回 main 时无冲突。
+  // 解析 / 数组校验失败抛错,**不静默 fallback**:配错了让 CI 早期红,比一路用旧 yml 偷偷跑要好。
+  const overrideRaw = process.env.PORTAL_OVERRIDES_JSON;
+  if (overrideRaw && overrideRaw.trim()) {
+    let overrides;
+    try {
+      overrides = JSON.parse(overrideRaw);
+    } catch (e) {
+      throw new Error(`PORTAL_OVERRIDES_JSON 解析失败(必须是合法 JSON 数组): ${e.message}`);
+    }
+    if (!Array.isArray(overrides)) {
+      throw new Error('PORTAL_OVERRIDES_JSON 必须是 portal 对象数组');
+    }
+    for (const ov of overrides) {
+      if (!ov || !ov.alias) {
+        throw new Error('PORTAL_OVERRIDES_JSON 每条 entry 必须含 alias');
+      }
+      const idx = parsed.portals.findIndex((p) => p.alias === ov.alias);
+      if (idx >= 0) parsed.portals[idx] = ov;
+      else parsed.portals.push(ov);
+    }
+  }
+
   for (const p of parsed.portals) {
     if (!p.alias || !p.atomgit || !p.atomgit.owner || !p.atomgit.repo || !p.atomgit.default_branch) {
       throw new Error(`portals.yml: 条目字段缺失 — ${JSON.stringify(p)}`);

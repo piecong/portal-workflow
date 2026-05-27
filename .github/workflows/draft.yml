@@ -1,13 +1,18 @@
 name: "[3·派生] /draft 草案撰写"
 # 前缀 [3·派生] 见 ADR-0023 命名约定:由 mirror-accepted-issues.js 派生,
 # 但**不**走 self-service / geo-fix 主链路,作为"维护者校准需求"的辅助工具。
-run-name: "draft ← atomgit ${{ github.event.client_payload.atomgit_owner }}/${{ github.event.client_payload.atomgit_repo }}#${{ github.event.client_payload.atomgit_issue_number }}"
+run-name: "draft ← atomgit ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner }}/${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo }}#${{ github.event.client_payload.atomgit_issue_number || github.event.inputs.atomgit_issue }}"
 
 # 触发:
 #   - repository_dispatch(draft-requested):由 mirror-accepted-issues.js 在
 #     atomgit issue 上发现 `/draft` 评论时派发,client_payload 含:
 #       atomgit_owner / atomgit_repo / atomgit_issue_number /
 #       atomgit_comment_id(触发评论 id,日志用)/ portal_alias
+#   - workflow_dispatch:GitHub web UI "Run workflow" 按钮,调试用 —— 指定
+#     atomgit_owner / atomgit_repo / atomgit_issue 直接跑一次,跳过 cron 30min
+#     扫描 + 评论触发链路。portal_alias 不暴露 input(draft-runner 内部 findByAtomgit 兜底)。
+#     ⚠️ workflow_dispatch 按钮要 yml 文件先 merge 到 default branch,UI 才显示;
+#        然后才能在 Branch 下拉里选其他分支跑同一个 workflow。
 #
 # 流程:
 #   1) draft-runner.js 拉 atomgit issue + 评论
@@ -20,6 +25,20 @@ run-name: "draft ← atomgit ${{ github.event.client_payload.atomgit_owner }}/${
 on:
   repository_dispatch:
     types: [draft-requested]
+  workflow_dispatch:
+    inputs:
+      atomgit_owner:
+        description: 'atomgit 仓库 owner(如 openeuler / mindspore)'
+        required: true
+        type: string
+      atomgit_repo:
+        description: 'atomgit 仓库 repo(如 openEuler-portal / mindspore-portal)'
+        required: true
+        type: string
+      atomgit_issue:
+        description: 'atomgit issue 编号(纯数字,如 27)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -38,10 +57,16 @@ jobs:
       AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
       AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-      ATOMGIT_OWNER: ${{ github.event.client_payload.atomgit_owner }}
-      ATOMGIT_REPO: ${{ github.event.client_payload.atomgit_repo }}
-      ATOMGIT_ISSUE: ${{ github.event.client_payload.atomgit_issue_number }}
+      # 两种触发源的字段名不同:repository_dispatch 走 client_payload(由 mirror 脚本派发);
+      # workflow_dispatch 走 inputs(web UI 手填)。`||` 短路取第一个非空,两种入口共用同一份 env。
+      ATOMGIT_OWNER: ${{ github.event.client_payload.atomgit_owner || github.event.inputs.atomgit_owner }}
+      ATOMGIT_REPO: ${{ github.event.client_payload.atomgit_repo || github.event.inputs.atomgit_repo }}
+      ATOMGIT_ISSUE: ${{ github.event.client_payload.atomgit_issue_number || github.event.inputs.atomgit_issue }}
+      # portal_alias 仅 repository_dispatch 有(mirror 脚本注入);workflow_dispatch 不暴露,
+      # 让 draft-runner.js 通过 findByAtomgit(owner, repo) 从 portal-registry 兜底解析。
       PORTAL_ALIAS: ${{ github.event.client_payload.portal_alias }}
+      # 测试 portal 注入(详见 self-service.yml 同名注释 + portals.yml 头部说明)
+      PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
     steps:
       - uses: actions/checkout@v4
         with:

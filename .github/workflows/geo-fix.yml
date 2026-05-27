@@ -101,6 +101,8 @@ jobs:
       # → geo-code-reviewer.md(跟 self-service 命名风格对齐)。
       AGENT_FILE: ${{ github.workspace }}/packages/geo-fix/.github/agents/geo-developer.md
       CRITIC_AGENT_FILE: ${{ github.workspace }}/packages/geo-fix/.github/agents/geo-code-reviewer.md
+      # 测试 portal 注入(详见 self-service.yml 同名注释 + portals.yml 头部说明)
+      PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
     steps:
       - uses: actions/checkout@v4
         with:
