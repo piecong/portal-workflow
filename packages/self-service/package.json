@@ -11,12 +11,14 @@
     "stage:test": "node scripts/stages/04-test.js",
     "stage:build": "node scripts/stages/05-build-smoke.js",
     "stage:push-pr": "node scripts/stages/06-push-pr.js",
+    "stage:incorporate-review": "node scripts/stages/07-incorporate-review.js",
     "poll": "node scripts/poll-pr-status.js",
     "preview:deploy": "node scripts/preview-deploy.js deploy",
     "preview:cleanup": "node scripts/preview-deploy.js cleanup",
     "preview:status": "node scripts/preview-deploy.js status"
   },
   "dependencies": {
+    "atomgit-pr-reviews": "workspace:*",
     "axios": "^1.7.7",
     "dotenv": "^16.4.5",
     "js-yaml": "^4.1.0",

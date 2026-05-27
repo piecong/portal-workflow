@@ -12,11 +12,13 @@ run-name: "issue #${{ github.event.issue.number || github.event.client_payload.i
 
 # 触发器:
 # 1) issue_comment.created — 维护者在 GitHub mirror issue 下评论 /accept 或 /retry / /retry-<stage>
-#    /accept           → 从 stage 1 开始,跑完整 6 阶段
-#    /retry            → 读 state.json,从上次失败的 stage 续跑
-#    /retry-design     → 强制从 stage 2 重跑
-#    /retry-develop    → 强制从 stage 3 重跑
-#    /retry-pr         → 强制从 stage 6 重跑
+#    /accept              → 从 stage 1 开始,跑完整 6 阶段
+#    /retry               → 读 state.json,从上次失败的 stage 续跑
+#    /retry-design        → 强制从 stage 2 重跑
+#    /retry-develop       → 强制从 stage 3 重跑
+#    /retry-pr            → 强制从 stage 6 重跑
+#    /incorporate-review  → 独立路径:把 atomgit PR 上维护者的人工评审拉回来,
+#                            喂给 developer 窄改,再 force-push 同一 feature 分支(stage 7;不跑 1-6)
 #    注意:/accept-geo / /retry-geo 是 **geo 路径**(走 geo-fix.yml,ADR-0024),
 #    本 workflow 的 if-guard 显式排除它们,避免 startsWith('/accept') 误命中。
 # 2) repository_dispatch(type=mirror-accepted) — 主路径:维护者在 atomgit issue 评论 /accept,
@@ -85,7 +87,8 @@ jobs:
         !contains(github.event.issue.labels.*.name, 'kind:geo') &&
         (
           (startsWith(github.event.comment.body, '/accept') && !startsWith(github.event.comment.body, '/accept-geo')) ||
-          (startsWith(github.event.comment.body, '/retry') && !startsWith(github.event.comment.body, '/retry-geo'))
+          (startsWith(github.event.comment.body, '/retry') && !startsWith(github.event.comment.body, '/retry-geo')) ||
+          startsWith(github.event.comment.body, '/incorporate-review')
         )
       )
     runs-on: portal-ci-x86
@@ -155,20 +158,23 @@ jobs:
           # 决定 start_stage(注意:retry_suffix → start_stage 的映射必须和
           # config/stages.yml 保持一致 — yaml 不能 import 所以这里手动同步,
           # 改 stages.yml 时同步改下面 case 分支。
-          #   /accept           → init
-          #   /retry            → 读 state.json 决定(默认 implement,即从 clone+develop 重跑)
-          #   /retry-design     → design     (config/stages.yml: retry_suffix=design)
-          #   /retry-develop    → implement  (config/stages.yml: retry_suffix=develop)
-          #   /retry-test       → tested     (config/stages.yml: retry_suffix=test)
-          #   /retry-pr         → push-pr    (config/stages.yml: retry_suffix=pr)
+          #   /accept               → init
+          #   /retry                → 读 state.json 决定(默认 implement,即从 clone+develop 重跑)
+          #   /retry-design         → design     (config/stages.yml: retry_suffix=design)
+          #   /retry-develop        → implement  (config/stages.yml: retry_suffix=develop)
+          #   /retry-test           → tested     (config/stages.yml: retry_suffix=test)
+          #   /retry-pr             → push-pr    (config/stages.yml: retry_suffix=pr)
+          #   /incorporate-review   → incorporate-review(独立路径,只跑 stage 7)
+          # /incorporate-review 必须放在 /retry* 之前 — 不然 retry 通配会先吃掉它。
           case "$CMD" in
-            /accept*)         START=init ;;
-            /retry-design*)   START=design ;;
-            /retry-develop*)  START=implement ;;
-            /retry-test*)     START=tested ;;
-            /retry-pr*)       START=push-pr ;;
-            /retry*)          START=auto ;;  # 跑时再决定
-            *)                START=init ;;
+            /incorporate-review*)   START=incorporate-review ;;
+            /accept*)               START=init ;;
+            /retry-design*)         START=design ;;
+            /retry-develop*)        START=implement ;;
+            /retry-test*)           START=tested ;;
+            /retry-pr*)             START=push-pr ;;
+            /retry*)                START=auto ;;  # 跑时再决定
+            *)                      START=init ;;
           esac
           echo "start_stage=$START" >> $GITHUB_OUTPUT
 
@@ -187,21 +193,26 @@ jobs:
           # auto:/retry 占位,目前 workflow 不读 state.json,按"全跑"兜底
           # (这是历史行为,见 ADR-0004 注释里 "/retry → 读 state.json 决定" 的未完成实现)。
           declare -A RUN
-          for i in 1 2 3 4 5 6; do RUN[$i]=false; done
+          for i in 1 2 3 4 5 6 7; do RUN[$i]=false; done
+          # stage 7 = /incorporate-review,独立路径,不进 /accept / /retry-* 的 1-6 流水线。
+          # 任何 START != incorporate-review 都跑 1-6 子集;只有 incorporate-review 跑 7。
           case "$START" in
-            init|auto)  for i in 1 2 3 4 5 6; do RUN[$i]=true; done ;;
-            design)     for i in 2 3 4 5 6; do RUN[$i]=true; done ;;
-            implement)  for i in 3 4 5 6; do RUN[$i]=true; done ;;
-            tested)     for i in 4 5 6; do RUN[$i]=true; done ;;
-            push-pr)    RUN[6]=true ;;
-            *)          echo "unknown start_stage: $START" >&2; exit 1 ;;
+            init|auto)            for i in 1 2 3 4 5 6; do RUN[$i]=true; done ;;
+            design)               for i in 2 3 4 5 6; do RUN[$i]=true; done ;;
+            implement)            for i in 3 4 5 6; do RUN[$i]=true; done ;;
+            tested)               for i in 4 5 6; do RUN[$i]=true; done ;;
+            push-pr)              RUN[6]=true ;;
+            incorporate-review)   RUN[7]=true ;;
+            *)                    echo "unknown start_stage: $START" >&2; exit 1 ;;
           esac
-          for i in 1 2 3 4 5 6; do
+          for i in 1 2 3 4 5 6 7; do
             echo "should_run_stage_$i=${RUN[$i]}" >> $GITHUB_OUTPUT
           done
-          echo "decide: start=$START → run 1=${RUN[1]} 2=${RUN[2]} 3=${RUN[3]} 4=${RUN[4]} 5=${RUN[5]} 6=${RUN[6]}"
+          echo "decide: start=$START → run 1=${RUN[1]} 2=${RUN[2]} 3=${RUN[3]} 4=${RUN[4]} 5=${RUN[5]} 6=${RUN[6]} 7=${RUN[7]}"
 
       - name: Ack on issue (init progress board)
+        # /incorporate-review 独立路径不进 6 槽位进度板 — 它有自己的开始/完成评论
+        if: steps.parse.outputs.start_stage != 'incorporate-review'
         shell: bash
         run: |
           set -e
@@ -378,6 +389,23 @@ jobs:
         shell: bash
         run: node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=6 --state=done
 
+      # Stage 7 是独立路径(/incorporate-review):把 atomgit PR 上维护者的人工评审拉回来,
+      # 喂给 developer agent 窄改,再 force-push 回同一 feature 分支。
+      # 不进 progress-board(模板按 6 槽位生成),不打 stage label;
+      # 自己做 recoverFeatureBranch(不依赖 clone-portal step,因为 /incorporate-review
+      # 触发时 stage 1-6 不跑,前面 PORTAL_DIR 没设)。
+      - name: '🔄 纳入维护者评审 — 开始'
+        if: steps.decide.outputs.should_run_stage_7 == 'true'
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔄 **纳入维护者评审** 进行中…\n\n- 从 AtomGit PR 拉取新评审 → developer 窄改 → force-push 同分支\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
+      - name: 'Stage 7: incorporate maintainer review'
+        id: stage7
+        if: steps.decide.outputs.should_run_stage_7 == 'true'
+        shell: bash
+        run: node scripts/stages/07-incorporate-review.js
+
       - name: Commit ADR updates (if any)
         # 各 stage 可能往 docs/decisions.md 追加 ADR — 自动提一个 maintenance commit
         if: success() || failure()
@@ -407,6 +435,7 @@ jobs:
           OUTCOME_STAGE3: ${{ steps.stage3.outcome }}
           OUTCOME_STAGE4: ${{ steps.stage4.outcome }}
           OUTCOME_STAGE6: ${{ steps.stage6.outcome }}
+          OUTCOME_STAGE7: ${{ steps.stage7.outcome }}
         run: |
           set -euo pipefail
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -415,6 +444,7 @@ jobs:
           # Stage 1 没有专属 retry-init 命令,失败只能 /accept 全跑 — 因为
           # 需求分析的产物会被 stage 2/3 依赖,跳过它无意义
           # Stage 5 (build smoke) 永远 success(|| echo 兜底),不会进这里
+          # Stage 7 是独立路径:失败 retry 就是再发一次 /incorporate-review(语义即"重跑拉取 + 修代码"循环)
           if   [ "$OUTCOME_STAGE1" = "failure" ]; then STAGE='[1/6] 需求分析';    RETRY='/accept'         ; AGENT='requirement-analyst'
           elif [ "$OUTCOME_STAGE2" = "failure" ]; then STAGE='[2/6] 架构设计 + 评审'; RETRY='/retry-design'   ; AGENT='architect + design-reviewer'
           elif [ "$OUTCOME_CLONE"  = "failure" ]; then STAGE='[3/6] 拉取 portal 仓'; RETRY='/retry-develop'  ; AGENT='clone-portal action'
@@ -423,6 +453,7 @@ jobs:
           # 若确认是环境问题,stage 04 自己评论里会提示 /retry-test 逃生口
           elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE='[5/6] 测试';        RETRY='/retry-develop'  ; AGENT='tester'
           elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE='[6/6] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr'; AGENT='push-pr'
+          elif [ "$OUTCOME_STAGE7" = "failure" ]; then STAGE='纳入维护者评审'; RETRY='/incorporate-review'; AGENT='incorporate-review (developer)'
           else                                         STAGE='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry'; AGENT='-'
           fi
 

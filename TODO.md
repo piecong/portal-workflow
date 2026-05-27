@@ -78,6 +78,27 @@
 
 ## P2 — 可优化(6 项)
 
+### #18 self-service + geo-fix 重复的 `atomgit-api.js` 收编到 `packages/shared/`
+
+- **现状**:[packages/self-service/scripts/lib/atomgit-api.js](packages/self-service/scripts/lib/atomgit-api.js)
+  (~303 行)和 [packages/geo-fix/scripts/lib/atomgit-api.js](packages/geo-fix/scripts/lib/atomgit-api.js)
+  (~297 行)两份 client 大部分方法重叠(client/retry/rejectOn4xx/createPR/updatePR/
+  listPRs/getRef/getBranch/addIssueComment),但各有独有方法:
+  - self-service 独有:`addLabels` / `removeLabels` / `closeIssue` / `PullRequestAlreadyExistsError`
+  - geo-fix 独有:`listPullRequestComments` / `getPullRequestComment`
+- **症状**:每次改 atomgit API 调用都得两边同步(或主动放任 drift),已经轻度 drift
+- **背景**:`/incorporate-review` 落地时(ADR / commit待补)新加的共享方法直接走了
+  `packages/shared/atomgit-pr-reviews/`,验证了 shared 包模式(已有 `portal-registry` 先例)。
+  那次没顺手收编旧的 atomgit-api.js — 重构风险大于即时收益,留单独立项做
+- **建议**:
+  - 新建 `packages/shared/atomgit-api/`,合并两份方法(独有方法直接保留)
+  - self-service / geo-fix 各自 `import { ... } from 'atomgit-api'` 替换 local lib
+  - 验证策略:挪过去之后两边各跑一次真实 staging,对比行为
+- **影响面**:两份 atomgit-api.js 删除 + 新建 shared 包;两个 package.json 加依赖;
+  所有 stage 脚本 import 路径调整(可全文 search & replace)
+
+---
+
 ### #13 `stdbuf` 在非 Linux runner 不可用
 
 - **现状**:[scripts/lib/opencode-run.js:150](scripts/lib/opencode-run.js#L150) hardcode `stdbuf -oL -eL`

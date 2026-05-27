@@ -53,6 +53,18 @@ stages:
     stage_label: stage:pr-created  # 跟 self-service 共享 — poll-pr-status 自动覆盖 geo
     retry_suffix: pr               # /retry-pr(跟 self-service 同名)
 
+# 非主链路 stage:`/incorporate-review` — 维护者在 atomgit PR 上留评审 → 拉回来 →
+# 喂给 geo-developer 窄改 → force-push 回同一分支。不进 /accept-geo 1-5 happy path,
+# 跑完不切 stage label(stage 仍是 push-pr),只更新 review cursor。
+# 跟 self-service stage 7 共享 packages/shared/atomgit-pr-reviews 拉取逻辑。
+# 注意:本节非 `stages:` 数组成员 — 不进 progress-board 5 槽位模板,workflow YAML
+# 的 Decide step 也单独把它的 should_run_stage_6 拆开算。
+incorporate_review:
+  id: incorporate-review
+  label_zh: 纳入维护者评审
+  stage_label: null               # 不切 stage label
+  retry_suffix: null              # 命令直接是 /incorporate-review,不走 /retry-<X>
+
 # 5 stages 之外的终态(由失败兜底 / push-pr / scan 写入,不出现在 progress board 5 格里)。
 # 跟 self-service post_stages 对齐共享(geo 特有的 skip 场景保留 geo- 前缀)。
 # 仅声明用,供文档参考;代码里目前没有引用本节,所以加 / 减此节都不会破坏运行时。

@@ -29,9 +29,10 @@
 - `portal_dir` — portal 仓本地 working copy 绝对路径(已 checkout 到 feature/issue-N 分支)
 - `portal_repo` — 仓信息对象:`alias` / `display_name` / `owner` / `repo` / `url` / `default_branch`
 - `branch_exists` — false=首次开发,true=同分支增量(/retry-develop / 测试驱动修复)
-- `previous_review_feedback` — 上一轮反馈,可能来自:
-  - code-reviewer(/retry-develop 或 stage 03 内部 review loop)— 修代码风格 / 跨文件副作用 / 设计漏实现
-  - tester(stage 04 vitest 失败后的 test-driven 修复)— 反馈以 "⚠️ 上一轮 vitest 失败" 开头,附完整测试报告;**只**针对失败用例改源代码,**不**改测试用例蒙混
+- `previous_review_feedback` — 上一轮反馈,可能来自(看 prefix 识别来源):
+  - **code-reviewer**(/retry-develop 或 stage 03 内部 review loop)— 修代码风格 / 跨文件副作用 / 设计漏实现
+  - **tester**(stage 04 vitest 失败后的 test-driven 修复)— 反馈以 `⚠️ 上一轮 vitest 失败` 开头,附完整测试报告;**只**针对失败用例改源代码,**不**改测试用例蒙混
+  - **maintainer**(stage 07 `/incorporate-review`,维护者在 atomgit PR 上留的人工评审)— 反馈以 `👥 上一轮 atomgit PR 上**维护者**留下的人工评审意见` 开头,体内是 PR inline / 一般评论的 markdown 汇总。**逐条针对反馈精准修源代码,不要重新发挥,不要绕过任何一条**;原 PR 已合入分支,你只做窄改,**不要**重写已通过 review 的其他模块。
 
 ## 仓库说明
 

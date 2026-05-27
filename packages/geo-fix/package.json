@@ -13,6 +13,7 @@
   "type": "module",
   "license": "ISC",
   "dependencies": {
+    "atomgit-pr-reviews": "workspace:*",
     "axios": "^1.13.6",
     "jsdom": "^28.1.0",
     "playwright-core": "^1.58.2",

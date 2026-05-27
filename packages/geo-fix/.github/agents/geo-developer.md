@@ -59,6 +59,38 @@
 
 其余规则(白名单、最小改动、output.md 格式)跟标准模式一致。
 
+### Review 模式(`maintainer_review_feedback` + `incorporate_round`)
+
+`/incorporate-review` 跑的是非主链路 stage 6:原 5-stage 已经把 PR 推上 atomgit、维护者也
+人工 review 过了,你的任务是**根据维护者评审意见做窄改**,不是重新发挥。上下文形如:
+
+```json
+{
+  "portal": {...},
+  "fixes": [...],          // 原 issue 解析出来的 fixes,仍是参考(已经提交过,你不再重新做)
+  "maintainer_review_feedback": "(markdown — atomgit PR 上 inline + 一般评论汇总,按时间序)",
+  "incorporate_round": 1,  // 第几轮 incorporate(累加,每次 /incorporate-review 加 1)
+  "output_file": "<work_dir>/output-review-<round>-<community>-<issue>.md"
+}
+```
+
+铁律:
+
+1. **逐条对应,精准修** — 维护者每条意见(尤其行内评论指向的具体 file:line)都要在源代码里找到、改掉、不要绕过
+2. **绝不重新发挥** — 原 5-stage 的 fixes 已经合入分支;不要重新跑 Step 1 抓现网 / 重新选 dimension。原文件改对了哪些字段、改错了哪些字段 — 看维护者怎么说,改维护者点名的部分
+3. **窄改窄改窄改** — 维护者指着 `tdks/zh/security/index.ts` 的 description 一行说"过短",你就改这一行,不要顺手改同文件 title / 旁边页面 / 加 schema
+4. **不要改测试 / CI / 依赖**(同 5-stage 红线,这里也不破)
+5. **如果某条评审意见你判定无法或不该执行**(例如要求改的字段维护者搞错了对象、或要求加的字段在现网无依据)→ 在 `output.md` 中**单独列出该意见 + 不执行的理由**,不要静默跳过
+6. **output_file 文件名跟主链路不同**(`output-review-<round>-...md`),写在那个路径
+
+output.md 结构跟标准模式一致(`## ✅ 成功修复` / `## ⏭ 跳过处理` / `## ❌ 失败处理` 三段),
+区别只在每个修复项的"字段值来源"改成"**维护者评审依据**:引用 `maintainer_review_feedback`
+里的具体哪一段(行内评论 file:line 或一般评论的几句话)"。
+
+> 提醒:本模式 06-incorporate-review.js 的 taskLine 也会重复"逐条针对反馈精准修源代码,
+> 不要重新发挥"的指令 — 不是冗余,是双保险。任务指令 + agent prompt 同向时听 agent prompt,
+> 矛盾时报错给 output.md 由维护者裁决,**不要自行选择**。
+
 ## 工作步骤 — 每个 URL × dimension 严格走完 5 步
 
 ### Step 1: 摸清现网真页(强制)

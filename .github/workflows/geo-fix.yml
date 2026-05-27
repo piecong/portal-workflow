@@ -85,7 +85,8 @@ jobs:
         startsWith(github.event.comment.body, '/retry-develop') ||
         startsWith(github.event.comment.body, '/retry-build') ||
         startsWith(github.event.comment.body, '/retry-test') ||
-        startsWith(github.event.comment.body, '/retry-pr')))
+        startsWith(github.event.comment.body, '/retry-pr') ||
+        startsWith(github.event.comment.body, '/incorporate-review')))
     runs-on: portal-ci-x86
     timeout-minutes: 60
     env:
@@ -184,28 +185,35 @@ jobs:
           # 决定 start_stage(注意:retry_suffix → start_stage 的映射必须和
           # packages/geo-fix/config/stages.yml 保持一致 — yaml 不能 import 所以这里手动同步,
           # 改 stages.yml 时同步改下面 case 分支。
-          #   /accept-geo       → init      (parse 起跑)
-          #   /retry-geo        → auto      (读 state.json 决定;workflow 当前按全跑兜底)
-          #   /retry-develop    → implement (config/stages.yml: retry_suffix=develop)
-          #   /retry-build      → built     (config/stages.yml: retry_suffix=build,geo 专属)
-          #   /retry-test       → tested    (config/stages.yml: retry_suffix=test)
-          #   /retry-pr         → push-pr   (config/stages.yml: retry_suffix=pr)
+          #   /accept-geo          → init             (parse 起跑)
+          #   /retry-geo           → auto             (读 state.json 决定;workflow 当前按全跑兜底)
+          #   /retry-develop       → implement        (config/stages.yml: retry_suffix=develop)
+          #   /retry-build         → built            (config/stages.yml: retry_suffix=build,geo 专属)
+          #   /retry-test          → tested           (config/stages.yml: retry_suffix=test)
+          #   /retry-pr            → push-pr          (config/stages.yml: retry_suffix=pr)
+          #   /incorporate-review  → incorporate-review (config/stages.yml: incorporate_review 节,
+          #                          非主链路 stage 6;不在 /accept-geo happy path 内)
           case "$CMD" in
-            /accept-geo*)     START=init ;;
-            /retry-develop*)  START=implement ;;
-            /retry-build*)    START=built ;;
-            /retry-test*)     START=tested ;;
-            /retry-pr*)       START=push-pr ;;
-            /retry-geo*)      START=auto ;;
-            *)                START=init ;;
+            /accept-geo*)         START=init ;;
+            /incorporate-review*) START=incorporate-review ;;
+            /retry-develop*)      START=implement ;;
+            /retry-build*)        START=built ;;
+            /retry-test*)         START=tested ;;
+            /retry-pr*)           START=push-pr ;;
+            /retry-geo*)          START=auto ;;
+            *)                    START=init ;;
           esac
           echo "start_stage=$START" >> $GITHUB_OUTPUT
           echo "[parse] cmd=$CMD start_stage=$START"
 
       - name: Decide which stages to run
-        # 一次性根据 start_stage 算出 5 个 stage 的 should_run_stage_N 布尔值,
-        # 后续每个 stage step 的 if: 直接读 steps.decide.outputs.should_run_stage_N。
-        # 跟 self-service.yml 同样的模式,加 stage 只改这一处的 case + 增量 step。
+        # 一次性根据 start_stage 算出 stage 布尔值,后续每个 stage step 的 if: 直接读
+        # steps.decide.outputs.should_run_stage_N。跟 self-service.yml 同样的模式,加 stage
+        # 只改这一处的 case + 增量 step。
+        #
+        # stage 1-5 是主链路(/accept-geo happy path);stage 6 = /incorporate-review,
+        # 非主链路,不在 happy path 中(stages.yml 的 `incorporate_review:` 单独节)。
+        # init/auto 不会跑 stage 6;反过来 /incorporate-review 也只跑 stage 6,不重跑 1-5。
         id: decide
         shell: bash
         env:
@@ -216,19 +224,20 @@ jobs:
           # auto:/retry-geo 占位,目前 workflow 不读 state.json,按"全跑"兜底
           # (跟 self-service /retry 一致 — followup 接 state.json 反解)。
           declare -A RUN
-          for i in 1 2 3 4 5; do RUN[$i]=false; done
+          for i in 1 2 3 4 5 6; do RUN[$i]=false; done
           case "$START" in
-            init|auto)  for i in 1 2 3 4 5; do RUN[$i]=true; done ;;
-            implement)  for i in 2 3 4 5; do RUN[$i]=true; done ;;
-            built)      for i in 3 4 5; do RUN[$i]=true; done ;;
-            tested)     for i in 4 5; do RUN[$i]=true; done ;;
-            push-pr)    RUN[5]=true ;;
-            *)          echo "unknown start_stage: $START" >&2; exit 1 ;;
+            init|auto)          for i in 1 2 3 4 5; do RUN[$i]=true; done ;;
+            implement)          for i in 2 3 4 5; do RUN[$i]=true; done ;;
+            built)              for i in 3 4 5; do RUN[$i]=true; done ;;
+            tested)             for i in 4 5; do RUN[$i]=true; done ;;
+            push-pr)            RUN[5]=true ;;
+            incorporate-review) RUN[6]=true ;;
+            *)                  echo "unknown start_stage: $START" >&2; exit 1 ;;
           esac
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3 4 5 6; do
             echo "should_run_stage_$i=${RUN[$i]}" >> $GITHUB_OUTPUT
           done
-          echo "[decide] start=$START → run 1=${RUN[1]} 2=${RUN[2]} 3=${RUN[3]} 4=${RUN[4]} 5=${RUN[5]}"
+          echo "[decide] start=$START → run 1=${RUN[1]} 2=${RUN[2]} 3=${RUN[3]} 4=${RUN[4]} 5=${RUN[5]} 6=${RUN[6]}"
 
       - name: Prepare run dir
         id: prepare
@@ -247,7 +256,10 @@ jobs:
       # 进度板:仿 self-service,在 GH 协调 mirror issue 上贴一条可持续 update 的 5 步进度评论
       # (⬜/🔄/✅/❌)。helper 读 GH_MIRROR_ISSUE,空值 → no-op exit 0(workflow_dispatch
       # 不传 GH 协调 issue 时天然跳过)。
+      # /incorporate-review 跳过 init — 它非主链路,不进 5 槽位模板,init 会把原 /accept-geo
+      # 进度板覆盖成全 ⬜(stage 6 自己在协调 issue 上独立发评论,不动 board)。
       - name: Init geo progress board
+        if: steps.parse.outputs.start_stage != 'incorporate-review'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -404,6 +416,23 @@ jobs:
           GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
         run: node scripts/lib/geo-progress-board.js mark --stage=5 --state=done
 
+      # ──────────────────────────────────────────────────────────────────────────
+      # Stage 6 — /incorporate-review(非主链路,不在 /accept-geo happy path 内)
+      # 不动 progress-board(不在 5 槽位模板),不切 stage label(stages.yml: stage_label=null)。
+      # 06-incorporate-review.js 自己在 GH 协调 issue 上发 "📥 拉到 N 条评审"/"✅ PR 已更新" 评论。
+      # 跟 self-service.yml stage 7 同语义,共享 packages/shared/atomgit-pr-reviews。
+      # ──────────────────────────────────────────────────────────────────────────
+      - name: 'Stage 6: incorporate-review (拉取维护者 PR 评审 → geo-developer 窄改 → force-push)'
+        id: stage6
+        if: steps.decide.outputs.should_run_stage_6 == 'true'
+        shell: bash
+        env:
+          GEO_ATOMGIT_OWNER: ${{ steps.target.outputs.owner }}
+          GEO_ATOMGIT_REPO: ${{ steps.target.outputs.repo }}
+          GEO_ATOMGIT_ISSUE: ${{ steps.target.outputs.issue }}
+          GH_MIRROR_ISSUE: ${{ steps.target.outputs.gh_mirror }}
+        run: node scripts/stages/06-incorporate-review.js
+
       - name: Comment failure summary
         # 任一前序 step 抛出 → 在 GH 协调 issue 上叠加 `failed` label(不带 stage: 前缀,
         # 跟 self-service.yml#L439 完全一致;保留原 stage:* label 以便看在哪一步炸的)+
@@ -424,6 +453,7 @@ jobs:
           OUTCOME_STAGE3: ${{ steps.stage3.outcome }}
           OUTCOME_STAGE4: ${{ steps.stage4.outcome }}
           OUTCOME_STAGE5: ${{ steps.stage5.outcome }}
+          OUTCOME_STAGE6: ${{ steps.stage6.outcome }}
           PARSE_CMD: ${{ steps.parse.outputs.command }}
           PARSE_START: ${{ steps.parse.outputs.start_stage }}
         run: |
@@ -432,11 +462,14 @@ jobs:
 
           # Stage 1 (parse) 失败:没有专属 retry 命令,只能 /accept-geo 重头 — parse
           # 拿不到 tasks.json,后续 stage 没有输入
+          # Stage 6 是非主链路 /incorporate-review;失败直接再评 /incorporate-review 重跑
+          # (state 里 last_incorporated_review_at cursor 保证不会重复处理同一批评审)
           if   [ "$OUTCOME_STAGE1" = "failure" ]; then STAGE_LABEL='[1/5] 解析 GEO 问题';      RETRY='/accept-geo'   ; AGENT='parse'
           elif [ "$OUTCOME_STAGE2" = "failure" ]; then STAGE_LABEL='[2/5] 代码开发 + 评审';      RETRY='/retry-develop'; AGENT='geo-developer + geo-code-reviewer'
           elif [ "$OUTCOME_STAGE3" = "failure" ]; then STAGE_LABEL='[3/5] Build';            RETRY='/retry-build'  ; AGENT='portal-build'
           elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE_LABEL='[4/5] SEO 静态校验';       RETRY='/retry-test'   ; AGENT='post-fix-verify'
           elif [ "$OUTCOME_STAGE5" = "failure" ]; then STAGE_LABEL='[5/5] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr' ; AGENT='push-pr'
+          elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE_LABEL='纳入维护者评审';            RETRY='/incorporate-review'; AGENT='incorporate-review (geo-developer)'
           else                                         STAGE_LABEL='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry-geo'; AGENT='-'
           fi
 

@@ -1,0 +1,11 @@
+{
+  "name": "atomgit-pr-reviews",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fetch + filter + format AtomGit PR review feedback for /incorporate-review (self-service + geo-fix shared)",
+  "exports": "./index.js",
+  "dependencies": {
+    "axios": "^1.7.7"
+  }
+}
