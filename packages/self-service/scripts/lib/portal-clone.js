@@ -102,13 +102,19 @@ async function migrateLegacyCache() {
   }
 }
 
-async function freshClone({ owner, repo, token, dir, depth = 50 }) {
+async function freshClone({ owner, repo, token, dir, branch, depth = 50 }) {
   const parent = path.dirname(dir);
   await fs.mkdir(parent, { recursive: true });
   await fs.rm(dir, { recursive: true, force: true });
   const url = cloneUrl({ owner, repo, token });
-  log(`fresh clone --depth ${depth} ${maskedUrl(url)} → ${dir}`);
-  await runCmd('git', ['clone', `--depth=${depth}`, url, dir], { timeout: 900000 });
+  log(`fresh clone --depth ${depth} --branch ${branch} ${maskedUrl(url)} → ${dir}`);
+  // `--depth=N` 隐含 `--single-branch`,默认只拉远端 HEAD。如果 atomgit 仓库 HEAD
+  // 跟 portals.yml `default_branch` 不一致(例如 mindspore-portal HEAD 指 master 但
+  // 配置说 dev),后续 `git checkout -B feature/issue-N origin/<default_branch>`
+  // 会因 `origin/<default_branch>` 不存在而 exit 128。显式 `--branch <default_branch>`
+  // 让 clone 拉的就是配置里那条 branch,跟下游 checkout 一致。
+  if (!branch) throw new Error('freshClone: branch required');
+  await runCmd('git', ['clone', `--depth=${depth}`, '--branch', branch, url, dir], { timeout: 900000 });
   await stripTokenFromRemote(dir, { owner, repo });
 }
 
@@ -177,9 +183,9 @@ export async function prepareWorkingCopy({
 
   if (await dirExists(gitDir)) {
     const ok = await refreshCache({ owner, repo, token, dir, defaultBranch });
-    if (!ok) await freshClone({ owner, repo, token, dir });
+    if (!ok) await freshClone({ owner, repo, token, dir, branch: defaultBranch });
   } else {
-    await freshClone({ owner, repo, token, dir });
+    await freshClone({ owner, repo, token, dir, branch: defaultBranch });
   }
 
   if (featureBranch) {
