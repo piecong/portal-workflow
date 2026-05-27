@@ -47,6 +47,7 @@ import {
   getPullRequest,
   addIssueComment as atomgitAddComment,
 } from '../lib/atomgit-api.js';
+import { runBuildSmoke, formatBuildSmokeComment } from '../lib/build-smoke.js';
 
 const env = parseEnv();
 const workDir = await ensureWorkDir(env.issueNumber);
@@ -230,6 +231,50 @@ if (!stat.trim()) {
       `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`,
   });
 } else {
+  // Build smoke(best-effort,跟 stage 5 同一 lib,append 到同一份 build.log)。
+  // 跳过条件:state.build_ok === false —— 上一轮跑过 build 已经失败了,这一轮再跑
+  // 大概率还是同一错(install/build 一次要 10-15 分钟),空耗;评论里告知维护者
+  // 之前已失败,可去 PR 预览(更权威)验证修复效果。
+  // 跑成功 → 把 state.build_ok 更新成 true(这一轮把上一轮的 build 失败修好了);
+  // 跑失败 → state.build_ok=false,下一轮会自动跳过。
+  // 不阻塞 push —— stage 5 也是 best-effort,这里保持一致。
+  const buildLogFile = path.join(workDir, 'build.log');
+  if (state.build_ok === false) {
+    logStage('incorporate-review', 'state.build_ok=false → 跳过 build smoke(上轮已失败,本轮直接 push)');
+    await addIssueComment({
+      owner: env.owner,
+      repo: env.repo,
+      issue_number: env.issueNumber,
+      body:
+        `### ⏭ Build Smoke 跳过 (第 ${rounds} 轮)\n\n` +
+        `上一次 build smoke 已失败(\`state.build_ok=false\`),本轮跳过以节省时间(install+build ~10-15 分钟)。\n` +
+        `修复效果以 PR 预览部署为准;如确认 build 已修好,可关闭 issue 后重新 \`/accept\` 让 stage 5 重新校验。`,
+    });
+  } else {
+    logStage('incorporate-review', 'run build smoke');
+    const { buildOk, phase, tail } = await runBuildSmoke({
+      portalDir,
+      logFile: buildLogFile,
+      logger: (msg) => logStage('build', msg),
+    });
+    await writeState(env.issueNumber, {
+      build_ok: buildOk,
+      build_phase: phase,
+      build_log_file: buildLogFile,
+    });
+    await addIssueComment({
+      owner: env.owner,
+      repo: env.repo,
+      issue_number: env.issueNumber,
+      body: formatBuildSmokeComment({
+        buildOk,
+        phase,
+        tail,
+        header: `🏗 Build Smoke (评审后,第 ${rounds} 轮)`,
+      }),
+    });
+  }
+
   // commit 标题沿用 stage 6 起的 PR 标题(pr.title 是上面已拿到的 atomgit PR 当前标题)。
   // 原因:commitAll 走 `reset --mixed` + 重新 commit,force-push 后会**完全覆盖**远端
   // commit message — 如果这里另起一个 `fix(review): ...` 前缀,维护者看到的 commit
