@@ -33,7 +33,7 @@ flowchart TB
     USER[/"提交者在 atomgit portal 仓提 issue"/]
     ACCEPT[/"维护者顶格评论<br/>/accept · /accept-geo"/]
     MIRROR["mirror-issues.yml<br/>cron 30min<br/>扫评论 + 白名单分流"]
-    GHISSUE[("GH 协调 mirror issue<br/>kind:portal · kind:geo<br/>+ stage:* label")]
+    GHISSUE[("GH 协调 mirror issue<br/>kind:self-service · kind:geo<br/>+ stage:* label")]
 
     subgraph chains["主链路(两条)"]
         direction LR
@@ -47,7 +47,7 @@ flowchart TB
     DONE[/"PR 合并 → issue 关闭<br/>预览资源 cleanup"/]
 
     USER --> ACCEPT --> MIRROR --> GHISSUE
-    GHISSUE -- "kind:portal · /accept" --> SS
+    GHISSUE -- "kind:self-service · /accept" --> SS
     GHISSUE -- "kind:geo · /accept-geo" --> GF
     SS --> PR
     GF --> PR
@@ -65,7 +65,7 @@ flowchart TB
 
 **关键点**:
 
-- `kind:portal` / `kind:geo` label 在 mirror 阶段就贴好,workflow `if` guard 按 label 分流;
+- `kind:self-service` / `kind:geo` label 在 mirror 阶段就贴好,workflow `if` guard 按 label 分流;
   共享阶段(`implement` / `built` / `tested` / `push-pr`)直接共用 `stage:*` label,
   geo 专属阶段才用 `stage:geo-*` 前缀(ADR-0026)
 - 任意 stage 失败 → 叠加 `failed` label(不替换原 `stage:*`,保留失败位置信息)+ 评论失败摘要
@@ -364,7 +364,7 @@ Body 必须包含 `## 涉及问题` 表格(scan 的唯一候选门槛):
 
 1. 扫 atomgit 上所有 open issue 的评论,按 `/accept` / `/accept-geo` 命令 + `accept_users` 白名单
    筛出接纳候选(评论需精确单词匹配,strip 全部空白 / 换行后等值比较)
-2. 在本仓自动建一个 `[mirror] <原标题>` 的 GH mirror issue(带 `mirror:atomgit` + `kind:portal` /
+2. 在本仓自动建一个 `[mirror] <原标题>` 的 GH mirror issue(带 `mirror:atomgit` + `kind:self-service` /
    `kind:geo` label + mirror marker)
 3. 贴一条来源 metadata 评论(portal alias / 源 issue URL / 路由 kind / 接纳人,用反引号包裹用户名
    避免 GitHub ghost-mention)
@@ -416,7 +416,7 @@ PR 创建后,push-pr stage 自动 `dispatch type=preview-deploy`,触发 `preview
 
 - 共享阶段直接共用,只有 geo 独有阶段加 `geo-` 前缀
 - 失败 label 是 `failed`,**叠加**而非替换原 `stage:*`,保留失败位置信息便于精准 retry
-- `kind:portal` / `kind:geo` label 在 workflow `if` guard 分流,避免共享 retry 命令(
+- `kind:self-service` / `kind:geo` label 在 workflow `if` guard 分流,避免共享 retry 命令(
   `/retry-develop` / `/retry-test` / `/retry-pr`)被错路由抢走(ADR-0024)
 
 ## 仓库结构

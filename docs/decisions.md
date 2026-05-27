@@ -1253,3 +1253,115 @@
   - critic 改 reviewLoop ≤3 轮(继续作为 followup,ADR-0026 也是这么标的)
   - sniff 路径的精确度评估(本次先上线;若 false-positive 多再加正则约束 / agent prompt 微调)
   - portal-registry 加 geo 专属字段(已在 ADR-0025 分离到 communities.yml,本次零改动)
+
+## ADR-0028: 引入 `/draft` 命令 + 收紧 stage 1,self-service / geo-fix 业务层不合并
+
+- 日期: 2026-05-27
+- 状态: 已采纳
+- 关联: 新增 `.github/workflows/draft.yml` /
+  `packages/self-service/scripts/draft-runner.js` /
+  `packages/self-service/.github/agents/draft-writer.md`;
+  修改 `packages/self-service/scripts/mirror-accepted-issues.js`(`/draft` 路由 +
+  `community:<alias>` 标签)/
+  `packages/self-service/scripts/stages/01-analyze-requirement.js`(优先读 atomgit
+  draft 评论作输入)/
+  `packages/self-service/.github/agents/requirement-analyst.md`(加输入假设、删
+  风险点 / 下一步建议两段)/
+  `packages/geo-fix/.github/agents/geo-developer.md`(sniff 段动词从"决定"收紧成
+  "提取 + 归类");承接 ADR-0024(命令路由)/ ADR-0019(共享层禁过度抽象)
+- 上下文:
+  - self-service stage 1 "需求分析" agent 实际在做"边整理边推测实现",输出 5 段里
+    后两段(风险点 / 下一步建议)已飘到 design 层。根因不是 agent 名字错(SDLC
+    意义上 requirement analysis 是对的),而是**输入太原始** —— atomgit 提交者
+    写的 issue 多数是松散口语化描述,agent 只能凭猜补完整。
+  - 用户**不接受**强制 issue 模板的方案(死板、且解决不了语义偏差)
+  - 用户希望 maintainer 有机会和 issue 作者**先对话校准需求**,确认介入后再触发流水线
+  - 对话必须发生在 atomgit(贡献者在 atomgit,不能逼他们来 GitHub)
+  - 同时用户问 "self-service / geo-fix 这俩流水线长得像,能不能合一个 N-stage 通用
+    流水线 + config 切分?"—— 深入看,差异在**业务层**不在**编排层**;基础设施层
+    (portal-registry / mirror / stage label / state.json)已经共享。
+- 决策:
+  1. **引入 `/draft` 命令**(辅助命令,不进主链路):
+     - mirror-accepted-issues.js 加路由,匹配到 `/draft` 评论时只 dispatch
+       `draft-requested` 事件,**不创建 GH mirror issue / 不打 label**
+     - draft.yml workflow 接收事件 → draft-runner.js 拉 atomgit issue + 评论 →
+       喂 draft-writer agent 产出 4 段结构化模板(背景 / 期望行为 / 验收标准 / 范围)
+       → 回评 atomgit 原 issue,首行嵌 `<!-- portal-draft v{N} -->` marker
+     - `/draft` 可重复触发,版本号自增(扫现有 marker max+1);收口防 cron 重复
+       触发:`/draft` 评论之后有同版 marker 响应则跳过
+     - 维护者 + 作者在 atomgit 评论区继续对话校准;满意后评论 `/accept` 进主链路
+  2. **收紧 stage 1**:
+     - 01-analyze-requirement.js 优先从 atomgit 拉最新 `<!-- portal-draft v? -->`
+       评论作 `issue.body`,带 `input_source = "draft-v{N}"` 注入 context
+     - 没找到 draft 评论时降级用原 GH issue body,日志 warn 推荐先 `/draft`
+     - requirement-analyst.md 顶部加"输入假设"段;原第 3 段"技术约束"改名"已知约束"
+       且严格收敛(只能写 draft 里明确提到的约束,禁推测技术栈 / 影响范围 ——
+       那是 architect 的活);**删**原第 4 段(风险点)、第 5 段(下一步建议)
+     - 保留 `**Change Type**` / `**Decision**` marker(stage 6 commit type / 评论
+       展示依赖,不动契约)
+  3. **mirror issue 加 `community:<portal.alias>` 标签**(本次顺手做):
+     - mirrorOne 创建 GH mirror issue 时多带一个 `community:<alias>` 标签,alias
+       用 portal-registry 里的品牌大小写(openEuler / MindSpore / openGauss)
+     - processPortal 入口加 in-memory backfill 一次:扫已有 open mirror,缺标签的
+       补一发 addIssueLabels;已有则零 API 调用。失败不阻断主流程
+     - 不参与 workflow 路由判断(路由信号在 mirror-of marker + kind:* label),
+       只是 GH issue 列表里维护者按社区筛选用
+  4. **geo-developer.md sniff 段动词收紧**:
+     - 原文 "**要改什么维度**得你自己读 `issue_body` 决定" → 改为 "**改哪个维度**
+       要靠你**从 `issue_body` 中提取** + 跟现网现状对照后**归类**"
+     - 加 ⚠ 段明确"你的角色是提取 + 归类,不是评估 + 建议",防止 agent 自己评估
+       该不该修 / 补建议
+  5. **self-service / geo-fix 业务层不合并**(归档分析,而非新行为):
+     - 共享 / 不共享矩阵:
+
+       | 维度 | 共享 | 各自 |
+       |---|---|---|
+       | portal-registry / portals.yml | ✅ ADR-0017 | |
+       | atomgit-api / github-api | ✅ | |
+       | mirror 流(mirror-accepted-issues.js + mirror-issues.yml) | ✅(`/accept` / `/accept-geo` 同一 entry 路由) | |
+       | stage label 语义(`stage:*` + `failed`)| ✅ ADR-0026 | |
+       | state.json + writeWorkFile | ✅ ADR-0026 | |
+       | progress-board | ✅(geo 用 5 槽位变体) | |
+       | poll-pr-status | ✅(同 cron 覆盖两边) | |
+       | `community:<alias>` label | ✅(本次 ADR 引入)| |
+       | **stage 业务语义** | | self-service: requirement → design → implement → built → tested → push-pr<br>geo-fix: parse → implement → built → tested → push-pr |
+       | **输入格式** | | self-service: 自然语言 issue + `/draft` 模板<br>geo-fix: `## 涉及问题` 表 + sniff fallback |
+       | **agent prompt** | | self-service: 5 agent(analyst / architect / developer / reviewer / tester)<br>geo-fix: 2 agent(geo-developer / geo-code-reviewer) |
+       | **测试策略** | | self-service: agent driven(tester agent)<br>geo-fix: 静态 SEO 校验(post-fix-verify.js,确定性规则) |
+       | **build 语义** | | self-service: pnpm build 通过即 ok<br>geo-fix: build 可被 `GEO_BUILD_DISABLE` 跳过,只为 static_render 校验 |
+
+     - 不合的理由:
+       1. **业务差异不是 if/else 能消化**:geo-fix 的 SEO 校验维度(TDK / schema /
+          sitemap / static_render)对 self-service 完全无意义;self-service 的
+          review-loop ≤3 轮 + verdict gating 对 geo-fix 单轮 verdict 是过度设计。
+          强行合并 = 大量"flag 关掉这段逻辑"的 dead path,可读性反而下降。
+       2. **共享部分已下沉到底**:portal-registry / mirror / stage label / state.json
+          / community label 都已是公共基础设施;新加 portal 或新加 stage 不需改两份。
+       3. **演进节奏不同**:self-service 跟 LLM 能力演进(prompt / review 策略),
+          geo-fix 跟 SEO 标准演进(新维度 / 新校验规则)。合在一起会互相拖累。
+       4. **agent prompt 不能复用**:不同 domain(产品需求 vs SEO 优化)的 prompt
+          工程是两套独立学问,共享"通用 agent" 会让两边都变弱。
+- 后果:
+  - atomgit issue → `/draft` 出标准模板 → 维护者 + 作者校准 → `/accept` 进主链路 →
+    stage 1 直接拿结构化输入;requirement-analyst 提示词从"边整理边推测"收紧成
+    "从已结构化 draft 抽 spec 字段",越界生产 design / plan 的根因消除
+  - 老 issue 没经 `/draft`:01 stage 自动降级用原 issue body,流程不中断,只是
+    在评论里加一行 ⚠ 提示"未经 /draft 校准,本次分析基于原始 body 推断"
+  - `/draft` 命令路径全独立:不创建 GH mirror issue / 不打 label / 可重复触发;
+    跟 `/accept` 互相不冲突,可在同一 issue 反复使用
+  - GH 协调仓 issue 列表多了 `community:<alias>` 标签维度,维护者一眼能筛社区;
+    现有 open mirror 由 backfill 自动补齐,不需要人手回扫
+  - ADR-0019 关于"共享层禁过度抽象"得到一次具体应用 —— 矩阵把"哪些层该共享 /
+    哪些层各自做"明面写下来,后续新链路(若有 `/accept-translate` 等)按矩阵对照
+    决定,不再凭直觉决定要不要"合并通用流水线"
+- 不在范围:
+  - atomgit issue 模板(用户自己加,不动 portal 仓)
+  - AtomGit webhook(cron 30 min 延迟见 TODO #10,本 ADR 不解决)
+  - `/draft` 状态机化(不引入 "draft pending / accepted" 状态;`/draft` 与
+    `/accept` 互相独立,`/accept` 始终取最新 draft)
+  - geo-fix 加 `/draft-geo`(输入已结构化,无需求)
+  - agent 文件重命名(requirement-analyst 名字保留 SDLC 标准术语,问题在 prompt
+    不在名字)
+  - 修改 stage 2-6 脚本(stage 1 输出契约不破,下游零改动)
+  - draft-runner 自动重试(失败评论提示人工再 `/draft`,见 TODO #6)
+  - 找"还能再共享什么":继续抽象会触发 ADR-0019 警告的过度复用

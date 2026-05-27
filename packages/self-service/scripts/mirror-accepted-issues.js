@@ -58,24 +58,28 @@ const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 
 // 命令 → 路由表。路由分两条主链路(ADR-0024):
-//   - portal: GitHub mirror issue 打 `kind:portal` label,派发 `mirror-accepted` 事件,
-//             self-service.yml 接;
-//   - geo:    GitHub mirror issue 打 `kind:geo`    label,派发 `geo-fix-requested` 事件,
-//             geo-fix.yml 接。
+//   - self-service: GitHub mirror issue 打 `kind:self-service` label,派发 `mirror-accepted`
+//                   事件,self-service.yml 接;
+//   - geo:          GitHub mirror issue 打 `kind:geo` label,派发 `geo-fix-requested` 事件,
+//                   geo-fix.yml 接。
 // `kind:*` label 留在 GH mirror 上是为了:
 //   1) 自愈重派路径(routeFromExisting)知道老 mirror 当时是哪条路由
 //   2) issue_comment 路径(/retry / /retry-geo)在 workflow if-guard 里防错路由
+//
+// 历史标签 `kind:portal`(2026-05-27 前的 mirror 都用这个)在路由层等价于 `kind:self-service`:
+// guard / routeFromExisting 都只排除 `kind:geo`,任何"非 geo" mirror 都走 self-service 链路,
+// 因此老 issue 无需迁移标签即可继续 /retry。
 //
 // 此外每个 GH mirror 还会带一个 `community:<portal.alias>` label(由 mirrorOne 注入),
 // 用于在 GH issue 列表里按社区筛选 / 维护者一眼分清来自哪个上游(不参与 workflow 路由
 // 判断 —— 路由信号在 mirror-of marker + kind:* label)。alias 用 portal-registry 里
 // 的品牌大小写(openEuler / MindSpore / openGauss),GH label 大小写敏感保留显示。
 const COMMAND_ROUTES = {
-  '/accept':     { kind: 'portal', label: 'kind:portal', eventType: 'mirror-accepted'   },
-  '/accept-geo': { kind: 'geo',    label: 'kind:geo',    eventType: 'geo-fix-requested' },
+  '/accept':     { kind: 'self-service', label: 'kind:self-service', eventType: 'mirror-accepted'   },
+  '/accept-geo': { kind: 'geo',          label: 'kind:geo',          eventType: 'geo-fix-requested' },
   // /draft 是辅助命令:不创建 GH mirror issue、不打 label、可重复触发。
   // mirrorOne 流程整个跳过,只在 collectAccepted 主循环里走 dispatchDraft 分支。
-  '/draft':      { kind: 'draft',  label: null,          eventType: 'draft-requested'   },
+  '/draft':      { kind: 'draft',        label: null,                eventType: 'draft-requested'   },
 };
 
 // 评论 body → 精确单词匹配:strip 全部空白(空格 / tab / 换行 / CR)后等值比较。
@@ -121,9 +125,10 @@ function needsRedispatch(mirrorIssue) {
 }
 
 // 自愈重派按 mirror 当时打的 kind:* label 决定 event_type:
-//   - 有 kind:geo    → geo-fix-requested
-//   - 其它(kind:portal / 历史无 kind label)→ mirror-accepted
-// 历史无 label 的 mirror 全部是 ADR-0024 之前的 openEuler portal,走 portal 链路天然正确。
+//   - 有 kind:geo                                       → geo-fix-requested
+//   - 其它(kind:self-service / kind:portal / 历史无 label)→ mirror-accepted
+// 历史无 label 的 mirror 全部是 ADR-0024 之前的 openEuler portal,走 self-service 链路天然正确;
+// kind:portal 是 2026-05-27 前的旧名,逻辑等价于 kind:self-service,无需迁移。
 function routeFromExisting(mirrorIssue) {
   const names = issueLabelNames(mirrorIssue);
   if (names.includes('kind:geo')) {

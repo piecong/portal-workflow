@@ -45,12 +45,17 @@
 ```
 
 此时 `fixes[*].issues` 没有 `dimension/description` — 候选 URL 已被 site_hosts 过滤过,
-但**要改什么维度**得你自己读 `issue_body` 决定:
+但**改哪个维度**要靠你**从 `issue_body` 中提取** + 跟现网现状对照后**归类**到 4 个维度之一:
 
 1. 通读 `issue_body`(用户用自然语言描述的问题)
 2. 对每个候选 URL 走完整 Step 1(curl 抓现网),把现状跟 issue 描述对照
-3. 自己决定 dimension(schema / tdk / sitemap_inclusion / static_render)再走 Step 2..5
+3. 把 issue 里点名的问题**归类**到 dimension(schema / tdk / sitemap_inclusion / static_render)
+   再走 Step 2..5
 4. 写不出确凿数据来源(issue 没具体说 + 现网也读不出依据)→ 归 ⏭/❌,不要瞎猜
+
+> ⚠️ 你的角色是**提取 + 归类**,不是**评估 + 建议**。`issue_body` 已经声明了要解决的
+> 问题 —— 你**不要**自己评估"这个问题该不该修"、"修了值不值",也**不要**补充
+> issue 里没提到的"顺便建议改 X / Y"。范围严格收敛于 issue 已经点名的事。
 
 其余规则(白名单、最小改动、output.md 格式)跟标准模式一致。
 

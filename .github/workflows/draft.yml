@@ -1,0 +1,52 @@
+name: "[3·派生] /draft 草案撰写"
+# 前缀 [3·派生] 见 ADR-0023 命名约定:由 mirror-accepted-issues.js 派生,
+# 但**不**走 self-service / geo-fix 主链路,作为"维护者校准需求"的辅助工具。
+run-name: "draft ← atomgit ${{ github.event.client_payload.atomgit_owner }}/${{ github.event.client_payload.atomgit_repo }}#${{ github.event.client_payload.atomgit_issue_number }}"
+
+# 触发:
+#   - repository_dispatch(draft-requested):由 mirror-accepted-issues.js 在
+#     atomgit issue 上发现 `/draft` 评论时派发,client_payload 含:
+#       atomgit_owner / atomgit_repo / atomgit_issue_number /
+#       atomgit_comment_id(触发评论 id,日志用)/ portal_alias
+#
+# 流程:
+#   1) draft-runner.js 拉 atomgit issue + 评论
+#   2) 扫现有 `<!-- portal-draft v? -->` marker 算下个版本号
+#   3) 喂给 draft-writer agent 输出 4 段结构化草案
+#   4) 回评到 atomgit 原 issue(独立评论,带 marker)
+#
+# 不创建 GH mirror issue,不打 stage:* label —— 走 /accept 才进主链路。
+# /draft 可重复触发(每次出新版本),版本号自增。
+on:
+  repository_dispatch:
+    types: [draft-requested]
+
+permissions:
+  contents: read
+
+defaults:
+  # /draft 是 self-service 的辅助工具,脚本 / agent 都在 packages/self-service/ 下
+  run:
+    working-directory: packages/self-service
+
+jobs:
+  draft:
+    runs-on: portal-ci-x86
+    timeout-minutes: 15
+    env:
+      AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5' }}
+      AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+      AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ATOMGIT_OWNER: ${{ github.event.client_payload.atomgit_owner }}
+      ATOMGIT_REPO: ${{ github.event.client_payload.atomgit_repo }}
+      ATOMGIT_ISSUE: ${{ github.event.client_payload.atomgit_issue_number }}
+      PORTAL_ALIAS: ${{ github.event.client_payload.portal_alias }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
+        uses: ./.github/actions/setup
+      - name: Run draft writer
+        run: node scripts/draft-runner.js

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Stage 1: 需求分析
 //
-// 输入: 本仓 GitHub issue (title + body)
+// 输入(按优先级):
+//   1. atomgit 原 issue 上最新的 `<!-- portal-draft v? -->` 评论(由 /draft 命令产出)
+//      → 结构化 4 段模板(背景 / 期望行为 / 验收标准 / 范围),首选
+//   2. 降级:GH mirror issue body(走原路径,日志打 warn 提示推荐先 /draft)
 // 输出: $HOME/portal-workflow-data/work/<issue>/requirements.md(work-context.workDir(N))
 // 副作用:
 //   - 评论 issue
@@ -11,6 +14,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { runOpencode } from '../lib/opencode-run.js';
 import { getIssue, setStageLabel } from '../lib/github-api.js';
+import { listIssueComments as atomgitListIssueComments } from '../lib/atomgit-api.js';
+import { parseMirrorMarker } from 'portal-registry';
 import {
   parseEnv,
   agentPromptFile,
@@ -20,6 +25,26 @@ import {
 } from '../lib/stage-common.js';
 import { extractChangeType } from '../lib/agent-output-parser.js';
 import { ensureWorkDir, writeState } from '../lib/work-context.js';
+
+const DRAFT_MARKER_RE = /<!--\s*portal-draft\s+v(\d+)\s*-->/i;
+
+// 从 atomgit issue 评论列表里找最新 draft 评论(版本号最高)。
+// 返回 { version, body } 或 null。
+function findLatestDraftComment(comments) {
+  let best = null;
+  for (const c of comments || []) {
+    const body = c && c.body;
+    if (!body) continue;
+    const m = body.match(DRAFT_MARKER_RE);
+    if (!m) continue;
+    const v = Number(m[1]);
+    if (!Number.isFinite(v)) continue;
+    if (!best || v > best.version) {
+      best = { version: v, body };
+    }
+  }
+  return best;
+}
 
 const env = parseEnv();
 const workDir = await ensureWorkDir(env.issueNumber);
@@ -32,15 +57,48 @@ const issue = await getIssue({
   issue_number: env.issueNumber,
 });
 
+// 优先读 atomgit 上的 `/draft` 草案评论 —— 这是 /draft 命令引入后的首选输入
+// (4 段结构化模板,质量高于原始 issue body)。
+// 反查 atomgit ref:GH mirror issue body 顶部嵌了 `<!-- mirror-of: owner/repo#N -->` marker
+// (由 mirror-accepted-issues.js 写入),用 parseMirrorMarker 解析。
+let issueBody = issue.body || '(no body)';
+let inputSource = 'raw-issue';
+let draftVersion = null;
+const atomgitRef = parseMirrorMarker(issue.body);
+if (atomgitRef) {
+  try {
+    const comments = await atomgitListIssueComments({
+      owner: atomgitRef.owner,
+      repo: atomgitRef.repo,
+      issue_number: atomgitRef.number,
+    });
+    const draft = findLatestDraftComment(comments);
+    if (draft) {
+      issueBody = draft.body;
+      inputSource = `draft-v${draft.version}`;
+      draftVersion = draft.version;
+      logStage('requirement', `✓ using atomgit draft v${draft.version} as input (atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`);
+    } else {
+      logStage('requirement', `⚠ atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number} 没有 portal-draft 评论,降级使用 GH issue body(推荐维护者先评论 /draft 校准需求)`);
+    }
+  } catch (e) {
+    logStage('requirement', `⚠ 拉 atomgit 评论失败,降级使用 GH issue body: ${e.message}`);
+  }
+} else {
+  logStage('requirement', `⚠ GH issue body 没有 mirror-of marker,无法反查 atomgit issue,直接用 GH issue body`);
+}
+
 await runOpencode({
   promptFile: agentPromptFile('requirement-analyst'),
   context: {
     issue: {
       title: issue.title,
-      body: issue.body || '(no body)',
+      body: issueBody,
       number: issue.number,
       user: issue.user?.login,
     },
+    input_source: inputSource,
+    draft_version: draftVersion,
     portal_repo: buildPortalAgentContext(env, 'analyst'),
   },
   instruction: '基于 issue 内容,产出需求分析文档。',
@@ -71,6 +129,8 @@ await writeState(env.issueNumber, {
   stage: 'requirement',
   requirements_file: outputFile,
   change_type: changeType,
+  input_source: inputSource,
+  draft_version: draftVersion,
 });
 
 await setStageLabel({

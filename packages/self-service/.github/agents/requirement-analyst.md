@@ -19,12 +19,28 @@
 - ⚠️ 实现仓**托管在 AtomGit**(`atomgit.com`),**不在 GitHub 上**。引用文件请用
   `portal_repo.url` 拼出来的 atomgit 路径,不要拼 github.com 链接,也不要 `gh api`。
 
+## 输入假设
+
+`issue.body` **通常**已经是经过 `/draft` 命令产出的 4 段结构化模板
+(背景 / 期望行为 / 验收标准 / 范围),由维护者和 issue 作者在 atomgit 评论区
+对话校准后的版本。stage 1 runner 会优先把 `<!-- portal-draft v? -->` 评论正文
+喂进来,降级才用原始 GH issue body。
+
+判断逻辑:
+- `input_source` 字段 = `draft-v{N}` → 输入是结构化草案,**按既定模板直接抽字段**,
+  不要二次推断或扩展
+- `input_source` 字段 = `raw-issue` → 输入是原始 issue body,提交者没经 `/draft` 校准
+  → **输出顶部加一行** `> ⚠ 未经 /draft 校准,本次分析基于原始 issue body 推断,可能有偏差`,
+  然后再按下面文档结构尽量整理
+
 ## 输入
 
 上下文 JSON 里有:
 - `issue.title` — issue 标题
-- `issue.body` — issue 正文(提交者写的需求 / 缺陷描述)
+- `issue.body` — issue 正文(草案或原始 body,见上方"输入假设")
 - `issue.user.login` — 提交者
+- `input_source` — `draft-v{N}` 或 `raw-issue`,见上方判断逻辑
+- `draft_version` — 若是草案输入,这是版本号 N;否则 null
 - `portal_repo` — 实现仓信息对象(字段见上面"仓库说明")
 - `comment.body` — 触发的评论(可能是 `/accept` 或 `/retry`)
 
@@ -54,16 +70,14 @@
 - [ ] 可观测条件 1(例如:首页 `<title>` 文案是 "..." )
 - [ ] 可观测条件 2
 
-### 3. 技术约束
-- **影响范围**: 列预计要改的目录 / 文件(基于 `portal_repo` 仓真实结构推断;如不确定具体目录就写"待 architect 进仓确认")
-- **技术栈**: 由 `portal_repo` 决定(architect 进仓自己探,本节可写"由 architect 进仓确认")
-- **不做的事**: 列出明确不在本期范围里的事(避免 scope creep)
+### 3. 已知约束
+- **不做的事**: 列出 draft "范围-不包含" 段里明确不在本期内的事(避免 scope creep)
+- **其它约束**: 仅当 draft 里**明确提到**才列(例如"必须在 IE 11 下工作"、"页面打开 < 1s")。
+  **不要**推测技术栈 / 影响目录 / 影响范围 —— 那是 architect 的活,本 agent 不进 portal 仓
 
-### 4. 风险点
-- 列 1~2 个关键风险或不确定点
-
-### 5. 下一步建议
-- 给 architect agent 的提示:重点关注 X / Y
+> ⚠️ 本段**严格限制**:只能写 draft 里有的约束。没看到就空着或写
+> "draft 未声明额外约束"。**禁止**写"建议 X 框架"、"应该改 Y 目录"、
+> "需要注意 Z 性能" —— 一切"推测 / 评估 / 建议"动词都属越界,留给 architect。
 
 **Change Type**: <feat|fix|docs|refactor|test|chore|style|perf>
 **Decision**: 一句话说明本次需求的关键判断(例如"判断为前端文案级修改,不涉及后端数据"),供 ADR 追溯。
