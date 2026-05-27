@@ -147,27 +147,65 @@ flowchart TB
 | --- | --- | --- |
 | `issue_comment.created` | `/accept` | 全 6 stage 串联跑完 |
 | `issue_comment.created` | `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` | 从指定 stage 续跑(`/retry` auto 读 state 判断) |
+| `issue_comment.created` | `/incorporate-review` | PR 已建 + 有维护者人工评审后,纳入并 force-push(独立 follow-up,详见下文 stage 07) |
 | `repository_dispatch` (type=mirror-accepted) | 由 mirror 派发(`/accept` atomgit 评论) | 等价 mirror issue 上 /accept |
 | `repository_dispatch` (type=preview-deploy) | 由 push-pr stage 自动 dispatch | 触发预览部署 |
 
 ### 6 stage 详解
 
+stage 脚本编号 01..06 对应 6 个状态机 stage(脚本里有 clone-portal 内联 setup,
+不算独立 stage);**07 是独立的 follow-up 命令,不属于 happy path,见下节**。
+
 ```text
-[1] requirement-analyst    读 issue → /tmp/.../requirements.md → 评论
-[2] architect              requirements → architecture-design.md
-    + design-reviewer 循环 ≤3 (verdict=PASSED 进下一阶段;NEEDS_ADJUSTMENT 修正;FAILED/3 轮失败)
-[3] clone-portal           持久 cache,checkout feature/issue-N(基于 origin/<portal default_branch>)
-[4] developer              改 portal 代码(在 portal working copy 里直接 Edit)
-    + code-reviewer 循环 ≤3 (读 git diff,verdict 同上)
-[5] tester                 补 vitest 用例 + pnpm test:unit
-[6] build smoke            pnpm install + pnpm build(best-effort,失败不阻塞)
-[7] push branch + createPR git push feature/issue-N + AtomGit createPR/updatePR fallback
+[01] requirement-analyst   读 issue → /tmp/.../requirements.md → 评论
+[02] architect             requirements → architecture-design.md
+     + design-reviewer 循环 ≤3 (verdict=PASSED 进下一阶段;NEEDS_ADJUSTMENT 修正;FAILED/3 轮失败)
+[--] clone-portal          (内联 setup)持久 cache,checkout feature/issue-N(基于 origin/<portal default_branch>)
+[03] developer             改 portal 代码(在 portal working copy 里直接 Edit)
+     + code-reviewer 循环 ≤3 (读 git diff,verdict 同上)
+[04] tester                补 vitest 用例 + pnpm test:unit
+[05] build smoke           pnpm install + pnpm build(best-effort,失败不阻塞)— lib/build-smoke.js
+[06] push branch + createPR git push feature/issue-N + AtomGit createPR/updatePR fallback
                            dispatch preview-deploy
 ```
 
-> stage **编号** 与 GH 协调 issue 上的 `stage:*` label 一一对应(`requirement` / `design` /
-> `implement` / `built` / `tested` / `pr-created`);build 是 best-effort 无单独 retry 命令
-> (失败不阻塞),其他每个 stage 都有对应 `/retry-<suffix>`(详见 ADR-0026)。
+> stage **id** 与 GH 协调 issue 上的 `stage:*` label 一一对应(`requirement` / `design` /
+> `implement` / `tested` / `built` / `pr-created`);build 是 best-effort 无单独 retry 命令
+> (失败不阻塞),其他每个 stage 都有对应 `/retry-<suffix>`(详见
+> [`packages/self-service/config/stages.yml`](../packages/self-service/config/stages.yml) +
+> ADR-0026)。
+
+### Stage 07 `/incorporate-review`(维护者评审纳入)
+
+PR 建好(`stage:pr-created`)后,维护者通常会在 atomgit PR 上留行内/一般评审。在 GH 协调
+issue 评论 `/incorporate-review` 触发本 stage:
+
+1. **拉评审**:`packages/shared/atomgit-pr-reviews` 取 atomgit PR 的行内 + 一般评论,严格过滤
+   `created_at > state.last_incorporated_review_at`(首次为 null = 全量)+ bot login 黑名单
+2. **回评协调 issue**(`markdown_slim`,无 dev-agent 引导段)+ 落盘 `review-feedback-<round>.md`
+3. **窄改**:把评审塞进 developer agent 的 `previous_review_feedback` 字段(带 prefix 标记
+   "👥 维护者评审"),developer 在已 checkout 的 feature 分支上 Edit/Write
+4. **Build smoke**(复用 `lib/build-smoke.js`):若 `state.build_ok === false`(上轮已失败)
+   则**跳过**省时间;否则跑一次,更新 `state.build_ok`
+5. **commit + force-push**:commit 标题沿用 `pr.title`(stage 06 起的标题),force-push 后远端
+   commit message 完全替换 — 多轮评审不污染时间线
+6. **回评 atomgit PR**:把"怎么改的"也回评到 atomgit PR,让维护者直接在原 PR 看到响应
+
+输入产物(必须存在):`state.portal_pr_number` / `state.portal_branch`(取 atomgit
+`PR.head.ref` 兜底)。
+输出产物:`state.last_incorporated_review_at` cursor + `state.review_incorporation_rounds`
+计数器。**stage label 不变**(仍是 `pr-created`),不是 retry,跑多轮也不重建 PR。
+
+边界(三类 review feedback):
+
+| 反馈来源 | 谁发现 | 反馈形式 | 处理路径 |
+| --- | --- | --- | --- |
+| stage 03 `code-reviewer` | LLM | review markdown | 03 内部 reviewer loop ≤3 轮 |
+| stage 04 `tester` 失败 | vitest | test report | 04 内部 test-driven 修复 |
+| stage 07 `/incorporate-review` | 维护者(人) | atomgit PR 行内/一般评论 | 独立 follow-up,**人工触发** |
+
+三类都走 developer 的 `previous_review_feedback`,但 prefix 不同,developer 据此识别来源
+(详见 [`developer.md`](../packages/self-service/.github/agents/developer.md))。
 
 ### state.json schema(self-service)
 
@@ -175,7 +213,7 @@ flowchart TB
 
 ```json
 {
-  "stage": "requirement|design|implement|built|tested|push-pr",
+  "stage": "requirement|design|implement|tested|built|pr-created",
   "issue_number": 42,
   "portal_owner": "openeuler",
   "portal_repo": "openEuler-portal",
@@ -185,11 +223,21 @@ flowchart TB
   "design_md": "/abs/path/architecture-design.md",
   "diff_summary": "...",
   "test_report": "...",
-  "pr_url": "https://atomgit.com/.../pulls/123",
+  "build_ok": true,
+  "build_phase": "build",
+  "build_log_file": "/abs/path/build.log",
+  "portal_pr_number": 123,
+  "portal_pr_url": "https://atomgit.com/.../pulls/123",
+  "portal_branch": "feature/issue-42",
+  "last_incorporated_review_at": "2026-05-20T14:21:00Z",
+  "review_incorporation_rounds": 2,
   "ts_started": "...",
   "ts_updated": "..."
 }
 ```
+
+`last_incorporated_review_at` + `review_incorporation_rounds` 是 stage 07 `/incorporate-review`
+独有字段;`build_ok=false` 会让下一轮 `/incorporate-review` 跳过 build smoke 省时间。
 
 由 [`packages/self-service/scripts/lib/work-context.js`](../packages/self-service/scripts/lib/work-context.js)
 的 `readState` / `writeState` 读写。
@@ -358,6 +406,29 @@ Body 必须包含 `## 涉及问题` 表格(scan 的唯一候选门槛):
 - mirror marker:`<!-- mirror-of: <atomgit_owner>/<atomgit_repo>#<N> -->`,贴在 GH mirror issue
   body 末尾,反查时解析 owner/repo 得到 portal alias
 
+### atomgit-pr-reviews(`packages/shared/atomgit-pr-reviews/`)
+
+self-service stage 07 `/incorporate-review` + geo-fix 后续同类命令复用的 PR 评审抓取库。
+
+- 单 export `fetchPullRequestReviewFeedback({owner, repo, pull_number, since, ignoreLogins})`
+- 同时拉**行内评论**(`/pulls/{n}/comments`)+ **一般评论**(`/issues/{n}/comments`,atomgit
+  把 PR 当 issue 复用 namespace),按 `created_at` 升序合并
+- 严格 cursor 过滤(`created_at > since`,同一时刻不重复)+ bot login 黑名单(大小写不敏感)
+- 返回两种 markdown 格式:
+  - `markdown` — 带"请逐条针对反馈精准修源代码"prompt-style 引导段,**喂给 developer agent**
+  - `markdown_slim` — 纯评论清单,**贴 GH 协调 issue / atomgit PR** 给人看,避免引导段噪音
+
+### lib/build-smoke(`packages/self-service/scripts/lib/build-smoke.js`)
+
+stage 05(happy path)+ stage 07(评审纳入后)共用的 `pnpm install --prefer-offline`
+→ `pnpm build` 执行器。日志 append 到同一份 `build.log`(多轮 build 串到一起方便排查),
+返回 `{ buildOk, phase, tail }`,best-effort 不阻塞。`formatBuildSmokeComment(...)` 拼贴
+评论 markdown(stage 5 / 7 UI 一致)。
+
+> geo-fix 链路有独立的 [`packages/geo-fix/scripts/lib/portal-build.js`](../packages/geo-fix/scripts/lib/portal-build.js)
+> — 那个是为了产 dist 给 post-fix-verify 用(自探 pm + script + output dir),意图不同,
+> 暂不合并(详见 ADR-0026 / TODO `atomgit-api.js 收编待办`)。
+
 ### mirror 流(`packages/self-service/scripts/mirror-accepted-issues.js`)
 
 `mirror-issues.yml` 30 分钟跑一次,遍历 portals.yml 注册的每个 portal:
@@ -444,22 +515,24 @@ portal-workflow/
 │   └── decisions.md                          ADR 历史(26 条决策记录)
 ├── packages/
 │   ├── shared/                               跨包共享(workspace 内部 deps)
-│   │   └── portal-registry/                  纳管 portal 注册表(权威唯一)
-│   │       ├── portals.yml                   alias / atomgit owner+repo+branch / website_url / accept_users
-│   │       ├── portals.js                    loader + mirror marker 解析(8 个 export)
-│   │       └── package.json                  name=portal-registry, deps=js-yaml
-│   ├── self-service/                         portal 主链路(6 stage)
+│   │   ├── portal-registry/                  纳管 portal 注册表(权威唯一)
+│   │   │   ├── portals.yml                   alias / atomgit owner+repo+branch / website_url / accept_users
+│   │   │   ├── portals.js                    loader + mirror marker 解析(8 个 export)
+│   │   │   └── package.json                  name=portal-registry, deps=js-yaml
+│   │   └── atomgit-pr-reviews/               atomgit PR 评审抓取 + 过滤 + 格式化(stage 07 / geo 同类命令复用)
+│   ├── self-service/                         portal 主链路(6 stage + 1 follow-up)
 │   │   ├── .github/agents/                   6 个 agent prompt
 │   │   ├── scripts/
-│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / stage-common ...
+│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / build-smoke / stage-common ...
 │   │   │   ├── stages/01..06-*.js            6 stage 脚本(含 review loop)
+│   │   │   ├── stages/07-incorporate-review.js  follow-up:维护者 PR 评审纳入 + force-push
 │   │   │   ├── preview-deploy.js             k8s 部署 (deploy/cleanup/status)
 │   │   │   ├── poll-pr-status.js             cron: 查 portal PR + cleanup + close issue
 │   │   │   ├── resolve-portal.js             workflow step: mirror marker → portal-registry
 │   │   │   ├── mirror-accepted-issues.js     cron: 多 portal 循环 mirror,按评论命令分流
 │   │   │   └── templates/vite-dev.yaml       k8s manifest 模板
 │   │   ├── config/stages.yml                 stage enum(发评论 / 打 label / retry)单一权威
-│   │   └── package.json                      axios / dotenv / js-yaml / portal-registry(workspace)
+│   │   └── package.json                      axios / dotenv / js-yaml / portal-registry / atomgit-pr-reviews(workspace)
 │   └── geo-fix/                              GEO 修复链路(5 stage)
 │       ├── .github/agents/                   geo-developer.md + geo-code-reviewer.md
 │       ├── scripts/
@@ -473,7 +546,7 @@ portal-workflow/
 │       │   └── poll-portal-status.js         (暂未启用)
 │       ├── config/communities.yml            geo 专属(site_hosts / sitemap_url),按 alias 关联 portal-registry
 │       ├── config/stages.yml                 geo 5 stage enum,单一权威
-│       └── package.json                      axios / jsdom / playwright-core / yaml / portal-registry(workspace)
+│       └── package.json                      axios / jsdom / playwright-core / yaml / portal-registry / atomgit-pr-reviews(workspace)
 ├── pnpm-workspace.yaml                       packages/* + packages/shared/* 声明
 ├── package.json                              workspace root(name=portal-workflow-monorepo,无 deps)
 ├── TODO.md                                   持续维护的 followup 清单

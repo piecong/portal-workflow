@@ -57,7 +57,19 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 state.json 持久化已有产物,retry 续跑不重头扫。
 
-### 5. PR 合并 → 自动关 issue
+### 5. 维护者评审纳入(`/incorporate-review`)
+
+PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mirror issue 评论
+`/incorporate-review`,workflow 会:
+
+1. 拉本轮新评审(基于 `last_incorporated_review_at` cursor,去掉 bot 评论)
+2. 喂给 developer 做窄改 → 同分支 force-push(commit 标题沿用首次 PR 标题,不变)
+3. 把"怎么改的"分别回评到 GH mirror issue + atomgit PR
+4. Build smoke 复跑(若上一轮已失败则跳过,省 10-15 分钟)
+
+不是 retry,是独立 follow-up 命令;跑完 stage label 仍是 `pr-created`,只更新轮次 cursor。
+
+### 6. PR 合并 → 自动关 issue
 
 `poll-pr-status.yml` 4 小时扫一次 `stage:pr-created` 的 issue,检测到 atomgit PR 合并就关 issue。
 两条链路共用同一个 cron。
