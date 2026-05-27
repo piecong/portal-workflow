@@ -172,8 +172,9 @@ const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 //   1) atomgit createPR 的 `issue` 字段(本文件下方 createPullRequest 调用传过去) —
 //      触发 atomgit web "关联 Issue" 区域(UI 区块),最终用户看 PR 时一眼能看到关联;
 //      同时配 close_related_issue:false 防止合并自动关 issue(那是 poll-pr-status 4h cron 的活)
-//   2) body 里再放一条显式 markdown 链接 —— 给 reviewer 一个 fallback 可点跳转,
-//      也避免 atomgit "关联 Issue" UI 出 bug 时彻底失联
+//   2) body 顶部放一行 `resolve #N` —— atomgit/Gitee 系会把它渲染成 issue 引用,
+//      作为 "关联 Issue" UI 区域之外的 fallback;auto-close 行为仍由 createPR 的
+//      close_related_issue:false 兜住,合并不会自动关 issue(对齐 poll-pr-status 设计)
 // 都仅在 portalIssueNumber 是从 mirror marker 解出的真实上游号时才用,否则跳过。
 const prTitle = `${commitType}: ${cleanTitle}`;
 const portalIssueNumber =
@@ -181,11 +182,11 @@ const portalIssueNumber =
     ? Number(env.portalIssueNumber)
     : null;
 const portalIssueLine =
-  portalIssueNumber !== null
-    ? `**关联 issue**: [#${portalIssueNumber}](https://${env.portalHost}/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber})`
-    : null;
+  portalIssueNumber !== null ? `resolve #${portalIssueNumber}` : null;
 const prBody = [
   portalIssueLine,
+  portalIssueLine ? `` : null,
+  portalIssueLine ? `___` : null,
   portalIssueLine ? `` : null,
   `## 需求摘要`,
   sanitizeForUpstream(excerpt(requirements, 60)),

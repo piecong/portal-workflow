@@ -335,7 +335,11 @@ function stripIssueRefs(s) {
 }
 
 export function buildPrBody(run, verify, critic, buildInfo) {
-  const relations = [run.geo_issue_url ? `[issue #${run.geo_issue_number}](${run.geo_issue_url})` : null].filter(Boolean);
+  // PR body 开头固定模板:`resolve #N` + `___` 分隔(对齐 self-service 06-push-pr.js)。
+  // `resolve #N` 是 atomgit 渲染时的 issue 引用占位 —— UI 上能点跳;auto-close 行为
+  // 由 atomgit-api.js createPullRequest 内部硬编码的 close_related_issue:false 兜住,
+  // 合并不会自动关 issue,统一由 poll-pr-status 4h cron 在 PR merge 后关。
+  const issueLine = run.geo_issue_number ? `resolve #${run.geo_issue_number}` : null;
 
   const verifyBadge = verify?.summary ? [
     verify.summary.fixed > 0 ? `✅ 已修复 ${verify.summary.fixed}` : null,
@@ -343,13 +347,18 @@ export function buildPrBody(run, verify, critic, buildInfo) {
     verify.summary.deferred > 0 ? `⏭ 跳过 ${verify.summary.deferred}` : null,
   ].filter(Boolean).join(' / ') : null;
 
-  const lines = [
-    `**关联**: ${relations.join(' · ') || '(无)'}`,
-    verifyBadge ? `\n**Verify**: ${verifyBadge}\n` : '',
+  const lines = [];
+  if (issueLine) {
+    lines.push(issueLine, '', '___', '');
+  }
+  if (verifyBadge) {
+    lines.push(`**Verify**: ${verifyBadge}`, '');
+  }
+  lines.push(
     `| URL | 问题 |`,
     `| --- | --- |`,
     ...run.urls.map(u => `| [${shortUrl(u.url)}](${u.url}) | ${u.question_id || '-'} |`),
-  ];
+  );
 
   if (verify?.checks?.length > 0) {
     lines.push('', '**Verify详情**', '', '| URL | 状态 | Before | After |', '| --- | --- | --- | --- |');
