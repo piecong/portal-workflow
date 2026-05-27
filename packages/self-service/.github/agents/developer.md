@@ -28,8 +28,10 @@
 - `design` — 已通过评审的设计文档(权威实现依据)
 - `portal_dir` — portal 仓本地 working copy 绝对路径(已 checkout 到 feature/issue-N 分支)
 - `portal_repo` — 仓信息对象:`alias` / `display_name` / `owner` / `repo` / `url` / `default_branch`
-- `branch_exists` — false=首次开发,true=同分支增量(/retry-develop)
-- `previous_review_feedback` — 若是 /retry,上一轮 code-reviewer 的反馈
+- `branch_exists` — false=首次开发,true=同分支增量(/retry-develop / 测试驱动修复)
+- `previous_review_feedback` — 上一轮反馈,可能来自:
+  - code-reviewer(/retry-develop 或 stage 03 内部 review loop)— 修代码风格 / 跨文件副作用 / 设计漏实现
+  - tester(stage 04 vitest 失败后的 test-driven 修复)— 反馈以 "⚠️ 上一轮 vitest 失败" 开头,附完整测试报告;**只**针对失败用例改源代码,**不**改测试用例蒙混
 
 ## 仓库说明
 

@@ -419,7 +419,9 @@ jobs:
           elif [ "$OUTCOME_STAGE2" = "failure" ]; then STAGE='[2/6] 架构设计 + 评审'; RETRY='/retry-design'   ; AGENT='architect + design-reviewer'
           elif [ "$OUTCOME_CLONE"  = "failure" ]; then STAGE='[3/6] 拉取 portal 仓'; RETRY='/retry-develop'  ; AGENT='clone-portal action'
           elif [ "$OUTCOME_STAGE3" = "failure" ]; then STAGE='[4/6] 代码开发 + 评审'; RETRY='/retry-develop'  ; AGENT='developer + code-reviewer'
-          elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE='[5/6] 测试';        RETRY='/retry-test'     ; AGENT='tester'
+          # stage 4 vitest 失败 → 默认让 developer 改代码(/retry-develop)
+          # 若确认是环境问题,stage 04 自己评论里会提示 /retry-test 逃生口
+          elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE='[5/6] 测试';        RETRY='/retry-develop'  ; AGENT='tester'
           elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE='[6/6] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr'; AGENT='push-pr'
           else                                         STAGE='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry'; AGENT='-'
           fi
