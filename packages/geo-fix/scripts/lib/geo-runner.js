@@ -335,11 +335,16 @@ function stripIssueRefs(s) {
 }
 
 export function buildPrBody(run, verify, critic, buildInfo) {
-  // PR body 开头固定模板:`resolve #N` + `___` 分隔(对齐 self-service 06-push-pr.js)。
-  // `resolve #N` 是 atomgit 渲染时的 issue 引用占位 —— UI 上能点跳;auto-close 行为
-  // 由 atomgit-api.js createPullRequest 内部硬编码的 close_related_issue:false 兜住,
-  // 合并不会自动关 issue,统一由 poll-pr-status 4h cron 在 PR merge 后关。
-  const issueLine = run.geo_issue_number ? `resolve #${run.geo_issue_number}` : null;
+  // PR body 开头固定模板:`## 相关 Issue` + `resolve <atomgit issue 完整 URL>` + `___` 分隔
+  // (对齐 self-service 06-push-pr.js)。
+  // 用完整 URL 而非裸 `#N`:跨仓贴 markdown 时更稳,不会被 atomgit 误解析成其他仓的 issue。
+  // auto-close 行为由 atomgit-api.js createPullRequest 内部硬编码的 close_related_issue:false
+  // 兜住,合并不会自动关 issue,统一由 poll-pr-status 4h cron 在 PR merge 后关。
+  // 上游 PR 必有对应的 atomgit 上游 issue,run.geo_issue_number 缺失视为流程异常直接抛。
+  if (!run.geo_issue_number) {
+    throw new Error('buildPrBody: run.geo_issue_number 缺失 — 上游 PR body 的"相关 Issue"段是必备的');
+  }
+  const issueUrl = `https://atomgit.com/${run.portal_owner}/${run.portal_repo}/issues/${run.geo_issue_number}`;
 
   const verifyBadge = verify?.summary ? [
     verify.summary.fixed > 0 ? `✅ 已修复 ${verify.summary.fixed}` : null,
@@ -348,9 +353,7 @@ export function buildPrBody(run, verify, critic, buildInfo) {
   ].filter(Boolean).join(' / ') : null;
 
   const lines = [];
-  if (issueLine) {
-    lines.push(issueLine, '', '___', '');
-  }
+  lines.push('## 相关 Issue', '', `resolve ${issueUrl}`, '', '___', '');
   if (verifyBadge) {
     lines.push(`**Verify**: ${verifyBadge}`, '');
   }

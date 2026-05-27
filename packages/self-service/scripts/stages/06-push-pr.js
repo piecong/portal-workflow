@@ -172,22 +172,31 @@ const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 //   1) atomgit createPR 的 `issue` 字段(本文件下方 createPullRequest 调用传过去) —
 //      触发 atomgit web "关联 Issue" 区域(UI 区块),最终用户看 PR 时一眼能看到关联;
 //      同时配 close_related_issue:false 防止合并自动关 issue(那是 poll-pr-status 4h cron 的活)
-//   2) body 顶部放一行 `resolve #N` —— atomgit/Gitee 系会把它渲染成 issue 引用,
-//      作为 "关联 Issue" UI 区域之外的 fallback;auto-close 行为仍由 createPR 的
+//   2) body 顶部 `## 相关 Issue` + `resolve <atomgit issue 完整 URL>` —— atomgit
+//      渲染时把完整 URL 当作 issue 引用,UI 上可点跳;auto-close 行为仍由 createPR 的
 //      close_related_issue:false 兜住,合并不会自动关 issue(对齐 poll-pr-status 设计)
-// 都仅在 portalIssueNumber 是从 mirror marker 解出的真实上游号时才用,否则跳过。
+//      用完整 URL 而非裸 `#N`:跨仓贴 markdown 时更稳,不会被误解析成其他仓的 issue。
+// 上游 PR 必有对应 atomgit 上游 issue(mirror 路径强制),portalIssueNumber 必须存在,
+// 否则当作流程异常直接抛 — 非 mirror 旧路径不再支持。
 const prTitle = `${commitType}: ${cleanTitle}`;
 const portalIssueNumber =
   process.env.PORTAL_ISSUE_NUMBER && /^\d+$/.test(process.env.PORTAL_ISSUE_NUMBER)
     ? Number(env.portalIssueNumber)
     : null;
-const portalIssueLine =
-  portalIssueNumber !== null ? `resolve #${portalIssueNumber}` : null;
+if (portalIssueNumber === null) {
+  throw new Error(
+    'PORTAL_ISSUE_NUMBER 缺失 — 上游 PR body 的"相关 Issue"段是必备的,' +
+    '请确认 resolve-portal.js 已从 mirror marker 解出 atomgit 上游 issue 号。'
+  );
+}
+const portalIssueUrl = `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber}`;
 const prBody = [
-  portalIssueLine,
-  portalIssueLine ? `` : null,
-  portalIssueLine ? `___` : null,
-  portalIssueLine ? `` : null,
+  `## 相关 Issue`,
+  ``,
+  `resolve ${portalIssueUrl}`,
+  ``,
+  `___`,
+  ``,
   `## 需求摘要`,
   sanitizeForUpstream(excerpt(requirements, 60)),
   ``,
@@ -201,7 +210,7 @@ const prBody = [
   `## 自动化校验`,
   `- Build smoke: ${state.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
   `- 单元测试: ${testStatusLabel(testResults)}`,
-].filter((l) => l !== null).join('\n');
+].join('\n');
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
 

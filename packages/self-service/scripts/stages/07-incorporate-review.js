@@ -29,7 +29,7 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { fetchPullRequestReviewFeedback } from 'atomgit-pr-reviews';
 import { runOpencode } from '../lib/opencode-run.js';
-import { addIssueComment, getIssue } from '../lib/github-api.js';
+import { addIssueComment } from '../lib/github-api.js';
 import {
   parseEnv,
   agentPromptFile,
@@ -43,7 +43,10 @@ import {
   pushToRemote,
   diffAgainstDefault,
 } from '../lib/portal-clone.js';
-import { getPullRequest } from '../lib/atomgit-api.js';
+import {
+  getPullRequest,
+  addIssueComment as atomgitAddComment,
+} from '../lib/atomgit-api.js';
 
 const env = parseEnv();
 const workDir = await ensureWorkDir(env.issueNumber);
@@ -154,7 +157,7 @@ await addIssueComment({
     `### 📥 维护者评审纳入 (第 ${rounds} 轮)\n\n` +
     `从 AtomGit PR ${state.portal_pr_url} 拉到 **${fetched.counts.total}** 条新评审 ` +
     `(行内 ${fetched.counts.inline} / 一般 ${fetched.counts.general}),正在让 \`developer\` 据此修正源代码…\n\n` +
-    fetched.markdown,
+    fetched.markdown_slim,
 });
 
 // 喂给 developer 做窄改 — 复用 stage 03 reproduceImplementation 的契约
@@ -186,12 +189,29 @@ await runOpencode({
 
 // 把 developer 修复说明也评论出来
 const implMd = await fs.readFile(implFile, 'utf8');
+const implCommentBody = `### 💻 维护者评审修复 (第 ${rounds} 轮)\n\n${implMd}`;
 await addIssueComment({
   owner: env.owner,
   repo: env.repo,
   issue_number: env.issueNumber,
-  body: `### 💻 维护者评审修复 (第 ${rounds} 轮)\n\n${implMd}`,
+  body: implCommentBody,
 });
+
+// 同步把"怎么改的"也回评到 atomgit PR — 留评审的维护者多半在 atomgit 那边,
+// 让他们直接在原 PR 上看到 dev agent 的回应,不用切回 GH 协调 issue。
+// atomgit PR 评论复用 issue comments endpoint(PR 号 = issue 号,共享 namespace)。
+// 回评失败不阻塞主流程 — GH 这边已经有完整记录,push 也会继续。
+try {
+  await atomgitAddComment({
+    owner: env.portalOwner,
+    repo: env.portalRepo,
+    issue_number: state.portal_pr_number,
+    body: implCommentBody,
+  });
+  logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}`);
+} catch (e) {
+  logStage('incorporate-review', `(回评 atomgit PR 失败,不影响主流程: ${e.message})`);
+}
 
 // 检查实际产生了 diff 没有 — 没有就别 commit/push(developer 可能判定不需要改)
 const stat = await diffAgainstDefault({
@@ -210,14 +230,13 @@ if (!stat.trim()) {
       `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`,
   });
 } else {
-  // 复用 stage 6 的 commit message 风格 — 但显式标识是"评审修复",方便 PR 时间线读
-  const issue = await getIssue({
-    owner: env.owner,
-    repo: env.repo,
-    issue_number: env.issueNumber,
-  });
-  const cleanTitle = (issue.title || '').replace(/^\s*\[mirror\](?:\[[^\]]+\])?\s*/i, '').trim();
-  const commitMsg = `fix(review): incorporate maintainer feedback (round ${rounds}) — ${cleanTitle || `issue #${env.portalIssueNumber}`}`;
+  // commit 标题沿用 stage 6 起的 PR 标题(pr.title 是上面已拿到的 atomgit PR 当前标题)。
+  // 原因:commitAll 走 `reset --mixed` + 重新 commit,force-push 后会**完全覆盖**远端
+  // commit message — 如果这里另起一个 `fix(review): ...` 前缀,维护者看到的 commit
+  // 标题会随每轮评审反复变化,既丢失 stage 6 推断好的 conventional type,也让 PR
+  // 时间线噪声大。沿用 pr.title 是最稳的选择:PR 标题与 commit 标题对齐,反复评审
+  // 也只改正文不改标题。
+  const commitMsg = pr.title;
 
   const committed = await commitAll({
     dir: portalDir,

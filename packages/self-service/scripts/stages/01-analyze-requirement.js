@@ -61,9 +61,9 @@ const issue = await getIssue({
 // (4 段结构化模板,质量高于原始 issue body)。
 // 反查 atomgit ref:GH mirror issue body 顶部嵌了 `<!-- mirror-of: owner/repo#N -->` marker
 // (由 mirror-accepted-issues.js 写入),用 parseMirrorMarker 解析。
+// /draft 是辅助命令(ADR-0024 / 0028 路径,可选)。有就用草案,没有就用原 body。
+// 维护者已经 /accept,说明他认可当前输入,不再向产物挂 ⚠ 提示,也不分流给 agent。
 let issueBody = issue.body || '(no body)';
-let inputSource = 'raw-issue';
-let draftVersion = null;
 const atomgitRef = parseMirrorMarker(issue.body);
 if (atomgitRef) {
   try {
@@ -75,17 +75,15 @@ if (atomgitRef) {
     const draft = findLatestDraftComment(comments);
     if (draft) {
       issueBody = draft.body;
-      inputSource = `draft-v${draft.version}`;
-      draftVersion = draft.version;
       logStage('requirement', `✓ using atomgit draft v${draft.version} as input (atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`);
     } else {
-      logStage('requirement', `⚠ atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number} 没有 portal-draft 评论,降级使用 GH issue body(推荐维护者先评论 /draft 校准需求)`);
+      logStage('requirement', `· atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number} 无 portal-draft 评论,使用 GH issue body`);
     }
   } catch (e) {
     logStage('requirement', `⚠ 拉 atomgit 评论失败,降级使用 GH issue body: ${e.message}`);
   }
 } else {
-  logStage('requirement', `⚠ GH issue body 没有 mirror-of marker,无法反查 atomgit issue,直接用 GH issue body`);
+  logStage('requirement', `· GH issue body 无 mirror-of marker,直接用 GH issue body`);
 }
 
 await runOpencode({
@@ -97,8 +95,6 @@ await runOpencode({
       number: issue.number,
       user: issue.user?.login,
     },
-    input_source: inputSource,
-    draft_version: draftVersion,
     portal_repo: buildPortalAgentContext(env, 'analyst'),
   },
   instruction: '基于 issue 内容,产出需求分析文档。',
@@ -129,8 +125,6 @@ await writeState(env.issueNumber, {
   stage: 'requirement',
   requirements_file: outputFile,
   change_type: changeType,
-  input_source: inputSource,
-  draft_version: draftVersion,
 });
 
 await setStageLabel({

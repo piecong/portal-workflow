@@ -19,28 +19,13 @@
 - ⚠️ 实现仓**托管在 AtomGit**(`atomgit.com`),**不在 GitHub 上**。引用文件请用
   `portal_repo.url` 拼出来的 atomgit 路径,不要拼 github.com 链接,也不要 `gh api`。
 
-## 输入假设
-
-`issue.body` **通常**已经是经过 `/draft` 命令产出的 4 段结构化模板
-(背景 / 期望行为 / 验收标准 / 范围),由维护者和 issue 作者在 atomgit 评论区
-对话校准后的版本。stage 1 runner 会优先把 `<!-- portal-draft v? -->` 评论正文
-喂进来,降级才用原始 GH issue body。
-
-判断逻辑:
-- `input_source` 字段 = `draft-v{N}` → 输入是结构化草案,**按既定模板直接抽字段**,
-  不要二次推断或扩展
-- `input_source` 字段 = `raw-issue` → 输入是原始 issue body,提交者没经 `/draft` 校准
-  → **输出顶部加一行** `> ⚠ 未经 /draft 校准,本次分析基于原始 issue body 推断,可能有偏差`,
-  然后再按下面文档结构尽量整理
-
 ## 输入
 
 上下文 JSON 里有:
 - `issue.title` — issue 标题
-- `issue.body` — issue 正文(草案或原始 body,见上方"输入假设")
+- `issue.body` — issue 正文(可能是 `/draft` 产出的 4 段结构化草案,也可能是原始 issue body;
+  无论哪种都按下面"文档结构"整理,不区别对待)
 - `issue.user.login` — 提交者
-- `input_source` — `draft-v{N}` 或 `raw-issue`,见上方判断逻辑
-- `draft_version` — 若是草案输入,这是版本号 N;否则 null
 - `portal_repo` — 实现仓信息对象(字段见上面"仓库说明")
 - `comment.body` — 触发的评论(可能是 `/accept` 或 `/retry`)
 

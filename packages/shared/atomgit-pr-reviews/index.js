@@ -114,31 +114,38 @@ function formatComment(c) {
   return `- **@${author}** · ${when}\n${body.split('\n').map((l) => `  > ${l}`).join('\n')}`;
 }
 
-function formatMarkdown(comments) {
+// 纯评论清单(无 prompt-style 引导段),给 GH 协调 issue / atomgit PR 等
+// 人面向的渠道用。dev agent 的 previous_review_feedback 用 formatMarkdown(带引导段)。
+function formatCommentList(comments) {
   if (comments.length === 0) return '';
   const inline = comments.filter((c) => c.type === 'inline');
   const general = comments.filter((c) => c.type === 'general');
   const sections = [];
-  sections.push('## 维护者 PR 评审反馈');
-  sections.push('');
-  sections.push(
-    '> 以下是 AtomGit PR 上维护者留下的、尚未处理的评审意见。请**逐条针对反馈精准修复源代码**,'
-  );
-  sections.push('> **不要**重新发挥;不要绕过评审意见。修完后所有改动会被推回同一 PR 分支。');
-  sections.push('');
   if (general.length > 0) {
-    sections.push(`### 💬 一般评论 (${general.length} 条)`);
+    sections.push(`**💬 一般评论 (${general.length} 条)**`);
     sections.push('');
     for (const c of general) sections.push(formatComment(c));
     sections.push('');
   }
   if (inline.length > 0) {
-    sections.push(`### 🔍 行内评审 (${inline.length} 条)`);
+    sections.push(`**🔍 行内评审 (${inline.length} 条)**`);
     sections.push('');
     for (const c of inline) sections.push(formatComment(c));
     sections.push('');
   }
   return sections.join('\n');
+}
+
+function formatMarkdown(comments) {
+  if (comments.length === 0) return '';
+  const preamble = [
+    '## 维护者 PR 评审反馈',
+    '',
+    '> 以下是 AtomGit PR 上维护者留下的、尚未处理的评审意见。请**逐条针对反馈精准修复源代码**,',
+    '> **不要**重新发挥;不要绕过评审意见。修完后所有改动会被推回同一 PR 分支。',
+    '',
+  ].join('\n');
+  return preamble + '\n' + formatCommentList(comments);
 }
 
 /**
@@ -218,6 +225,9 @@ export async function fetchPullRequestReviewFeedback({
   return {
     comments: kept,
     markdown: formatMarkdown(kept),
+    // markdown_slim: 无 prompt-style 引导段,给 GH 协调 issue / atomgit PR 等
+    // 人面向的渠道用。dev agent 的 previous_review_feedback 仍用 markdown(带引导)。
+    markdown_slim: formatCommentList(kept),
     latest_created_at: latest,
     counts: {
       inline: kept.filter((c) => c.type === 'inline').length,
