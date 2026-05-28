@@ -37,6 +37,35 @@ function client() {
   });
 }
 
+// 评论专用 client:所有写到 atomgit 上游(issue / PR)的评论统一署名 w-robot,
+// 不要署名管理员账号(ATOMGIT_TOKEN)。管理员账号是流水线运维身份(建 PR / 改 label /
+// 合 PR 都用它),把它当成评论作者会让上游用户误以为是"某个真人维护者亲自回复",
+// 也跟 commit author(w-robot,GIT_AUTHOR_NAME/EMAIL 配的)不一致,看 PR 时间线
+// 会出现 commit 是 w-robot、评论是管理员的割裂感。
+//
+// 策略:ATOMGIT_ROBOT_TOKEN 存在 → 用它(w-robot);否则 fallback ATOMGIT_TOKEN
+// (旧环境 / 本地脚本 / 没配机器人账号的下游 portal 仍能跑,只是评论署名变成管理员)。
+// 适用范围:addIssueComment / addPullRequestComment 这两个写评论的函数,其它
+// (createPullRequest / updatePullRequest / closeIssue / addLabels …)仍走 admin
+// ATOMGIT_TOKEN,因为这些是仓库状态变更,机器人账号通常没权限。
+// 历史背景:ADR-0029 原本要求在每个调用点做 scoped swap,代码到处是 try/finally
+// 还原 env;现在把策略下沉到 lib 层,调用点不需要任何 swap 样板。
+function commentClient() {
+  const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
+  return axios.create({
+    baseURL: BASE,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'portal-workflow',
+    },
+    timeout: 30000,
+    validateStatus: (s) => s < 500,
+  });
+}
+
 async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
   let lastErr;
   for (let i = 0; i < max; i++) {
@@ -175,7 +204,8 @@ export async function listIssueComments({ owner, repo, issue_number, per_page = 
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      const res = await client().post(
+      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
+      const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
       );
@@ -195,7 +225,8 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
 export async function addPullRequestComment({ owner, repo, pull_number, body }) {
   return retry(
     async () => {
-      const res = await client().post(
+      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
+      const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`,
         { body }
       );

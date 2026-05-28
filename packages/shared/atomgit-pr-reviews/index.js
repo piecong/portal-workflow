@@ -90,6 +90,15 @@ function normalizeLogin(s) {
   return typeof s === 'string' ? s.trim().toLowerCase() : '';
 }
 
+// bot 评论一律不喂给 developer agent — 开源社区 PR 上常有大量 CI / lint / coverage / cla
+// 等机器回复(openeuler-ci-bot / github-actions[bot] / sonarcloud[bot] / dependabot ...),
+// 这些不是维护者评审意见,喂回去只会污染 previous_review_feedback,让 dev agent 误以为
+// 要"修 bot 抱怨"。约定:**机器账号的 login 一定含 "bot" 子串**(社区惯例)。
+// 大小写不敏感;额外白名单(ignoreLogins)叠加生效。
+function isBot(login) {
+  return /bot/i.test(login || '');
+}
+
 function afterCursor(createdAt, since) {
   if (!since) return true;
   // 严格大于 — 同一时刻的评论上一轮已经收过
@@ -149,7 +158,9 @@ function formatMarkdown(comments) {
  * @param {string} params.repo             atomgit repo name
  * @param {number} params.pull_number      atomgit PR 号
  * @param {string} [params.since]          ISO8601 cursor;只返回 created_at > since 的评论。空 = 全部
- * @param {string[]} [params.ignoreLogins] 要过滤掉的 login 列表(大小写不敏感),通常传 bot 账号
+ * @param {string[]} [params.ignoreLogins] 额外要过滤掉的 login 列表(大小写不敏感)。
+ *   注意:**login 含 "bot" 子串的账号已自动过滤**(社区机器人惯例),无需重复列入;
+ *   这个参数只用来过滤非 bot 但仍要忽略的账号(例:提交者自己留的笔记型评论)
  * @param {string} [params.token]          ATOMGIT_TOKEN;不传走 env
  * @returns {Promise<{
  *   comments: Array<{ id: number, type: 'inline'|'general', login: string, body: string,
@@ -204,6 +215,7 @@ export async function fetchPullRequestReviewFeedback({
   // /incorporate-review 命令本身也是 GH 评论 — 不会出现在 atomgit PR 评论里,无需过滤命令文本
 
   const kept = allRaw.filter((c) => {
+    if (isBot(c.login)) return false;
     if (ignore.has(normalizeLogin(c.login))) return false;
     if (!afterCursor(c.created_at, since)) return false;
     return true;

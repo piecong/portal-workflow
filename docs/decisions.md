@@ -1375,7 +1375,7 @@
   - `.github/workflows/mirror-issues.yml` + `packages/self-service/scripts/mirror-accepted-issues.js`
     (接纳回评 "🤖 已接纳本 issue,自动化处理流程已启动")
   - `.github/workflows/self-service.yml` + `packages/self-service/scripts/stages/07-incorporate-review.js`
-    (stage 07 回评 atomgit PR 的"修改点摘要 / 维护者评审修复"评论;走 PR 级评论端点
+    (stage 07 回评 atomgit PR 的"修改点摘要 / PR Review意见修复"评论;走 PR 级评论端点
     `atomgit-api.addPullRequestComment`(POST /pulls/N/comments),scoped swap,
     只覆盖本次评论,后续 pushToRemote 仍走 admin)
   - 上下文延续 ADR-0020(单 token 主链路) + ADR-0028(`/draft` 引入)

@@ -117,21 +117,13 @@ async function main() {
     `[incorporate-review] round=${rounds} PR=#${prNumber} branch=${branch} cursor=${cursor || '(none — 首次拉)'}`
   );
 
-  // bot login 过滤 — 跟 self-service stage 07 对齐:atomgit 上偶发会出现 push 评论 /
-  // preview-deploy 自动回复;这些是流水线生成的,不应作为 maintainer 评审喂回 developer。
-  const ignoreLogins = [
-    process.env.GIT_AUTHOR_NAME,
-    process.env.ATOMGIT_BOT_LOGIN,
-    'w-robot',
-    'portal-workflow-bot',
-  ].filter(Boolean);
-
+  // bot 评论(openeuler-ci-bot / github-actions[bot] / cla-bot / w-robot 自身回评 …) 由
+  // atomgit-pr-reviews 按 /bot/i regex 自动过滤(含 "robot" 子串也命中),这里不再列白名单。
   const fetched = await fetchPullRequestReviewFeedback({
     owner: env.portalOwner,
     repo: env.portalRepo,
     pull_number: prNumber,
     since: cursor,
-    ignoreLogins,
   });
   log(
     `[incorporate-review] fetched: total=${fetched.counts.total} ` +
@@ -218,7 +210,7 @@ async function main() {
   // 把 developer 修复说明也评论出来
   let implMd = '';
   if (fs.existsSync(outputMd)) implMd = fs.readFileSync(outputMd, 'utf-8').slice(0, 4000);
-  await commentGh(env, `### 💻 维护者评审修复 (第 ${rounds} 轮)\n\n${implMd || '(geo-developer 未产出 output)'}`);
+  await commentGh(env, `### 💻 PR Review意见修复 (第 ${rounds} 轮)\n\n${implMd || '(geo-developer 未产出 output)'}`);
 
   // 检查实际产生了 diff 没 — 没有就别 commit/push(developer 可能判定不需要改)
   const status = sh('git status --porcelain', { cwd: workDir }).trim();

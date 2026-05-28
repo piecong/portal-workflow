@@ -469,7 +469,7 @@ jobs:
           elif [ "$OUTCOME_STAGE3" = "failure" ]; then STAGE_LABEL='[3/5] Build';            RETRY='/retry-build'  ; AGENT='portal-build'
           elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE_LABEL='[4/5] SEO 静态校验';       RETRY='/retry-test'   ; AGENT='post-fix-verify'
           elif [ "$OUTCOME_STAGE5" = "failure" ]; then STAGE_LABEL='[5/5] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr' ; AGENT='push-pr'
-          elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE_LABEL='纳入维护者评审';            RETRY='/incorporate-review'; AGENT='incorporate-review (geo-developer)'
+          elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE_LABEL='纳入 PR Review意见';        RETRY='/incorporate-review'; AGENT='incorporate-review (geo-developer)'
           else                                         STAGE_LABEL='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry-geo'; AGENT='-'
           fi
 

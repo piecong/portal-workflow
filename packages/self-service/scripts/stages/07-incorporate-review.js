@@ -94,21 +94,15 @@ logStage(
   `round=${rounds} PR=#${state.portal_pr_number} branch=${branch} cursor=${cursor || '(none — 首次拉)'}`
 );
 
-// 过滤掉 bot 自身留下的评论 — atomgit 上偶发会出现 push 评论 / preview-deploy 自动回复;
-// 这些是流水线生成的,不是维护者评审意见,不应作为 previous_review_feedback 喂回去。
-const ignoreLogins = [
-  process.env.GIT_AUTHOR_NAME,
-  process.env.ATOMGIT_BOT_LOGIN,
-  'w-robot',
-  'portal-workflow-bot',
-].filter(Boolean);
-
+// atomgit PR 上经常有大量机器人评论:openeuler-ci-bot / github-actions[bot] / cla-bot /
+// w-robot 自己的 push 评论 / preview-deploy 回复 …… 这些不是维护者评审意见,喂给 developer
+// 只会污染 previous_review_feedback。atomgit-pr-reviews 已按 /bot/i regex 自动过滤所有
+// 含 "bot" 子串的 login(社区惯例,"robot" 也匹配 → w-robot 顺带捕获),这里不再列白名单。
 const fetched = await fetchPullRequestReviewFeedback({
   owner: env.portalOwner,
   repo: env.portalRepo,
   pull_number: state.portal_pr_number,
   since: cursor,
-  ignoreLogins,
 });
 
 logStage(
@@ -265,7 +259,7 @@ await runOpencode({
 
 // 把 developer 修复说明也评论出来
 const implMd = await fs.readFile(implFile, 'utf8');
-const implCommentBody = `### 💻 维护者评审修复 (第 ${rounds} 轮)\n\n${implMd}`;
+const implCommentBody = `### 💻 PR Review意见修复 (第 ${rounds} 轮)\n\n${implMd}`;
 await addIssueComment({
   owner: env.owner,
   repo: env.repo,
@@ -280,14 +274,8 @@ await addIssueComment({
 // 同号 issue(gzbang/vue-test#2 案)。回评失败不阻塞主流程 — GH 这边已经有完整记录,
 // push 也会继续。
 //
-// scope:仅本次评论调用临时把 ATOMGIT_TOKEN swap 到 ROBOT_TOKEN,让评论署名跟 commit
-// author(w-robot)对齐(ADR-0029)。完事立即还原 — 后面 pushToRemote 仍需要管理员
-// ATOMGIT_TOKEN(单 token push 模型,详见 lib/portal-clone.js)。
-const _origAtomgitToken = process.env.ATOMGIT_TOKEN;
-if (process.env.ATOMGIT_ROBOT_TOKEN) {
-  process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
-  logStage('incorporate-review', 'using ATOMGIT_ROBOT_TOKEN (w-robot) for the upcoming PR comment only');
-}
+// 署名:atomgitAddPRComment 已自带 ROBOT_TOKEN 优先(见 lib/atomgit-api.js commentClient),
+// 调用点不再做 scoped swap;ADR-0029 的策略保留,实现下沉到 lib 层。
 try {
   await atomgitAddPRComment({
     owner: env.portalOwner,
@@ -298,8 +286,6 @@ try {
   logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}`);
 } catch (e) {
   logStage('incorporate-review', `(回评 atomgit PR 失败,不影响主流程: ${e.message})`);
-} finally {
-  process.env.ATOMGIT_TOKEN = _origAtomgitToken;
 }
 
 // 检查实际产生了 diff 没有 — 没有就别 commit/push(developer 可能判定不需要改)
@@ -321,11 +307,7 @@ if (!stat.trim()) {
   });
   // 同步回评 atomgit PR — 维护者主要在 atomgit 那边盯 PR,这里不发就只剩"💻 修改点摘要"
   // 一条,看不出本轮是不是真的做了 push,容易被理解成"机器人卡了"。走 PR 级评论端点
-  // (atomgitAddPRComment,理由同上),署名走 ROBOT_TOKEN(ADR-0029,scoped swap)。
-  const _origAtomgitToken2 = process.env.ATOMGIT_TOKEN;
-  if (process.env.ATOMGIT_ROBOT_TOKEN) {
-    process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
-  }
+  // (atomgitAddPRComment,理由同上);署名 w-robot 由 lib commentClient 统一处理。
   try {
     await atomgitAddPRComment({
       owner: env.portalOwner,
@@ -336,8 +318,6 @@ if (!stat.trim()) {
     logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}(无改动提示)`);
   } catch (e) {
     logStage('incorporate-review', `(回评 atomgit PR 无改动提示失败,不影响主流程: ${e.message})`);
-  } finally {
-    process.env.ATOMGIT_TOKEN = _origAtomgitToken2;
   }
 } else {
   // Build smoke(best-effort,跟 stage 5 同一 lib,append 到同一份 build.log)。

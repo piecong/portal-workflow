@@ -24,6 +24,30 @@ function client() {
   });
 }
 
+// 评论专用 client:所有写到 atomgit 上游(issue / PR)的评论统一署名 w-robot,
+// 不要署名管理员账号(ATOMGIT_TOKEN)。管理员账号是流水线运维身份(建 PR / 改 label),
+// 让它当评论作者会让上游用户误以为是真人维护者亲自回复,也跟 commit author(w-robot,
+// 由 GIT_AUTHOR_NAME/EMAIL 配的)不一致,看 PR 时间线会割裂。
+//
+// 策略:ATOMGIT_ROBOT_TOKEN 存在 → 用它;否则 fallback ATOMGIT_TOKEN(旧环境兼容)。
+// 仅 addIssueComment 走这里,createPullRequest / updatePullRequest 仍走 admin。
+// 对齐 self-service 侧 lib/atomgit-api.js 的同名函数。
+function commentClient() {
+  const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
+  return axios.create({
+    baseURL: BASE,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'geo-fix-workflow',
+    },
+    timeout: 30000,
+    validateStatus: (s) => s < 500,
+  });
+}
+
 // 通用重试:网络错误 + 5xx + 429,指数退避
 // 业务异常(err.nonRetryable=true)直接抛,不再尝试
 // AtomGit 反人类:限流时 HTTP status=400,真实 429 藏在 body.error_code(见 rejectOn4xx)
@@ -147,7 +171,8 @@ export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      const res = await client().post(
+      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
+      const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
       );

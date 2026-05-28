@@ -458,7 +458,7 @@ jobs:
           # 若确认是环境问题,stage 04 自己评论里会提示 /retry-test 逃生口
           elif [ "$OUTCOME_STAGE4" = "failure" ]; then STAGE='[5/6] 测试';        RETRY='/retry-develop'  ; AGENT='tester'
           elif [ "$OUTCOME_STAGE6" = "failure" ]; then STAGE='[6/6] 推 AtomGit 分支 + 提 PR'; RETRY='/retry-pr'; AGENT='push-pr'
-          elif [ "$OUTCOME_STAGE7" = "failure" ]; then STAGE='纳入维护者评审'; RETRY='/incorporate-review'; AGENT='incorporate-review (developer)'
+          elif [ "$OUTCOME_STAGE7" = "failure" ]; then STAGE='纳入 PR Review意见'; RETRY='/incorporate-review'; AGENT='incorporate-review (developer)'
           else                                         STAGE='未知阶段(可能 progress-board 或 yml step 自身失败)'; RETRY='/retry'; AGENT='-'
           fi
 
