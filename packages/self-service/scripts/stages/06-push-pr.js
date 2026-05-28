@@ -190,7 +190,10 @@ if (portalIssueNumber === null) {
     '请确认 resolve-portal.js 已从 mirror marker 解出 atomgit 上游 issue 号。'
   );
 }
-const portalIssueUrl = `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber}`;
+// 注意:这里强制走 gitcode.com 域名而非 atomgit.com — atomgit 上游 CI 只识别 gitcode
+// 域名的 issue 链接来做"PR ↔ Issue 自动关联";写成 atomgit.com 时 CI 不解析,关联
+// 不生效。仅 PR body 的"相关 Issue"段需要这层换皮,其他对外文案沿用 atomgit.com。
+const portalIssueUrl = `https://gitcode.com/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber}`;
 // stage 06 不传 upstream_sha — 首次建 PR 不展示 rebase 信息(stage 07 review 后才有意义)
 const prBody = buildPrBody({
   portalIssueUrl,

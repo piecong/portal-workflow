@@ -401,8 +401,11 @@ if (!stat.trim()) {
     // 失败不阻塞 — push 已成功是主结果,body 没刷新让维护者从 commit 列表也能看出本轮。
     const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
     if (rawPortalIssue && /^\d+$/.test(rawPortalIssue)) {
+      // 域名走 gitcode.com 而非 atomgit.com — atomgit 上游 CI 只识别 gitcode
+      // 域名做 PR↔Issue 自动关联;atomgit.com 时 CI 不解析。仅 PR body"相关 Issue"
+      // 段需要此换皮,其他对外文案沿用 atomgit.com。与 stage 06-push-pr.js 同源。
       const portalIssueUrl =
-        `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/issues/${Number(env.portalIssueNumber)}`;
+        `https://gitcode.com/${env.portalOwner}/${env.portalRepo}/issues/${Number(env.portalIssueNumber)}`;
       const refreshedBody = buildPrBody({
         portalIssueUrl,
         requirements,
