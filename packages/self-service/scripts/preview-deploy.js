@@ -4,9 +4,10 @@
 // 移植自 openEuler-portal-mirror/scripts/pr-preview.js, 改造点:
 //   - PR resolver: GitHub gh CLI → atomgit-api.getPullRequest
 //   - clone URL 风格: x-access-token → oauth2 (AtomGit token 形式)
-//   - 评论:
-//       - AtomGit PR 评论用 atomgit-api.addIssueComment (issue/PR API 路径相同)
-//       - 触发本仓 portal-workflow issue 回评用 github-api.addIssueComment
+//   - 评论:**只回评本仓 portal-workflow 协调 issue**(github-api.addIssueComment)。
+//     不再写 atomgit:atomgit issue/PR 编号独立(参见 atomgit-api.js addPullRequestComment 注释),
+//     之前误把预览结果发到 issues/{PR}/comments 导致同号 issue 收到污染评论
+//     (gzbang/vue-test#2 案);维护者要看预览 URL 走 GH 协调 issue 那侧。
 //
 // 用法:
 //   preview-deploy.js deploy   --pr <N> --issue <portal-workflow-issue> --branch <feature/issue-N>
@@ -17,7 +18,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { kubectl, log, ghaNotice, sleep } from './lib/kubectl.js';
 import { renderTemplate, stripEmptyTlsSecret, resolveTemplate } from './lib/render.js';
-import { getPullRequest as atomgitGetPullRequest, addIssueComment as atomgitAddIssueComment } from './lib/atomgit-api.js';
+import { getPullRequest as atomgitGetPullRequest } from './lib/atomgit-api.js';
 import { addIssueComment as ghAddIssueComment } from './lib/github-api.js';
 
 const NAMESPACE = process.env.PREVIEW_NAMESPACE || 'portal-preview';
@@ -326,39 +327,26 @@ async function main() {
     setResult('report', msg);
     rc = 2;
   }
-  // 评论 PR (用 atomgit-api, issue/PR 评论 API 同一个 endpoint)
+  // 只回评本仓 portal-workflow 协调 issue — atomgit 那侧不发(头部注释解释了原因)
   const reportMd = _RESULT.report || '';
-  if (args.cmd !== 'status' && reportMd) {
+  if (args.cmd !== 'status' && reportMd && args.coordinatorIssue) {
     let head;
     if (_RESULT.ready === 'cleanup') head = '## 🧹 预览已清理';
     else if (_RESULT.ready === 'true' && _RESULT.preview_url) head = `## 🚢 预览部署\n\n**预览地址: ${_RESULT.preview_url}**`;
     else head = '## 🚢 预览部署';
     try {
-      await atomgitAddIssueComment({
-        owner: args.portalOwner,
-        repo: args.portalRepo,
-        issue_number: args.pr,
-        body: `${head}\n\n${reportMd}`,
-      });
-    } catch (e) {
-      log(`AtomGit PR 评论失败 (不阻塞): ${e.message}`);
-    }
-    // 也回评本仓的协调 issue
-    if (args.coordinatorIssue) {
-      try {
-        const ghOwner = (process.env.GITHUB_REPOSITORY || '').split('/')[0];
-        const ghRepo = (process.env.GITHUB_REPOSITORY || '').split('/')[1];
-        if (ghOwner && ghRepo) {
-          await ghAddIssueComment({
-            owner: ghOwner,
-            repo: ghRepo,
-            issue_number: Number(args.coordinatorIssue),
-            body: `${head}\n\n${reportMd}`,
-          });
-        }
-      } catch (e) {
-        log(`本仓 issue 回评失败 (不阻塞): ${e.message}`);
+      const ghOwner = (process.env.GITHUB_REPOSITORY || '').split('/')[0];
+      const ghRepo = (process.env.GITHUB_REPOSITORY || '').split('/')[1];
+      if (ghOwner && ghRepo) {
+        await ghAddIssueComment({
+          owner: ghOwner,
+          repo: ghRepo,
+          issue_number: Number(args.coordinatorIssue),
+          body: `${head}\n\n${reportMd}`,
+        });
       }
+    } catch (e) {
+      log(`本仓 issue 回评失败 (不阻塞): ${e.message}`);
     }
   }
   await dumpResult(args.resultFile, { exit_code: rc, ...args });

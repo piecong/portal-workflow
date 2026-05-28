@@ -45,7 +45,7 @@ import {
 } from '../lib/portal-clone.js';
 import {
   getPullRequest,
-  addIssueComment as atomgitAddComment,
+  addPullRequestComment as atomgitAddPRComment,
 } from '../lib/atomgit-api.js';
 import { runBuildSmoke, formatBuildSmokeComment } from '../lib/build-smoke.js';
 
@@ -200,8 +200,10 @@ await addIssueComment({
 
 // 同步把"怎么改的"也回评到 atomgit PR — 留评审的维护者多半在 atomgit 那边,
 // 让他们直接在原 PR 上看到 dev agent 的回应,不用切回 GH 协调 issue。
-// atomgit PR 评论复用 issue comments endpoint(PR 号 = issue 号,共享 namespace)。
-// 回评失败不阻塞主流程 — GH 这边已经有完整记录,push 也会继续。
+// 用 PR 级评论端点(POST /pulls/N/comments),**不要**用 issue endpoint:atomgit 的
+// issue 和 PR 编号不共享(参见 atomgit-api.js addPullRequestComment 注释)— 误用会污染
+// 同号 issue(gzbang/vue-test#2 案)。回评失败不阻塞主流程 — GH 这边已经有完整记录,
+// push 也会继续。
 //
 // scope:仅本次评论调用临时把 ATOMGIT_TOKEN swap 到 ROBOT_TOKEN,让评论署名跟 commit
 // author(w-robot)对齐(ADR-0029)。完事立即还原 — 后面 pushToRemote 仍需要管理员
@@ -212,10 +214,10 @@ if (process.env.ATOMGIT_ROBOT_TOKEN) {
   logStage('incorporate-review', 'using ATOMGIT_ROBOT_TOKEN (w-robot) for the upcoming PR comment only');
 }
 try {
-  await atomgitAddComment({
+  await atomgitAddPRComment({
     owner: env.portalOwner,
     repo: env.portalRepo,
-    issue_number: state.portal_pr_number,
+    pull_number: state.portal_pr_number,
     body: implCommentBody,
   });
   logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}`);
@@ -243,17 +245,17 @@ if (!stat.trim()) {
     body: noChangeBody,
   });
   // 同步回评 atomgit PR — 维护者主要在 atomgit 那边盯 PR,这里不发就只剩"💻 修改点摘要"
-  // 一条,看不出本轮是不是真的做了 push,容易被理解成"机器人卡了"。署名跟评论摘要那条
-  // 一样走 ROBOT_TOKEN(ADR-0029,scoped swap)。
+  // 一条,看不出本轮是不是真的做了 push,容易被理解成"机器人卡了"。走 PR 级评论端点
+  // (atomgitAddPRComment,理由同上),署名走 ROBOT_TOKEN(ADR-0029,scoped swap)。
   const _origAtomgitToken2 = process.env.ATOMGIT_TOKEN;
   if (process.env.ATOMGIT_ROBOT_TOKEN) {
     process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
   }
   try {
-    await atomgitAddComment({
+    await atomgitAddPRComment({
       owner: env.portalOwner,
       repo: env.portalRepo,
-      issue_number: state.portal_pr_number,
+      pull_number: state.portal_pr_number,
       body: noChangeBody,
     });
     logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}(无改动提示)`);

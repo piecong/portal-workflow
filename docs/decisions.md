@@ -1375,7 +1375,8 @@
   - `.github/workflows/mirror-issues.yml` + `packages/self-service/scripts/mirror-accepted-issues.js`
     (接纳回评 "🤖 已接纳本 issue,自动化处理流程已启动")
   - `.github/workflows/self-service.yml` + `packages/self-service/scripts/stages/07-incorporate-review.js`
-    (stage 07 回评 atomgit PR 的"修改点摘要 / 维护者评审修复"评论;scoped swap,
+    (stage 07 回评 atomgit PR 的"修改点摘要 / 维护者评审修复"评论;走 PR 级评论端点
+    `atomgit-api.addPullRequestComment`(POST /pulls/N/comments),scoped swap,
     只覆盖本次评论,后续 pushToRemote 仍走 admin)
   - 上下文延续 ADR-0020(单 token 主链路) + ADR-0028(`/draft` 引入)
 - 上下文: ADR-0020 已经把主链路统一到 `ATOMGIT_TOKEN`(管理员账号),`ATOMGIT_ROBOT_TOKEN`
@@ -1409,9 +1410,16 @@
   - mirror 整体 swap 安全:本进程对 atomgit 的写操作**只有一处**(接纳回评),
     其他都是 read(public 仓 robot 也能 read)
   - 07-incorporate-review.js 的 swap 是 **scoped**(只 try/finally 包住那一次
-    `atomgitAddComment`):因为同进程后面还要 pushToRemote(force-push 到 feature 分支),
-    而 lib/portal-clone.js 的 push 模型现在统一吃 ATOMGIT_TOKEN env,robot 跨 portal 仓
-    push 权限不稳定(详见 self-service.yml env 块注释),因此 push 必须仍跑 admin
+    `atomgitAddPRComment` 调用,有改动 / 无改动两条路径各一处):因为同进程后面还要
+    pushToRemote(force-push 到 feature 分支),而 lib/portal-clone.js 的 push 模型现在
+    统一吃 ATOMGIT_TOKEN env,robot 跨 portal 仓 push 权限不稳定(详见 self-service.yml
+    env 块注释),因此 push 必须仍跑 admin
+  - 07 这两次回评走 **PR 级评论端点**(`POST /pulls/N/comments`),不再走 issues 端点。
+    背景:atomgit/gitcode 的 issue 和 PR 编号不共享空间,`POST /issues/N/comments`
+    会写到 issue #N(可能完全无关),误用导致同号 issue 收到污染评论(gzbang/vue-test#2 案);
+    `preview-deploy.js` 同样犯过此误,本轮一并修掉(直接移除 atomgit 那条,只保留 GH
+    协调 issue 回评 — 预览 URL 维护者从 GH 那侧看)。新增 `atomgit-api.addPullRequestComment`
+    专门做 general PR comment
   - 主链路 push / createPR / 06-push-pr 回评 / progress-board 等继续严格走 admin token
     路径,**不引入** ROBOT_TOKEN swap,ADR-0020 边界不变
   - 长期 contract:**只**有"回 atomgit 上游 + 纯评论 + 不涉及 push/label/state"的

@@ -186,6 +186,26 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   );
 }
 
+// PR 级评论(general PR comment,非行内)— 走 pulls 命名空间,不要混到 issues 命名空间。
+// 背景: atomgit/gitcode 的 issue 和 PR **不共享编号空间**,`POST /issues/N/comments`
+// 写到的是 issue #N(可能完全无关),不是 PR #N — 之前 preview-deploy / stage 07
+// 误用 addIssueComment(issue_number=PR_NUM) 导致评论错落到同号 issue 上(gzbang/vue-test#2 案)。
+// 不传 path/position = general 评论(挂在 PR Conversation 顶层),传了就是 inline。本函数
+// 只暴露 general 用法;真要 inline reply 走 atomgit-pr-reviews 那条线。
+export async function addPullRequestComment({ owner, repo, pull_number, body }) {
+  return retry(
+    async () => {
+      const res = await client().post(
+        `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`,
+        { body }
+      );
+      rejectOn4xx(res, 'addPullRequestComment');
+      return res.data;
+    },
+    { label: `addPullRequestComment(${owner}/${repo}#${pull_number})` }
+  );
+}
+
 export class PullRequestAlreadyExistsError extends Error {
   constructor(existingNumber, raw) {
     super(`Another open PR already exists: #${existingNumber}`);
