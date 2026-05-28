@@ -124,7 +124,7 @@ if (fetched.counts.total === 0) {
     repo: env.repo,
     issue_number: env.issueNumber,
     body:
-      `### 📭 维护者评审纳入 (第 ${rounds} 轮)\n\n` +
+      `### 📭 PR Review意见纳入 (第 ${rounds} 轮)\n\n` +
       `AtomGit PR ${state.portal_pr_url} 上没有新的非 bot 评论(cursor=\`${cursor || '(首次)'}\`),跳过修正。\n\n` +
       `> 若你刚刚留了评审,请确认评论已经发布;或 GitHub 协调 issue 与 atomgit PR 是否对应(state.portal_pr_number=#${state.portal_pr_number})。`,
   });
@@ -219,7 +219,7 @@ await addIssueComment({
   repo: env.repo,
   issue_number: env.issueNumber,
   body:
-    `### 📥 维护者评审纳入 (第 ${rounds} 轮)\n\n` +
+    `### 📥 PR Review意见纳入 (第 ${rounds} 轮)\n\n` +
     `从 AtomGit PR ${state.portal_pr_url} 拉到 **${fetched.counts.total}** 条新评审 ` +
     `(行内 ${fetched.counts.inline} / 一般 ${fetched.counts.general}),正在让 \`developer\` 据此修正源代码…\n\n` +
     fetched.markdown_slim,
@@ -297,7 +297,7 @@ const stat = await diffAgainstDefault({
 let pushed = false;
 if (!stat.trim()) {
   const noChangeBody =
-    `ℹ️ 第 ${rounds} 轮维护者评审纳入:developer 判定无需改动(diff 为空),不重新 push PR。\n` +
+    `ℹ️ 第 ${rounds} 轮PR Review意见纳入:developer 判定无需改动(diff 为空),不重新 push PR。\n` +
     `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`;
   await addIssueComment({
     owner: env.owner,
@@ -440,7 +440,7 @@ if (!stat.trim()) {
         `- ${state.portal_pr_url}\n` +
         `- 分支: \`${branch}\`(force-push)\n` +
         `- 维护者请重新 review;若仍有问题,再留评审后评论 \`/incorporate-review\`。`
-      : `⚠️ 第 ${rounds} 轮维护者评审纳入:developer 产生了 diff 但 commit 失败,详见 workflow 日志。`,
+      : `⚠️ 第 ${rounds} 轮PR Review意见纳入:developer 产生了 diff 但 commit 失败,详见 workflow 日志。`,
   });
 }
 

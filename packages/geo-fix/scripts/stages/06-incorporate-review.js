@@ -142,7 +142,7 @@ async function main() {
   if (fetched.counts.total === 0) {
     await commentGh(
       env,
-      `### 📭 维护者评审纳入 (第 ${rounds} 轮)\n\n` +
+      `### 📭 PR Review意见纳入 (第 ${rounds} 轮)\n\n` +
         `AtomGit PR ${prUrl} 上没有新的非 bot 评论(cursor=\`${cursor || '(首次)'}\`),跳过修正。\n\n` +
         `> 若你刚刚留了评审,请确认评论已经发布;或 GitHub 协调 issue 与 atomgit PR 是否对应(state.push_result.pr_number=#${prNumber})。`
     );
@@ -168,7 +168,7 @@ async function main() {
   // 先把维护者评审反馈 echo 到协调 issue,让提交者知道 developer 正在处理什么
   await commentGh(
     env,
-    `### 📥 维护者评审纳入 (第 ${rounds} 轮)\n\n` +
+    `### 📥 PR Review意见纳入 (第 ${rounds} 轮)\n\n` +
       `从 AtomGit PR ${prUrl} 拉到 **${fetched.counts.total}** 条新评审 ` +
       `(行内 ${fetched.counts.inline} / 一般 ${fetched.counts.general}),正在让 \`geo-developer\` 据此修正源代码…\n\n` +
       fetched.markdown
@@ -218,7 +218,7 @@ async function main() {
   if (!status) {
     await commentGh(
       env,
-      `ℹ️ 第 ${rounds} 轮维护者评审纳入:geo-developer 判定无需改动(diff 为空),不重新 push PR。\n` +
+      `ℹ️ 第 ${rounds} 轮PR Review意见纳入:geo-developer 判定无需改动(diff 为空),不重新 push PR。\n` +
         `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`
     );
   } else {
@@ -231,7 +231,7 @@ async function main() {
     if (!staged) {
       await commentGh(
         env,
-        `ℹ️ 第 ${rounds} 轮维护者评审纳入:geo-developer 产生 diff 但全被 staged 排除规则过滤,跳过 push。`
+        `ℹ️ 第 ${rounds} 轮PR Review意见纳入:geo-developer 产生 diff 但全被 staged 排除规则过滤,跳过 push。`
       );
     } else {
       // commit 信息显式标识"评审修复",对齐 self-service stage 07 风格,方便 PR 时间线读

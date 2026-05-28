@@ -177,7 +177,7 @@ stage 脚本编号 01..06 对应 6 个状态机 stage(脚本里有 clone-portal 
 > [`packages/self-service/config/stages.yml`](../packages/self-service/config/stages.yml) +
 > ADR-0026)。
 
-### Stage 07 `/incorporate-review`(维护者评审纳入)
+### Stage 07 `/incorporate-review`(PR Review意见纳入)
 
 PR 建好(`stage:pr-created`)后,维护者通常会在 atomgit PR 上留行内/一般评审。在 GH 协调
 issue 评论 `/incorporate-review` 触发本 stage:

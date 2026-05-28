@@ -58,7 +58,7 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 state.json 持久化已有产物,retry 续跑不重头扫。
 
-### 5. 维护者评审纳入(`/incorporate-review`)
+### 5. PR Review意见纳入(`/incorporate-review`)
 
 PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mirror issue 评论
 `/incorporate-review`,workflow 会:
