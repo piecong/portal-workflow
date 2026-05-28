@@ -4,10 +4,15 @@
 // workflow 调用本模块拉这些 PR 评论(扣掉 bot 自身 + 上一轮已处理),格式化成 markdown
 // 喂给 developer / geo-developer 的 `previous_review_feedback` 字段。
 //
-// AtomGit 的两类 PR 评论:
-//   - 行内评审  → GET /api/v5/repos/{owner}/{repo}/pulls/{n}/comments   (含 path / position)
-//   - 一般评论  → GET /api/v5/repos/{owner}/{repo}/issues/{n}/comments  (atomgit 把 PR 当 issue)
-// 两边都做轮询,合并后按 created_at 排序输出。
+// AtomGit PR 评论统一走 **单一端点**:
+//   GET /api/v5/repos/{owner}/{repo}/pulls/{n}/comments
+// 返回**行内评审 + 一般评论混在一起**,按是否带 `path`/`position` 字段区分:
+//   - 含 path → 行内评审  - 不含 path → 一般评论(对应 POST 不带 path/position 创建的 general PR comment)
+// 注意:**不要**用 `/issues/{n}/comments`! atomgit 的 issue 和 PR 编号不共享空间
+// (与 GitHub 把 PR 当 issue 不同),那个端点会拿到同号 issue 的评论 / 404(ADR-0029)。
+// 历史 bug:本模块原来按 GitHub 直觉,以为 `/pulls/.../comments` 只返回行内,另起一个
+// `/issues/.../comments` 拿一般评论 — 拉 openeuler/openEuler-portal#3106 时 400(Issue
+// Not Found),整个 /incorporate-review 链路爆掉。修正:只查 /pulls 端点,客户端按 path 拆分。
 //
 // 公共契约(不要改):
 //   - cursor 用 ISO8601 字符串(state.last_incorporated_review_at);严格过滤 created_at <= cursor
@@ -68,7 +73,8 @@ function rejectOn4xx(res, label) {
   }
 }
 
-async function fetchInlineComments({ owner, repo, pull_number, token }) {
+// atomgit PR 一切评论(行内 + 一般)统一走 /pulls/{n}/comments,客户端按 path 拆分
+async function fetchAllPullRequestComments({ owner, repo, pull_number, token }) {
   const url = `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`;
   return retry(
     async () => {
@@ -77,19 +83,6 @@ async function fetchInlineComments({ owner, repo, pull_number, token }) {
       return Array.isArray(res.data) ? res.data : [];
     },
     { label: `listPullRequestComments(${owner}/${repo}#${pull_number})` }
-  );
-}
-
-async function fetchGeneralComments({ owner, repo, pull_number, token }) {
-  // atomgit PR 一般评论复用 issue comments endpoint(PR 号 = issue 号)
-  const url = `${API_PREFIX}/repos/${owner}/${repo}/issues/${pull_number}/comments`;
-  return retry(
-    async () => {
-      const res = await client(token).get(url, { params: { per_page: 100 } });
-      rejectOn4xx(res, 'listIssueComments');
-      return Array.isArray(res.data) ? res.data : [];
-    },
-    { label: `listIssueComments(${owner}/${repo}#${pull_number})` }
   );
 }
 
@@ -179,12 +172,11 @@ export async function fetchPullRequestReviewFeedback({
   }
   const ignore = new Set((ignoreLogins || []).map(normalizeLogin).filter(Boolean));
 
-  const [inlineRaw, generalRaw] = await Promise.all([
-    fetchInlineComments({ owner, repo, pull_number, token }),
-    fetchGeneralComments({ owner, repo, pull_number, token }),
-  ]);
+  const rawComments = await fetchAllPullRequestComments({ owner, repo, pull_number, token });
 
-  function normalize(raw, type) {
+  // atomgit `/pulls/{n}/comments` 把行内 + 一般评论混在一起返回 — 按 path 字段拆类型:
+  // 含 path → 行内(inline);不含 path 或为空 → 一般评论(general,对应 POST 不带 path 创建的)
+  function normalize(raw) {
     return raw
       .map((c) => {
         const login =
@@ -192,20 +184,21 @@ export async function fetchPullRequestReviewFeedback({
           c.login ||
           c.username ||
           '';
+        const isInline = !!(c.path && String(c.path).trim());
         return {
           id: c.id,
-          type,
+          type: isInline ? 'inline' : 'general',
           login,
           body: c.body || '',
           created_at: c.created_at || c.updated_at || '',
-          path: type === 'inline' ? c.path || null : undefined,
-          position: type === 'inline' ? c.position ?? c.line ?? null : undefined,
+          path: isInline ? c.path : undefined,
+          position: isInline ? c.position ?? c.line ?? null : undefined,
         };
       })
       .filter((c) => c.body.trim().length > 0);
   }
 
-  const allRaw = [...normalize(inlineRaw, 'inline'), ...normalize(generalRaw, 'general')];
+  const allRaw = normalize(rawComments);
   const filteredBefore = allRaw.length;
 
   // /incorporate-review 命令本身也是 GH 评论 — 不会出现在 atomgit PR 评论里,无需过滤命令文本
