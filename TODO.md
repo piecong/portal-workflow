@@ -51,13 +51,13 @@
 
 ---
 
-### #10 mirror 30min cron + 15min self-heal = 用 polling 弥补缺失的 webhook
+### #10 mirror 15min cron + 15min self-heal = 用 polling 弥补缺失的 webhook
 
-- **现状**:[scripts/mirror-accepted-issues.js](scripts/mirror-accepted-issues.js) + [.github/workflows/mirror-issues.yml](.github/workflows/mirror-issues.yml)
-- **症状**:用户在 atomgit 打 label → 30min cron 才反应 → 又 15min 自愈缓冲 → 最长 45min 用户才看到响应
+- **现状**:[scripts/mirror-accepted-issues.js](scripts/mirror-accepted-issues.js) + [.github/workflows/mirror-issues.yml](.github/workflows/mirror-issues.yml) — cron `8,23,38,53 * * * *`(2026-05 从 30min 收紧到 15min)
+- **症状**:用户在 atomgit 评论 `/accept` → 15min cron 才反应 → 又 15min 自愈缓冲 → 最长 30min 用户才看到响应
 - **建议**:
   - 中长期:接 AtomGit webhook(若平台支持)做 push 模式,cron 退化为兜底巡检(每 4h 一次即可)
-  - 短期:把 cron 调到 5–10 min
+  - 短期:再压缩到 5min(需先观测 15min 是否够用,以及 self-hosted runner 的负载)
 - **影响面**:`mirror-issues.yml` cron 表达式;长期需新建 webhook 接收端
 
 ---

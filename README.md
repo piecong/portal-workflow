@@ -38,7 +38,8 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 命令必须精确单词匹配(strip 空白后等值比较),评论人 atomgit 账号必须在 portals.yml 的
 `accept_users` 白名单。
 
-`mirror-issues.yml` 30 分钟扫一次,把接纳的 issue 镜像到本仓 + 触发对应主链路。
+`mirror-issues.yml` 15 分钟扫一次(`8,23,38,53 * * * *`),把接纳的 issue 镜像到本仓 + 触发
+对应主链路;同一次扫描也会捕获 `/draft` 评论,派发 `draft.yml` 出独立草案(不进主链路)。
 
 ### 3. 看进度
 

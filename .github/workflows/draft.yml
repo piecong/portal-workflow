@@ -9,7 +9,7 @@ run-name: "draft ← atomgit ${{ github.event.client_payload.atomgit_owner || gi
 #       atomgit_owner / atomgit_repo / atomgit_issue_number /
 #       atomgit_comment_id(触发评论 id,日志用)/ portal_alias
 #   - workflow_dispatch:GitHub web UI "Run workflow" 按钮,调试用 —— 指定
-#     atomgit_owner / atomgit_repo / atomgit_issue 直接跑一次,跳过 cron 30min
+#     atomgit_owner / atomgit_repo / atomgit_issue 直接跑一次,跳过 cron 15min
 #     扫描 + 评论触发链路。portal_alias 不暴露 input(draft-runner 内部 findByAtomgit 兜底)。
 #     ⚠️ workflow_dispatch 按钮要 yml 文件先 merge 到 default branch,UI 才显示;
 #        然后才能在 Branch 下拉里选其他分支跑同一个 workflow。

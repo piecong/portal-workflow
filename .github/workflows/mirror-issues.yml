@@ -1,10 +1,10 @@
-name: "[1·入口] Mirror AtomGit Issues (cron 30min)"
+name: "[1·入口] Mirror AtomGit Issues (cron 15min)"
 # 前缀 [1·入口] 是给 GitHub Actions 左栏排序用的 — 字母排序下,
 # 1·入口 / 2·主链路 / 3·派生 自然形成"触发拓扑"分组,看 UI 立刻知道
 # 哪几个 workflow 是"被触发的下游"。详见 ADR-0023(命名约定)。
 run-name: "Mirror ← ${{ github.event_name }}${{ github.event.inputs.dry_run == 'true' && ' (dry-run)' || '' }}"
 
-# 30 分钟一次,扫 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal 的 atomgit 仓:
+# 15 分钟一次,扫 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal 的 atomgit 仓:
 #   - 接纳信号(ADR-0024): atomgit issue 上有评论(strip 空白后精确等于):
 #       /accept       → 派发 mirror-accepted    → self-service.yml
 #       /accept-geo   → 派发 geo-fix-requested  → geo-fix.yml
@@ -17,8 +17,8 @@ run-name: "Mirror ← ${{ github.event_name }}${{ github.event.inputs.dry_run ==
 # 脚本: scripts/mirror-accepted-issues.js
 on:
   schedule:
-    # 偏 :23 / :53 分,避开整点高峰 + 也错开 poll-pr-status 的 :17
-    - cron: '23,53 * * * *'
+    # 每 15 分钟一次 :08 / :23 / :38 / :53;避 :00/:30 整点高峰 + 错开 poll-pr-status 的 :17
+    - cron: '8,23,38,53 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:

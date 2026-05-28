@@ -25,14 +25,14 @@
   是 issue 池 + GitHub Actions 触发中枢,托管在 **GitHub**。
 - **主链路两条**:`self-service`(6 stage,通用需求/缺陷)+ `geo-fix`(5 stage,SEO/GEO 修复)。
   分别由 `/accept` 和 `/accept-geo` 评论命令路由(ADR-0024)。
-- **共享基础设施**:`mirror-issues`(30 分钟扫 atomgit + 评论分流派发)+ `preview-deploy`
+- **共享基础设施**:`mirror-issues`(15 分钟扫 atomgit + 评论分流派发,含 `/accept` / `/accept-geo` / `/draft`)+ `preview-deploy`
   (PR 创建后 k8s 部署 vite-dev pod)+ `poll-pr-status`(4 小时轮询 PR 合并 + close issue)。
 
 ```mermaid
 flowchart TB
     USER[/"提交者在 atomgit portal 仓提 issue"/]
     ACCEPT[/"维护者顶格评论<br/>/accept · /accept-geo"/]
-    MIRROR["mirror-issues.yml<br/>cron 30min<br/>扫评论 + 白名单分流"]
+    MIRROR["mirror-issues.yml<br/>cron 15min<br/>扫评论 + 白名单分流"]
     GHISSUE[("GH 协调 mirror issue<br/>kind:self-service · kind:geo<br/>+ stage:* label")]
 
     subgraph chains["主链路(两条)"]
@@ -249,7 +249,7 @@ issue 评论 `/incorporate-review` 触发本 stage:
 ```mermaid
 flowchart TB
     USER[/"atomgit issue<br/>body 含 ## 涉及问题 表格"/]
-    ACCEPT[/"维护者评论 /accept-geo<br/>(mirror cron 30min 扫)"/]
+    ACCEPT[/"维护者评论 /accept-geo<br/>(mirror cron 15min 扫)"/]
     MIRROR["mirror-issues.yml<br/>dispatch type=geo-fix-requested"]
 
     subgraph chain["geo-fix.yml 5 stage"]
@@ -431,7 +431,7 @@ stage 05(happy path)+ stage 07(评审纳入后)共用的 `pnpm install --prefer-
 
 ### mirror 流(`packages/self-service/scripts/mirror-accepted-issues.js`)
 
-`mirror-issues.yml` 30 分钟跑一次,遍历 portals.yml 注册的每个 portal:
+`mirror-issues.yml` 15 分钟跑一次(`8,23,38,53 * * * *`),遍历 portals.yml 注册的每个 portal:
 
 1. 扫 atomgit 上所有 open issue 的评论,按 `/accept` / `/accept-geo` 命令 + `accept_users` 白名单
    筛出接纳候选(评论需精确单词匹配,strip 全部空白 / 换行后等值比较)
@@ -503,7 +503,7 @@ portal-workflow/
 │   │   ├── self-service.yml                  portal 6 stage 主链路 (/accept 触发)
 │   │   ├── preview-deploy.yml                k8s 预览 (repository_dispatch / workflow_dispatch)
 │   │   ├── poll-pr-status.yml                cron 4h 轮询 portal PR 合并 + cleanup
-│   │   ├── mirror-issues.yml                 cron 30min mirror + 按 /accept|/accept-geo 评论分流
+│   │   ├── mirror-issues.yml                 cron 15min mirror + 按 /accept|/accept-geo|/draft 评论分流
 │   │   └── geo-fix.yml                       GEO 5 stage 链路 (geo-fix-requested / /accept-geo)
 │   └── actions/
 │       ├── setup/                            checkout + pnpm install(workflow 复用)

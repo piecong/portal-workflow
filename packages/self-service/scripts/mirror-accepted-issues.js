@@ -2,7 +2,7 @@
 // Mirror AtomGit 已接纳 issue 到 GitHub 协调仓 + 触发主链路
 // (ADR-0014 / 0015 / 0016 / 0018 / 0024)
 //
-// 触发: cron 30min (.github/workflows/mirror-issues.yml) + workflow_dispatch
+// 触发: cron 15min (.github/workflows/mirror-issues.yml `8,23,38,53 * * * *`) + workflow_dispatch
 // 多 portal: 循环 portal-registry (packages/shared/portal-registry/portals.yml) 注册的每个 portal,
 //   逐个跑 mirror 逻辑(ADR-0018)
 //
@@ -104,7 +104,8 @@ function issueLabelNames(issue) {
 
 // 自愈阈值:mirror 创建后多久内不重派(避免跟刚 dispatch 出去、还没起步的 run 抢)。
 // stage:* label 在 stage 1 Node 脚本里才落,从 dispatch 到那一刻通常 30-60s,
-// 给 15 min 缓冲;cron 是 30 min,本次跳过下次还会再判,稳。
+// 给 15 min 缓冲;cron 也是 15 min,本次跳过下次必然再判一次(最长 30min 兜底,
+// 含 cron 周期 + 自愈阈值)。
 const REDISPATCH_FRESH_THRESHOLD_MS = 15 * 60 * 1000;
 
 // 已有 mirror issue 是否需要"自愈"重派 dispatch。
@@ -228,7 +229,7 @@ function commentTimeMs(c) {
 //   - /accept / /accept-geo:**第一条命中**胜出 — 路由方向以最早的明确意图为准。
 //     真要切换路由(portal ↔ geo),关闭现有 mirror 重接纳。
 //   - /draft:取**最后一条** `/draft`,且只在该 `/draft` 之后**没有**新的
-//     `<!-- portal-draft v? -->` 响应评论时才触发。否则 cron 每 30 分钟都会重新派发
+//     `<!-- portal-draft v? -->` 响应评论时才触发。否则 cron 每 15 分钟都会重新派发
 //     一份同样的草案。
 //
 // 注:同一条 issue 上既有 /accept(-geo) 又有 /draft 时,两条命令可独立触发各自路径
