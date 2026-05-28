@@ -566,6 +566,7 @@ portal-workflow/
 | --- | --- |
 | `GITHUB_TOKEN` | 内置,GHA 自动注入,本仓 issue / label |
 | `ATOMGIT_TOKEN` | AtomGit token:clone / push / createPR / 评论 / mirror 扫 issue(所有 portal 共用一个,单 token 模型,ADR-0020) |
+| `ATOMGIT_ROBOT_TOKEN` | (可选)w-robot 账号 token;仅 `/draft` 用,让草案评论署名跟 commit author 对齐。缺失时降级到 `ATOMGIT_TOKEN`(admin),不致命(ADR-0029) |
 | `PREVIEW_KUBECONFIG_B64` | k8s 预览部署(base64 编码 kubeconfig) |
 | `PREVIEW_CLONE_TOKEN` | (可选)pod 内 clone portal 用,留空则复用 `ATOMGIT_TOKEN` |
 | `GEO_GITHUB_TOKEN` | (geo-fix only)访问 geo-workflow 仓获取 questions.json |

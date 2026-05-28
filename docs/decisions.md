@@ -1365,3 +1365,47 @@
   - 修改 stage 2-6 脚本(stage 1 输出契约不破,下游零改动)
   - draft-runner 自动重试(失败评论提示人工再 `/draft`,见 TODO #6)
   - 找"还能再共享什么":继续抽象会触发 ADR-0019 警告的过度复用
+
+## ADR-0029: `/draft` 回评走 ROBOT_TOKEN,与 commit author 署名对齐(ADR-0020 的辅助例外)
+
+- 日期: 2026-05-28
+- 状态: 已采纳
+- 关联: .github/workflows/draft.yml / packages/self-service/scripts/draft-runner.js;
+  上下文延续 ADR-0020(单 token 主链路) + ADR-0028(`/draft` 引入)
+- 上下文: ADR-0020 已经把主链路统一到 `ATOMGIT_TOKEN`(管理员账号),`ATOMGIT_ROBOT_TOKEN`
+  原计划"不再使用"。但 commit author 仍然是 `w-robot`(由 `GIT_AUTHOR_NAME/EMAIL`
+  独立配,见 ADR-0020 后果段)。结果在 atomgit PR 时间线上观感错位:
+  - commits 的 author 是 `w-robot`
+  - PR 描述 / draft 评论 / progress board 评论的发布人却是 admin 账号
+  人工 reviewer 视觉上分不清"哪些动作是自动化的、哪些是真人维护者的",降低了
+  "自动化提交"标识效力。
+- 选项:
+  - A. 维持现状,文档说明 admin token 是发评人
+    - 优点:零改动,ADR-0020 单 token 模型纯净
+    - 缺点:观感错位继续存在
+  - B. 主链路评论全部切回 robot token
+    - 优点:全面署名一致
+    - 缺点:打破 ADR-0020 单 token 假设;主链路涉及 push / label / state 等也要权限,
+      robot 在不同 portal 仓的权限矩阵不一致(见 ADR-0020 上下文)
+  - C. 仅 `/draft` 路径切到 robot token,主链路不动
+    - 优点:范围最小;评论性质的写操作 robot 通常都有权;失败兜底 swap fallback 到
+      admin token,不致命
+    - 缺点:增加一处"两 token 共存"特例,需文档清晰说明
+- 决定: C
+- 后果:
+  - `.github/workflows/draft.yml` 额外注入 `ATOMGIT_ROBOT_TOKEN` env(可选 secret,
+    缺失不致命)
+  - `draft-runner.js main()` 顶部 swap:存在 robot token 时覆盖 `process.env.ATOMGIT_TOKEN`,
+    后续 listIssueComments / addIssueComment / fetchAtomgitIssue 全部以 w-robot 身份
+    发出;缺失时 log warning 并降级到 admin token
+  - 主链路(self-service / geo-fix)继续严格单 token,**不引入** ROBOT_TOKEN,
+    ADR-0020 边界不变
+  - 长期 contract:**只**有 `/draft` 这类"辅助工具 + 纯评论 + 不涉及 push/label"
+    的 workflow 才走双 token swap。新增辅助命令(如假想的 `/preview-debug`)若同样
+    要"署名对齐",照本 ADR 实施;但若涉及推分支 / 改 label / 改 state,必须留在
+    单 token 模型,理由同 ADR-0020(robot 跨 portal 仓权限授予摩擦大)。
+- 不在范围:
+  - 把 commit author 切回 admin(GIT_AUTHOR_NAME/EMAIL 仍是 w-robot,ADR-0020 后果不动)
+  - geo-fix / self-service progress board 评论切到 robot(范围扩散,后果难评估)
+  - 给 atomgit-api.js 加 `token` 参数(主链路 18+ 处调用要改,风险扩散;
+    /draft 用 env swap 是更小切口)
