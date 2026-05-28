@@ -26,6 +26,18 @@ on:
         required: false
         default: 'false'
 
+# workflow-level singleton:确保 mirror cron **永远不会**因为旧实例卡死而导致后续 tick 不再执行。
+# 背景:portal-ci-x86 是 self-hosted runner,主链路 workflow(self-service / preview-deploy /
+# geo-fix)单次跑 10-15 分钟,经常把 runner 占满;若赶上某次 mirror tick 自己 hang(atomgit
+# 上游 API 偶发阻塞,timeout-minutes 10 兜底但有时间窗),后续 tick 全部 queue 在它后面,
+# queue 太久被 GH cancel → "cron 看起来不再执行"。加 concurrency 让新 tick 直接取消旧 tick:
+#   - cancel-in-progress: true —— mirror 操作完全 idempotent(dedup 靠 issue body 的
+#     <!-- mirror-of: owner/repo#N --> marker),被 cancel 的部分进度新 tick 重跑无副作用
+#   - group: 全 repo 唯一字面量 → workflow-level singleton(不 per-issue / per-portal)
+concurrency:
+  group: mirror-issues
+  cancel-in-progress: true
+
 permissions:
   # contents: write —— 因为脚本要派发 repository_dispatch(POST /repos/.../dispatches),
   # GitHub 要求该接口的 GITHUB_TOKEN 至少 contents: write。详见 ADR-0015 / 0016。

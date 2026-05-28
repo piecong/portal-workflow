@@ -15,6 +15,13 @@ on:
     - cron: '17 */4 * * *'
   workflow_dispatch:
 
+# workflow-level singleton:同 mirror-issues.yml,确保 cron 不会因旧实例卡死而后续不再执行。
+# poll 也是 idempotent — 扫 stage:pr-created 的 open issue → 检查 atomgit PR 状态 → 关 issue +
+# 派 cleanup,被 cancel 后下一 tick(4h 后或手动 dispatch)重跑无副作用。
+concurrency:
+  group: poll-pr-status
+  cancel-in-progress: true
+
 permissions:
   contents: read
   issues: write
