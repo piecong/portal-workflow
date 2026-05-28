@@ -66,10 +66,16 @@
 - 触及 30+ 文件 → 立即停,设计阶段先拆 issue。
 - **禁止**把 SEO / i18n 目录批量重写成另一 portal 风格(踩过的坑:1084 文件失控 PR)。
 
-## 八、不属于业务代码的副产物
+## 八、三方依赖(改 `package.json` 之前必读)
+
+- 设计文档未涉及的 `dependencies` / `devDependencies` 改动一律不做;若确实必须新增 / 升级,在 `Decision:` 段单独说明理由。
+- **版本必须固定**:写 `"vue": "3.4.21"`,**禁止** `^3.4.21` / `~3.4.21` / `>=3.4` / `latest`。range 修饰符会让不同时间点的 install 拉到不同版本,合并后构建漂移、CVE 扫描结果不可复现。
+- **不要碰 `pnpm.overrides` / `resolutions` / `npm.overrides` 字段** —— 这些 key 是用来把**依赖的依赖**强制钉到修了 CVE 的版本上的;你删 / 改一行 = 撤掉一条安全补丁。若 overrides 阻挡了你升级,**停下来在 `Decision:` 里写清,等维护者裁决**,不要绕过。
+- `pnpm-lock.yaml` 不单独提交;应跟随 `package.json` 改动一起出现在同一个 commit。
+
+## 九、不属于业务代码的副产物
 
 PR diff 里**绝对不应该出现**:
+
 - `.claude/` `.opencode/` `.cursor/` 等 agent 痕迹
 - `*.log` `.DS_Store` `node_modules/` 等环境文件
-- 设计未涉及的 `package.json` dependencies 改动(若必须新装包,在 `Decision:` 段单独说明)
-- `pnpm-lock.yaml` 单独提交(应跟随 dependencies 改动一起)
