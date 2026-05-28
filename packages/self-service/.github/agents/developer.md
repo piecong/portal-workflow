@@ -33,6 +33,11 @@
   - **code-reviewer**(/retry-develop 或 stage 03 内部 review loop)— 修代码风格 / 跨文件副作用 / 设计漏实现
   - **tester**(stage 04 vitest 失败后的 test-driven 修复)— 反馈以 `⚠️ 上一轮 vitest 失败` 开头,附完整测试报告;**只**针对失败用例改源代码,**不**改测试用例蒙混
   - **maintainer**(stage 07 `/incorporate-review`,维护者在 atomgit PR 上留的人工评审)— 反馈以 `👥 上一轮 atomgit PR 上**维护者**留下的人工评审意见` 开头,体内是 PR inline / 一般评论的 markdown 汇总。**逐条针对反馈精准修源代码,不要重新发挥,不要绕过任何一条**;原 PR 已合入分支,你只做窄改,**不要**重写已通过 review 的其他模块。
+- `upstream_conflict_feedback` — **只**在 stage 07 `/incorporate-review` 且 rebase 到 `origin/<default>` 时**真的与你上一轮的改动冲突**才非空(其它 stage 一律空字符串)。体内格式:头部说明 + 每个冲突文件的两段对照(`master 新版`已经落到你工作树 / `你上一轮的版本`仅供参考)。
+  - 工作树已自动处理:**非冲突文件**保留你上一轮的实现;**冲突文件**当前是 master 新版(你上一轮的版本已被覆盖,仅供对照)。
+  - 你必须:重新评估冲突文件的实现 — 在 master 新版基础上**重新落** `previous_review_feedback` 里维护者的反馈。**不要**简单覆盖回你之前的版本(会撤销 master 这一轮的合入)。
+  - 仍然要满足维护者评审反馈(`previous_review_feedback`)的每一条 — 冲突自动处理只解决了 master 漂移,评审反馈本身没变。
+  - 改完不要 commit / push(stage 脚本统一);force-push 后远端会基于新 master sha 重建单 commit。
 
 ## 仓库说明
 

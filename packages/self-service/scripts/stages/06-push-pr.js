@@ -34,6 +34,7 @@ import {
 } from '../lib/github-api.js';
 import { parseEnv, logStage } from '../lib/stage-common.js';
 import { readFile, writeState, readState } from '../lib/work-context.js';
+import { buildPrBody } from '../lib/portal-pr-body.js';
 
 const env = parseEnv();
 let portalDir = process.env.PORTAL_DIR;
@@ -190,27 +191,14 @@ if (portalIssueNumber === null) {
   );
 }
 const portalIssueUrl = `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber}`;
-const prBody = [
-  `## 相关 Issue`,
-  ``,
-  `resolve ${portalIssueUrl}`,
-  ``,
-  `___`,
-  ``,
-  `## 需求摘要`,
-  sanitizeForUpstream(excerpt(requirements, 60)),
-  ``,
-  `<hr>`,
-  ``,
-  `## 设计概览`,
-  sanitizeForUpstream(excerpt(design, 80)),
-  ``,
-  `<hr>`,
-  ``,
-  `## 自动化校验`,
-  `- Build smoke: ${state.build_ok ? '✅ 通过' : '⚠️ 失败'}`,
-  `- 单元测试: ${testStatusLabel(testResults)}`,
-].join('\n');
+// stage 06 不传 upstream_sha — 首次建 PR 不展示 rebase 信息(stage 07 review 后才有意义)
+const prBody = buildPrBody({
+  portalIssueUrl,
+  requirements,
+  design,
+  testResults,
+  build_ok: state.build_ok,
+});
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
 
@@ -362,58 +350,6 @@ await setStageLabel({
   newStage: 'stage:pr-created',
   oldStage: 'stage:built',
 });
-
-// Markdown-safe 截断:取前 N 行,若结尾正好把 ``` 围栏切断,自动补一行收尾。
-// 旧版直接 slice(0, N) 在 fenced code block 中间断,AtomGit 渲染整页崩坏。
-// 检测规则:从头到截断点遍历每一行,行首匹配 /^\s*```/ 计数(开 / 关交替),
-// 累计奇数 → 在 code block 内 → 截断处需补 ```;偶数 → 完整,不补。
-// 不解析 inline ``,不解析 fenced 内嵌套(规范 markdown 不允许),够用。
-//
-// 额外:剥掉裸 `#数字` 引用 — requirement-analyst 写的 requirements.md 里
-// 经常出现 `issue #27`(指 GitHub 协调仓 issue 号),原样落到 atomgit PR body
-// 后会被 atomgit 自动解析成自己仓的 /issues/27,跨链错位(协调仓号 ≠ atomgit 号)。
-// 同时也避免 `fix #N` 这类被 atomgit 当成 PR 合并自动关 issue 的关键字 —
-// 关 issue 由 poll-pr-status.yml 做,不让 atomgit 抢。
-// 仅匹配前导非字母数字字符 + `#` + 数字,不动 `#abc`(hex 颜色)或 `### header`。
-function excerpt(md, lines) {
-  if (!md) return '_(空)_';
-  const head = md.split('\n').slice(0, lines);
-  let fenceOpen = false;
-  for (const line of head) {
-    if (/^\s*```/.test(line)) fenceOpen = !fenceOpen;
-  }
-  if (fenceOpen) head.push('```');
-  return head.join('\n').replace(/(^|[^a-zA-Z0-9_])#(\d+)\b/g, '$1$2');
-}
-
-// 剥掉协调仓内部细节,避免暴露给 atomgit 上游 reviewer。
-// requirement-analyst agent 输出的 requirements.md 经常带 "**来源**: @github-actions[bot] 提的 issue NNN"
-// 这种行,issue 号是协调仓的 GH 号(已被 excerpt() 剥 # 但 actor 名仍在),
-// 对 atomgit reviewer 没意义,反而让人误以为协调流程外泄。
-// 规则:
-//   1) 整行剥:行内含 `@github-actions[bot]` 或 `github-actions[bot]` → 整行删除
-//   2) 整行剥:行匹配 `^\s*[-*]?\s*\*\*来源\*\*\s*[::]` → 整行删除("来源:" 段是协调侧概念,不外露)
-// 不动 markdown 其它结构,保持 fenced code 完整(此函数在 excerpt 之后跑,围栏闭合
-// 由 excerpt 自己保证)。
-function sanitizeForUpstream(text) {
-  if (!text) return text;
-  return text
-    .split('\n')
-    .filter((line) => {
-      if (/@?github-actions\[bot\]/i.test(line)) return false;
-      if (/^\s*[-*]?\s*\*\*\s*来源\s*\*\*\s*[::]/.test(line)) return false;
-      return true;
-    })
-    .join('\n');
-}
-
-function testStatusLabel(text) {
-  if (!text) return 'N/A';
-  if (/✅\s*全部通过/.test(text)) return '✅ 全部通过';
-  if (/❌/.test(text)) return '❌ 失败';
-  if (/⚠️/.test(text)) return '⚠️ 部分通过';
-  return 'N/A';
-}
 
 // 推断 commit / PR 的 type 前缀(feat/fix/docs/test/refactor/chore/style/perf)。
 // 顺序(高 → 低):

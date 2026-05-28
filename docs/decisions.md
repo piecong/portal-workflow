@@ -1434,3 +1434,100 @@
   - geo-fix 主链路类似不在范围
   - 给 atomgit-api.js 加 `token` 参数(主链路 18+ 处调用要改,风险扩散;
     env swap 是更小切口)
+
+## ADR-0030: stage 07 在 develop 之前 rebase feature 分支到 `origin/<default>`,冲突喂给 developer 重做
+
+- 日期: 2026-05-28
+- 状态: 已采纳
+- 关联:
+  - `packages/self-service/scripts/lib/portal-clone.js`(新增 `rebaseOntoDefault`)
+  - `packages/self-service/scripts/lib/portal-pr-body.js`(新增,从 stage 06 抽出,
+    新增 `upstream_sha` 字段在"自动化校验"段显示基线)
+  - `packages/self-service/scripts/stages/07-incorporate-review.js`
+    (rebase 调用 + 冲突拼 `upstream_conflict_feedback` 给 developer + push 后
+    `updatePullRequest` 刷新 body)
+  - `.github/agents/developer.md`(新增"输入"字段 `upstream_conflict_feedback`)
+  - 延续 ADR-0017(squash 一 PR 一 commit) + ADR-0020(单 admin token)
+- 上下文: stage 06 / 07 走 squash 模型(`reset --mixed origin/<default>` + 整树 commit +
+  `--force` push),保证 PR 永远只有一个 commit、parent 永远是最新 master。这个模型在
+  master 不动时无问题;但 **PR review 期间上游 master 会合入新 commit**,此时:
+  - 若新 master 改的文件**不与**我们 PR 重叠 — squash 仍然干净:reset 把 HEAD 移到新
+    master,working tree 还保留我们的 patch,add+commit 出来的新 commit = 我们 patch
+    叠在新 master 上,正确。
+  - 若新 master 改的文件**与**我们 PR 重叠 — **静默丢失上游变更**:reset 强制把 HEAD
+    指针移到 master-new,但 working tree 还是上一轮 commit 时的 working tree(= master-old +
+    我们 patch),add+commit 出的新 commit 的 diff = `-(master 新变更) + 我们 patch`,
+    把上游这一轮的工作直接擦掉,PR 合并后造成 master 回归 bug。
+  本地复现:gzbang/vue-test 在 stage 07 期间手动在 master 推了一个 vite.config 改动,
+  /incorporate-review 跑完后 PR diff 里多了一段"删除 vite.config.optimizeDeps"的反向 patch。
+  问题不在 stage 06 而是 stage 07 — stage 06 后 reviewer 看 PR 那段时间(可能数小时到数天)
+  master 完全可能动,而 stage 07 复用 stage 06 的 squash 模型却没有"先把 master 拉一下"
+  这一步。
+- 选项:
+  - A. 维持现状,在 PR description 加显著警告"reviewer 自己负责检查 master 是否漂移"
+    - 优点:零代码改动
+    - 缺点:把责任推给人 — 维护者一周才扫一次 PR,master 漂移检查不会做;静默丢失上游
+      变更的代价是"合并后 master 出 bug",cost 大,文档警告抵不上
+  - B. 放弃 squash,改 merge commit 模型(每次 review 反馈一个新 commit,push 不 force)
+    - 优点:Git 原生处理上游冲突;rebase 责任移到 reviewer 那侧(`git merge` PR 分支时)
+    - 缺点:推翻 ADR-0017 squash 模型(每个 PR ≤ 1 commit 是 portal 团队 review 偏好);
+      多个 review 轮次后 PR commit log 噪声大;且 atomgit 的 merge 按钮默认 squash,
+      但 commit message 模板会被替换为 PR title + 全 commit list,丢失 stage 6 的
+      conventional commit
+  - C. **保留 squash,在 stage 07 develop 之前显式 `git rebase origin/<default>` 拉新 master**
+    - 优点:squash 模型不变;rebase 自动处理无冲突合并(常见情况);冲突时显式中断有机会处理
+    - 缺点:实现要选两条路 — 冲突时怎么办(C1 让流程失败、C2 自动处理并通知)
+  - D. C + 冲突时**把冲突信息塞给 developer agent,让它在新 master 基础上重做**
+    - 优点:对人零额外操作(不需要维护者本地 rebase / 解冲突);冲突文件保持 master 新版
+      作为基线,developer 在它上面重新满足维护者评审反馈 → 同时满足"上游新代码"和
+      "维护者反馈";LLM 适合做这种"读两份代码 + 重写"的小任务
+    - 缺点:agent 拿到的"冲突文件 master 新版"只是 60 行 excerpt(避免 prompt 爆炸),
+      复杂冲突可能误解;agent 重做仍可能写错,需要维护者再 review 一轮
+- 决定: D
+  - rebase 实现细节:
+    1. `git fetch --depth=50 origin <default>` — depth 50 已够深(基本 fleet 通用)
+    2. 判 HEAD^ 是否 = upstream:相等 → `up-to-date`,跳 rebase 不破坏 working tree
+    3. 否则 `git rebase origin/<default>`:成功 → `auto-merged`,继续
+    4. 失败 → `git rebase --abort` + `git reset --hard origin/<default>`(把 working tree
+       清零到 master-new) + 对每个**非冲突**文件 `git checkout HEAD-old -- f` 恢复
+       我们上一轮的实现 + **冲突文件保留 master 新版**(`reset --hard` 已落)
+    5. 拼 `upstream_conflict_feedback` 字段:头部说明 + 每个冲突文件 60 行
+       `ours_excerpt` / `theirs_excerpt`,塞进 developer 的 context
+    6. developer 据此重写冲突文件,继续满足 `previous_review_feedback`
+  - PR body 刷新(本 ADR 同时引入):stage 07 push 后调一次 `updatePullRequest` 重算 body,
+    把"自动化校验"段的 `build_ok` 刷新成本轮真实值(可能从 false → true,即"上轮 build
+    失败这轮修好了"),并加一行 `基线: 已 rebase 到 origin/<default> @ <short_sha>`
+    让 reviewer 一眼看出本版基准
+- 后果:
+  - lib/portal-clone.js 新增 `rebaseOntoDefault({dir, owner, repo, defaultBranch})`,
+    返回 `{rebased, reason, upstream_sha, conflictFiles[]}` — `reason ∈ {up-to-date,
+    auto-merged, conflict}`
+  - 抽 lib/portal-pr-body.js:从 stage 06 内联函数移过来(`excerpt` / `sanitizeForUpstream` /
+    `testStatusLabel` / `buildPrBody`),stage 06 + 07 共用,避免 stage 07 改完代码后 PR
+    body 漂移到 stage 06 当时的快照
+  - stage 07 流程多一步:fetch + rebase(<2s 当 no conflict);冲突场景多一条 GH 协调
+    issue 评论"🔀 上游 master 冲突自动处理 (第 N 轮)"提示提交者 / 维护者
+  - developer.md `## 输入` 段新增 `upstream_conflict_feedback` 字段,明确"只针对冲突
+    文件按 master 新版基础上重写,**不要**简单覆盖回老版本"
+  - stage 06 第一次建 PR 不需要 rebase(刚 clone 出来就是最新 master)。本 ADR 只覆盖
+    stage 07 反复迭代场景,stage 06 调用 `buildPrBody` 时 **不传** `upstream_sha`,
+    PR body 不显示基线段(首次建 PR 那一刻没有意义)
+  - `--force` push 保留(不切到 `--force-with-lease`):shallow clone 下 lease 检查在
+    `refs/remotes/origin/<branch>` 上常 stale,导致合法的 squash push 被拒;ADR-0017
+    本来就要求"PR 分支唯一权威是本 stage push 出来的内容",force 是显式承认
+  - 长期 contract:任何在 master 上有可能漂移的二次 push 路径(将来若新增类似
+    `/refresh-pr` 命令)都必须先 `rebaseOntoDefault`;主链路 stage 06 / geo-fix 也复用
+    同一个 helper(geo-fix 当前是 build-only 路径不需要,有需要时直接 import)
+- 不在范围:
+  - 改 squash 模型 → 见选项 B 否决
+  - rebase 后跑额外 vitest / build smoke 验证:smoke 在已有路径里跑,vitest 仅 stage 04
+    跑(测试与 review 是两条独立反馈路径,ADR 不动)
+  - 引入 `--force-with-lease`(shallow clone 不兼容,见上)
+  - 给 reviewer 在 atomgit PR 上加"冲突自动处理"评论:已经在 GH 协调 issue 评了,
+    atomgit 那侧的"💻 修改点摘要"评论里 developer 会引用冲突文件,够用了;每多一处评
+    论增加 atomgit token rate budget,边际收益低
+  - 把 rebase 暴露成独立 `/rebase-pr` 命令:目前只有 stage 07 一处需要,YAGNI
+  - geo-fix 同步 rebase:geo-fix 当前不走 review-iteration 模型,需求出现再加
+  - depth 自动加深(`--deepen`):stage 07 用的 shallow cache 已统一 depth=50,不解决
+    "feature 分支与 master fork point 离得超远"的极端场景(那种 issue 应该单独
+    `/retry-pr` 重新 build),本 ADR 不引入

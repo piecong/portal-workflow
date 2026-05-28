@@ -266,6 +266,166 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true } = 
   }
 }
 
+/**
+ * stage 07 `/incorporate-review` 入口处用:确保本仓的单 commit 永远 sit on top of
+ * `origin/<defaultBranch>` **最新**。
+ *
+ * 背景:review 周期里 portal master 也在动,如果 stage 07 直接走 commitAll 的
+ * `reset --mixed origin/<default>` 路径,会出现:
+ *   - HEAD ref 强制移到 master-new
+ *   - working tree **没变**(仍是 master-old + 我们的 patch)
+ *   - add -A + commit 产生的 patch = (-1 × master 新变更) + 我们 patch
+ *   = **silently revert 上游变更**(silent upstream conflict bug)
+ *
+ * 本函数 fetch + rebase。三种结果:
+ *   (a) up-to-date(HEAD^ 已 = origin/<default>)→ 不动
+ *   (b) 自动合并成功 → HEAD 改写到 origin/<default> + 我们 patch
+ *   (c) 冲突 → abort 后:
+ *       - reset --hard origin/<default>(working tree = master 新版)
+ *       - 非冲突文件从原 HEAD checkout 回 working tree(恢复我们的版本)
+ *       - 冲突文件**保持 master 新版**,等 developer agent 看 conflictFiles 反馈重写
+ *       - 返回 conflictFiles 详情(path / ours_excerpt / theirs_excerpt),供
+ *         stage 07 拼成 `upstream_conflict_feedback` 喂给 developer
+ *
+ * 仅做 working copy 操作,不 push;不动 PR;不 commit。后续仍走 commitAll + pushToRemote
+ * (force) 保持 squash commit 模型 — "你的 commit 永远在最前面"。
+ *
+ * fetch 沿用现有 `--depth=50`(全仓策略统一,见 freshClone),不深化。
+ */
+export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'master' } = {}) {
+  if (!dir) throw new Error('rebaseOntoDefault: dir required');
+  if (!owner || !repo) throw new Error('rebaseOntoDefault: owner/repo required');
+  const token = process.env.ATOMGIT_TOKEN;
+  if (!token) throw new Error('rebaseOntoDefault: ATOMGIT_TOKEN required');
+
+  const url = cloneUrl({ owner, repo, token });
+  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+
+  try {
+    await runCmd('git', ['fetch', '--depth=50', 'origin', defaultBranch], {
+      cwd: dir,
+      timeout: 300000,
+    });
+
+    const upstreamSha = (
+      await runCmd('git', ['rev-parse', `origin/${defaultBranch}`], { cwd: dir, captureStdout: true })
+    ).trim();
+    const headSha = (
+      await runCmd('git', ['rev-parse', 'HEAD'], { cwd: dir, captureStdout: true })
+    ).trim();
+
+    // HEAD^ 取不到(initial commit / 浅克隆裁掉):当作"必须 rebase"走一遍,
+    // rebase 自己会判定 fast-forward / 重写。
+    let headParent = '';
+    try {
+      headParent = (
+        await runCmd('git', ['rev-parse', 'HEAD^'], { cwd: dir, captureStdout: true })
+      ).trim();
+    } catch {
+      headParent = '';
+    }
+
+    if (headParent && headParent === upstreamSha) {
+      log(`up-to-date: HEAD^ 已是 origin/${defaultBranch} (${upstreamSha.slice(0, 8)}),无需 rebase`);
+      return { rebased: false, reason: 'up-to-date', upstream_sha: upstreamSha, conflictFiles: [] };
+    }
+
+    log(`rebase HEAD (${headSha.slice(0, 8)}) onto origin/${defaultBranch} (${upstreamSha.slice(0, 8)})`);
+    try {
+      await runCmd('git', ['rebase', `origin/${defaultBranch}`], { cwd: dir });
+      log(`✅ rebase 成功`);
+      return { rebased: true, reason: 'auto-merged', upstream_sha: upstreamSha, conflictFiles: [] };
+    } catch (rebaseErr) {
+      log(`⚠️ rebase 冲突:${rebaseErr.message}`);
+      // 1) 抓冲突文件列表 + ours/theirs 内容(在 abort 之前 / 用 sha 读都行,这里用 sha 更稳)
+      let conflictPathsRaw = '';
+      try {
+        conflictPathsRaw = await runCmd(
+          'git',
+          ['diff', '--name-only', '--diff-filter=U'],
+          { cwd: dir, captureStdout: true }
+        );
+      } catch (e) {
+        log(`(列冲突文件失败: ${e.message})`);
+      }
+      const conflictPaths = conflictPathsRaw
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const conflictDetails = [];
+      for (const p of conflictPaths) {
+        const ours = await runCmd('git', ['show', `${headSha}:${p}`], { cwd: dir, captureStdout: true }).catch(
+          () => ''
+        );
+        const theirs = await runCmd('git', ['show', `${upstreamSha}:${p}`], {
+          cwd: dir,
+          captureStdout: true,
+        }).catch(() => '');
+        conflictDetails.push({
+          path: p,
+          ours_excerpt: excerptForFeedback(ours, 60),
+          theirs_excerpt: excerptForFeedback(theirs, 60),
+        });
+      }
+
+      // 2) abort,回到 rebase 前(HEAD = headSha)
+      await runCmd('git', ['rebase', '--abort'], { cwd: dir }).catch((e) => {
+        log(`(rebase --abort 失败,继续: ${e.message})`);
+      });
+
+      // 3) 收集我们改过的全部文件(headSha vs upstreamSha)
+      const ourFilesRaw = await runCmd(
+        'git',
+        ['diff', '--name-only', `${upstreamSha}..${headSha}`],
+        { cwd: dir, captureStdout: true }
+      ).catch(() => '');
+      const ourFiles = ourFilesRaw
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const conflictSet = new Set(conflictPaths);
+      const nonConflictFiles = ourFiles.filter((f) => !conflictSet.has(f));
+
+      // 4) 工作树跳到 master-new,然后把非冲突的我们版本一个个 checkout 回来。
+      //    冲突文件不 checkout,保持 master-new 版本 — 等 developer 看 feedback 重写。
+      await runCmd('git', ['reset', '--hard', `origin/${defaultBranch}`], { cwd: dir });
+      for (const f of nonConflictFiles) {
+        try {
+          await runCmd('git', ['checkout', headSha, '--', f], { cwd: dir });
+        } catch (e) {
+          // 文件在原 HEAD 里被新建,但 reset 后又被 master 覆盖删除等极端情况
+          log(`(checkout ${f} from ${headSha.slice(0, 8)} 失败,跳过: ${e.message})`);
+        }
+      }
+      log(
+        `已 reset 到 origin/${defaultBranch};` +
+          `${nonConflictFiles.length} 非冲突文件恢复我们版本;` +
+          `${conflictPaths.length} 冲突文件保持 master 新版`
+      );
+
+      return {
+        rebased: false,
+        reason: 'conflict',
+        upstream_sha: upstreamSha,
+        conflictFiles: conflictDetails,
+        nonConflictFiles,
+      };
+    }
+  } finally {
+    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+  }
+}
+
+// 内部 helper:把文件内容截到 N 行供 LLM 反馈用(避免上下文撑爆)
+function excerptForFeedback(s, n = 60) {
+  if (!s) return '_(文件不存在或读取失败)_';
+  const lines = s.split('\n');
+  if (lines.length <= n) return s;
+  return lines.slice(0, n).join('\n') + `\n... (truncated, total ${lines.length} lines)`;
+}
+
 export async function commitAll({ dir, message, defaultBranch = 'master' }) {
   // commit author email 必须是 atomgit 平台任一注册账号的邮箱 —
   // atomgit 服务端 hook 会校验,不通过则 reject,错误信息伪装成 "not allowed to push code",

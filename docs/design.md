@@ -185,13 +185,22 @@ issue 评论 `/incorporate-review` 触发本 stage:
 1. **拉评审**:`packages/shared/atomgit-pr-reviews` 取 atomgit PR 的行内 + 一般评论,严格过滤
    `created_at > state.last_incorporated_review_at`(首次为 null = 全量)+ bot login 黑名单
 2. **回评协调 issue**(`markdown_slim`,无 dev-agent 引导段)+ 落盘 `review-feedback-<round>.md`
-3. **窄改**:把评审塞进 developer agent 的 `previous_review_feedback` 字段(带 prefix 标记
-   "👥 维护者评审"),developer 在已 checkout 的 feature 分支上 Edit/Write
-4. **Build smoke**(复用 `lib/build-smoke.js`):若 `state.build_ok === false`(上轮已失败)
+3. **rebase 到 `origin/<default>`**(ADR-0030):review 期间 master 可能漂移,squash 模型下
+   `commitAll` 的 `reset --mixed` 会静默吞掉与我们 PR 重叠文件的上游变更。`rebaseOntoDefault`
+   三种结果:`up-to-date` / `auto-merged` 直接进 4;`conflict` 则中断 rebase → reset 到 master
+   新版 → 非冲突文件 `git checkout` 回我们上一轮的版本 → 冲突文件保留 master 新版 →
+   拼 `upstream_conflict_feedback` 字段塞给 developer + 在 GH 协调 issue 留一条提示评论
+4. **窄改**:把评审塞进 developer agent 的 `previous_review_feedback` 字段(带 prefix 标记
+   "👥 维护者评审"),冲突时同时塞 `upstream_conflict_feedback`,developer 在已 checkout
+   的 feature 分支上 Edit/Write,**冲突文件按 master 新版基础上重写**(不要回退)
+5. **Build smoke**(复用 `lib/build-smoke.js`):若 `state.build_ok === false`(上轮已失败)
    则**跳过**省时间;否则跑一次,更新 `state.build_ok`
-5. **commit + force-push**:commit 标题沿用 `pr.title`(stage 06 起的标题),force-push 后远端
+6. **commit + force-push**:commit 标题沿用 `pr.title`(stage 06 起的标题),force-push 后远端
    commit message 完全替换 — 多轮评审不污染时间线
-6. **回评 atomgit PR**:把"怎么改的"也回评到 atomgit PR,让维护者直接在原 PR 看到响应
+7. **刷新 PR body**(ADR-0030):push 成功后调一次 `updatePullRequest`,用 `lib/portal-pr-body.js`
+   `buildPrBody` 重算 — `build_ok` 取本轮真实值(上轮失败这轮修好就翻 true),并追加
+   "基线: 已 rebase 到 `origin/<default>` @ `<short_sha>`"行,reviewer 看 PR 一眼知道本版基准
+8. **回评 atomgit PR**:把"怎么改的"也回评到 atomgit PR,让维护者直接在原 PR 看到响应
 
 输入产物(必须存在):`state.portal_pr_number` / `state.portal_branch`(取 atomgit
 `PR.head.ref` 兜底)。

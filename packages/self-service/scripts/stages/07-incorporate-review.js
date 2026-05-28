@@ -42,12 +42,15 @@ import {
   commitAll,
   pushToRemote,
   diffAgainstDefault,
+  rebaseOntoDefault,
 } from '../lib/portal-clone.js';
 import {
   getPullRequest,
+  updatePullRequest,
   addPullRequestComment as atomgitAddPRComment,
 } from '../lib/atomgit-api.js';
 import { runBuildSmoke, formatBuildSmokeComment } from '../lib/build-smoke.js';
+import { buildPrBody } from '../lib/portal-pr-body.js';
 
 const env = parseEnv();
 const workDir = await ensureWorkDir(env.issueNumber);
@@ -149,6 +152,73 @@ const portalDir = await recoverFeatureBranch({
   featureBranch: branch,
 });
 
+// rebase 到 origin/<default> 最新 — 必须在 developer agent 跑之前。
+// 否则后续 commitAll 的 reset --mixed origin/<default> 会 silently swallow 上游变更
+// (HEAD 强制移到 master-new,但 working tree 仍是 master-old + 我们 patch → add+commit 出
+// 的 patch = -(master 新变更) + 我们 patch,把别人的工作擦掉)。
+// 三种情况:
+//   - up-to-date / 自动合并成功:working tree 已正确,正常进 developer
+//   - 冲突:已 reset 到 master-new,非冲突文件恢复我们的版本,冲突文件保持 master 新版,
+//     冲突详情拼成 upstream_conflict_feedback 字段,塞给 developer 让它重写冲突文件
+//     (详见 lib/portal-clone.js rebaseOntoDefault 头部注释)
+logStage('incorporate-review', `rebase ${branch} onto origin/${env.portalDefaultBranch}`);
+const rebaseResult = await rebaseOntoDefault({
+  dir: portalDir,
+  owner: env.portalOwner,
+  repo: env.portalRepo,
+  defaultBranch: env.portalDefaultBranch,
+});
+const upstreamSha = rebaseResult.upstream_sha;
+logStage(
+  'incorporate-review',
+  `rebase 结果 reason=${rebaseResult.reason} upstream=${upstreamSha?.slice(0, 8)} ` +
+    `conflicts=${rebaseResult.conflictFiles?.length || 0}`
+);
+
+let upstreamConflictFeedback = '';
+if (rebaseResult.reason === 'conflict' && rebaseResult.conflictFiles.length > 0) {
+  // 拼 feedback 给 developer:解释自动处理了什么 + 列每个冲突文件的 master 新版 vs 我们旧版
+  const conflictHeader =
+    `🔀 **上游 master 在你上轮提交之后又有合入(\`${upstreamSha.slice(0, 8)}\`),git rebase 检测到下面这些文件冲突**\n\n` +
+    `自动处理:\n` +
+    `- 工作树已 reset 到 \`origin/${env.portalDefaultBranch}\` 最新\n` +
+    `- 你上一轮改过的**非冲突文件**已自动恢复(保持你之前的实现)\n` +
+    `- 下列**冲突文件**目前是 **master 新版**(你之前的版本已被覆盖,见下方对照)\n\n` +
+    `你必须:\n` +
+    `1. 重新评估冲突文件的实现 — **不要**简单覆盖回你之前的版本(会撤销 master 的合入)\n` +
+    `2. 仍然要满足 \`previous_review_feedback\` 里维护者的评审反馈\n` +
+    `3. 改完正常交付,后续 force-push 会基于 \`${upstreamSha.slice(0, 8)}\` 重新生成单 commit\n\n`;
+  const conflictBlocks = rebaseResult.conflictFiles
+    .map(
+      (c) =>
+        `### 冲突文件:\`${c.path}\`\n\n` +
+        `**master 新版**(已落到你 working tree):\n` +
+        '```\n' +
+        c.theirs_excerpt +
+        '\n```\n\n' +
+        `**你上一轮的版本**(已被覆盖,仅供参考):\n` +
+        '```\n' +
+        c.ours_excerpt +
+        '\n```\n'
+    )
+    .join('\n---\n\n');
+  upstreamConflictFeedback = conflictHeader + conflictBlocks;
+
+  // 同时回评协调 issue,让提交者/维护者第一时间知道发生了 upstream 冲突自动处理
+  await addIssueComment({
+    owner: env.owner,
+    repo: env.repo,
+    issue_number: env.issueNumber,
+    body:
+      `### 🔀 上游 master 冲突自动处理 (第 ${rounds} 轮)\n\n` +
+      `本轮 \`/incorporate-review\` 把 PR rebase 到 \`origin/${env.portalDefaultBranch}\` ` +
+      `(\`${upstreamSha.slice(0, 8)}\`)时检测到 **${rebaseResult.conflictFiles.length}** 个文件冲突:\n\n` +
+      rebaseResult.conflictFiles.map((c) => `- \`${c.path}\``).join('\n') +
+      `\n\n非冲突文件已自动保留你之前的实现;冲突文件已替换为 master 新版,` +
+      `developer 会基于评审反馈 + 新 master 重新调整。`,
+  });
+}
+
 // 先把维护者评审反馈 echo 到协调 issue,让提交者知道 developer 正在处理什么
 await addIssueComment({
   owner: env.owner,
@@ -164,6 +234,9 @@ await addIssueComment({
 // 喂给 developer 做窄改 — 复用 stage 03 reproduceImplementation 的契约
 const requirements = (await readFile(env.issueNumber, 'requirements.md')) || '';
 const design = (await readFile(env.issueNumber, 'architecture-design.md')) || '';
+// testResults 在本 stage 不喂给 developer(评审反馈才是这一轮的输入),但 push 完后
+// updatePullRequest 重算 PR body 时需要它来渲染"自动化校验/单元测试"段
+const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 const developerCtx = buildPortalAgentContext(env, 'developer');
 const implFile = path.join(workDir, `implementation-summary-review-${rounds}.md`);
 
@@ -179,6 +252,8 @@ await runOpencode({
       '👥 上一轮 atomgit PR 上**维护者**留下的人工评审意见 — 请逐条针对反馈精准修源代码,' +
       '不要重新发挥,不要绕过任何一条。修完后所有改动会被 force-push 回同一 PR 分支。\n\n' +
       fetched.markdown,
+    // 仅 rebase 检测到冲突时非空 — developer.md 描述了如何处理(重写冲突文件,不要回退)
+    upstream_conflict_feedback: upstreamConflictFeedback,
   },
   instruction:
     `根据 atomgit PR 上维护者评审反馈,在 portal 仓 (${portalDir}) 里**精准修源代码**,把修复说明写入 ${implFile}。` +
@@ -273,6 +348,9 @@ if (!stat.trim()) {
   // 跑失败 → state.build_ok=false,下一轮会自动跳过。
   // 不阻塞 push —— stage 5 也是 best-effort,这里保持一致。
   const buildLogFile = path.join(workDir, 'build.log');
+  // 跟踪本轮"最终生效"的 build_ok 值,push 后 updatePullRequest 用它刷新 PR body 的自动化校验段。
+  // 跳过 smoke → 保留 state 中旧值(state.build_ok=false);跑了 smoke → 用 runBuildSmoke 返回值。
+  let currentBuildOk = state.build_ok;
   if (state.build_ok === false) {
     logStage('incorporate-review', 'state.build_ok=false → 跳过 build smoke(上轮已失败,本轮直接 push)');
     await addIssueComment({
@@ -291,6 +369,7 @@ if (!stat.trim()) {
       logFile: buildLogFile,
       logger: (msg) => logStage('build', msg),
     });
+    currentBuildOk = buildOk;
     await writeState(env.issueNumber, {
       build_ok: buildOk,
       build_phase: phase,
@@ -334,6 +413,39 @@ if (!stat.trim()) {
     });
     pushed = true;
     logStage('incorporate-review', `✅ pushed to ${branch}`);
+
+    // 代码已变更 + force-push 后,PR body 里的"自动化校验"段需要刷新:
+    //   - build_ok 可能从上一轮的 false → 这一轮 true(修好了);
+    //   - 本轮 rebase 到了新的 upstream sha,reviewer 看 PR 时一眼能知道基线;
+    // 否则 PR body 永远卡在 stage 6 那一刻的快照(reviewer 看到"build 失败"以为还没修)。
+    // 失败不阻塞 — push 已成功是主结果,body 没刷新让维护者从 commit 列表也能看出本轮。
+    const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
+    if (rawPortalIssue && /^\d+$/.test(rawPortalIssue)) {
+      const portalIssueUrl =
+        `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/issues/${Number(env.portalIssueNumber)}`;
+      const refreshedBody = buildPrBody({
+        portalIssueUrl,
+        requirements,
+        design,
+        testResults,
+        build_ok: currentBuildOk,
+        upstream_sha: upstreamSha,
+        upstream_default_branch: env.portalDefaultBranch,
+      });
+      try {
+        await updatePullRequest({
+          owner: env.portalOwner,
+          repo: env.portalRepo,
+          number: state.portal_pr_number,
+          body: refreshedBody,
+        });
+        logStage('incorporate-review', `✓ refreshed PR #${state.portal_pr_number} body (build_ok=${currentBuildOk} upstream=${upstreamSha?.slice(0, 8)})`);
+      } catch (e) {
+        logStage('incorporate-review', `(refresh PR body 失败,不影响主流程: ${e.message})`);
+      }
+    } else {
+      logStage('incorporate-review', '(PORTAL_ISSUE_NUMBER 缺失,跳过 PR body 刷新)');
+    }
   }
 
   await addIssueComment({
