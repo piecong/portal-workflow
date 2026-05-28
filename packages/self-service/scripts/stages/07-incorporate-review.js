@@ -202,6 +202,15 @@ await addIssueComment({
 // 让他们直接在原 PR 上看到 dev agent 的回应,不用切回 GH 协调 issue。
 // atomgit PR 评论复用 issue comments endpoint(PR 号 = issue 号,共享 namespace)。
 // 回评失败不阻塞主流程 — GH 这边已经有完整记录,push 也会继续。
+//
+// scope:仅本次评论调用临时把 ATOMGIT_TOKEN swap 到 ROBOT_TOKEN,让评论署名跟 commit
+// author(w-robot)对齐(ADR-0029)。完事立即还原 — 后面 pushToRemote 仍需要管理员
+// ATOMGIT_TOKEN(单 token push 模型,详见 lib/portal-clone.js)。
+const _origAtomgitToken = process.env.ATOMGIT_TOKEN;
+if (process.env.ATOMGIT_ROBOT_TOKEN) {
+  process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
+  logStage('incorporate-review', 'using ATOMGIT_ROBOT_TOKEN (w-robot) for the upcoming PR comment only');
+}
 try {
   await atomgitAddComment({
     owner: env.portalOwner,
@@ -212,6 +221,8 @@ try {
   logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}`);
 } catch (e) {
   logStage('incorporate-review', `(回评 atomgit PR 失败,不影响主流程: ${e.message})`);
+} finally {
+  process.env.ATOMGIT_TOKEN = _origAtomgitToken;
 }
 
 // 检查实际产生了 diff 没有 — 没有就别 commit/push(developer 可能判定不需要改)
@@ -222,14 +233,35 @@ const stat = await diffAgainstDefault({
 
 let pushed = false;
 if (!stat.trim()) {
+  const noChangeBody =
+    `ℹ️ 第 ${rounds} 轮维护者评审纳入:developer 判定无需改动(diff 为空),不重新 push PR。\n` +
+    `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`;
   await addIssueComment({
     owner: env.owner,
     repo: env.repo,
     issue_number: env.issueNumber,
-    body:
-      `ℹ️ 第 ${rounds} 轮维护者评审纳入:developer 判定无需改动(diff 为空),不重新 push PR。\n` +
-      `如果你认为应该改,请追加更具体的评审意见后再次评论 \`/incorporate-review\`。`,
+    body: noChangeBody,
   });
+  // 同步回评 atomgit PR — 维护者主要在 atomgit 那边盯 PR,这里不发就只剩"💻 修改点摘要"
+  // 一条,看不出本轮是不是真的做了 push,容易被理解成"机器人卡了"。署名跟评论摘要那条
+  // 一样走 ROBOT_TOKEN(ADR-0029,scoped swap)。
+  const _origAtomgitToken2 = process.env.ATOMGIT_TOKEN;
+  if (process.env.ATOMGIT_ROBOT_TOKEN) {
+    process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
+  }
+  try {
+    await atomgitAddComment({
+      owner: env.portalOwner,
+      repo: env.portalRepo,
+      issue_number: state.portal_pr_number,
+      body: noChangeBody,
+    });
+    logStage('incorporate-review', `✓ 回评 atomgit PR #${state.portal_pr_number}(无改动提示)`);
+  } catch (e) {
+    logStage('incorporate-review', `(回评 atomgit PR 无改动提示失败,不影响主流程: ${e.message})`);
+  } finally {
+    process.env.ATOMGIT_TOKEN = _origAtomgitToken2;
+  }
 } else {
   // Build smoke(best-effort,跟 stage 5 同一 lib,append 到同一份 build.log)。
   // 跳过条件:state.build_ok === false —— 上一轮跑过 build 已经失败了,这一轮再跑

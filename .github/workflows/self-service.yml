@@ -106,6 +106,11 @@ jobs:
       # 简化为:push 用 ATOMGIT_TOKEN(管理员),commit author 也用管理员账号信息
       # (GIT_AUTHOR_* 见下;atomgit 服务端会校验 commit author email 是平台注册账号)。
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      # /incorporate-review 在 stage 07 会往 atomgit PR 回评"修改点摘要" — 该评论需要署名
+      # 跟 commit author(w-robot)对齐,07-incorporate-review.js 在调 atomgitAddComment
+      # 时会临时把 ATOMGIT_TOKEN swap 到 ROBOT 跑(scope 仅限该次评论调用,push 保持
+      # 用管理员 ATOMGIT_TOKEN)。缺失时降级到 admin token,不致命。详见 ADR-0029。
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       # commit 的 author/committer 信息 — 必须是 atomgit 平台任一注册账号(可以是 w-robot,
       # 不强求等于 ATOMGIT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错
       # "not allowed to push code"(误导,实际是 author 校验失败)。

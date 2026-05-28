@@ -1374,6 +1374,9 @@
   - `.github/workflows/draft.yml` + `packages/self-service/scripts/draft-runner.js`
   - `.github/workflows/mirror-issues.yml` + `packages/self-service/scripts/mirror-accepted-issues.js`
     (接纳回评 "🤖 已接纳本 issue,自动化处理流程已启动")
+  - `.github/workflows/self-service.yml` + `packages/self-service/scripts/stages/07-incorporate-review.js`
+    (stage 07 回评 atomgit PR 的"修改点摘要 / 维护者评审修复"评论;scoped swap,
+    只覆盖本次评论,后续 pushToRemote 仍走 admin)
   - 上下文延续 ADR-0020(单 token 主链路) + ADR-0028(`/draft` 引入)
 - 上下文: ADR-0020 已经把主链路统一到 `ATOMGIT_TOKEN`(管理员账号),`ATOMGIT_ROBOT_TOKEN`
   原计划"不再使用"。但 commit author 仍然是 `w-robot`(由 `GIT_AUTHOR_NAME/EMAIL`
@@ -1405,6 +1408,10 @@
     w-robot 身份发出;缺失时 log warning 并降级到 admin token
   - mirror 整体 swap 安全:本进程对 atomgit 的写操作**只有一处**(接纳回评),
     其他都是 read(public 仓 robot 也能 read)
+  - 07-incorporate-review.js 的 swap 是 **scoped**(只 try/finally 包住那一次
+    `atomgitAddComment`):因为同进程后面还要 pushToRemote(force-push 到 feature 分支),
+    而 lib/portal-clone.js 的 push 模型现在统一吃 ATOMGIT_TOKEN env,robot 跨 portal 仓
+    push 权限不稳定(详见 self-service.yml env 块注释),因此 push 必须仍跑 admin
   - 主链路 push / createPR / 06-push-pr 回评 / progress-board 等继续严格走 admin token
     路径,**不引入** ROBOT_TOKEN swap,ADR-0020 边界不变
   - 长期 contract:**只**有"回 atomgit 上游 + 纯评论 + 不涉及 push/label/state"的
@@ -1413,9 +1420,9 @@
     admin token 模型,理由同 ADR-0020(robot 跨 portal 仓权限授予摩擦大)。
 - 不在范围:
   - 把 commit author 切回 admin(GIT_AUTHOR_NAME/EMAIL 仍是 w-robot,ADR-0020 后果不动)
-  - **self-service 06-push-pr.js / 07-incorporate-review.js 的 atomgit PR 评论也切到 robot**:
-    这两条评论是主链路一部分,06 同时还要 createPR(需 admin 权限),拆开 token 边界
-    复杂度抵消署名收益,留作后续观察决定
+  - self-service 06-push-pr.js 的 atomgit PR 评论也切到 robot:06 同时还要 createPR
+    (需 admin 权限),且 stage 06 此时 PR 还不存在,提交者主要在 GH 协调 issue 那侧看
+    进度,署名错位的可见性收益低,继续走 admin
   - geo-fix 主链路类似不在范围
   - 给 atomgit-api.js 加 `token` 参数(主链路 18+ 处调用要改,风险扩散;
     env swap 是更小切口)
