@@ -254,7 +254,7 @@ jobs:
         run: |
           node scripts/lib/progress-board.js mark --issue="$ISSUE_NUMBER" --stage=2 --state=in_progress
           gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
-            $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤3 轮)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
+            $'🔄 **[2/6] 架构设计 + 评审** 进行中…\n\n- agent: `architect` → `design-reviewer`(循环 ≤2 轮,第 2 轮 NEEDS_ADJUSTMENT 直接算过)\n- 实时日志: '"${{ steps.runurl.outputs.url }}"
       - name: 'Stage 2: architect + design-reviewer'
         id: stage2
         if: steps.decide.outputs.should_run_stage_2 == 'true'

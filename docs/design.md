@@ -89,8 +89,8 @@ flowchart TB
         A6["tester<br/>补 vitest + 跑测"]
         A1 --> A2 --> A3
         A3 -- PASSED --> A4
-        A3 -- NEEDS_ADJUSTMENT<br/>(≤3 轮) --> A2
-        A3 -- FAILED · 超 3 轮 --> X1[("失败 → failed label")]
+        A3 -- NEEDS_ADJUSTMENT<br/>(≤2 轮,第 2 轮算过) --> A2
+        A3 -- FAILED --> X1[("失败 → failed label")]
         A4 --> A5
         A5 -- PASSED --> A6
         A5 -- NEEDS_ADJUSTMENT<br/>(≤3 轮) --> A4
@@ -127,8 +127,10 @@ flowchart TB
 
 **verdict 协议**(reviewer 输出末尾必须有的字段):
 
-- self-service 三档:`PASSED` / `NEEDS_ADJUSTMENT` / `FAILED`,前两档触发 review loop ≤3 轮,
-  最后一档或超轮直接 fail-fast
+- self-service 三档:`PASSED` / `NEEDS_ADJUSTMENT` / `FAILED`,前两档触发 review loop;
+  设计阶段(stage 02)≤2 轮且**第 2 轮 NEEDS_ADJUSTMENT 直接算过**(passOnMaxIterAdjust:
+  后续 stage 03 还有 code-reviewer 把关);代码阶段(stage 03)≤3 轮,超轮即 fail-fast。
+  `FAILED` 任何阶段都直接 fail-fast
 - geo-fix 三档:`pass` / `warn` / `block`,**单轮**判定,无 review loop(geo 当前实现,
   ADR-0026 后续 followup 再考虑 ≤3 轮)
 
@@ -159,10 +161,10 @@ stage 脚本编号 01..06 对应 6 个状态机 stage(脚本里有 clone-portal 
 ```text
 [01] requirement-analyst   读 issue → /tmp/.../requirements.md → 评论
 [02] architect             requirements → architecture-design.md
-     + design-reviewer 循环 ≤3 (verdict=PASSED 进下一阶段;NEEDS_ADJUSTMENT 修正;FAILED/3 轮失败)
+     + design-reviewer 循环 ≤2 (PASSED 进下一阶段;NEEDS_ADJUSTMENT 第 1 轮回修、第 2 轮直接算过;FAILED 失败)
 [--] clone-portal          (内联 setup)持久 cache,checkout feature/issue-N(基于 origin/<portal default_branch>)
 [03] developer             改 portal 代码(在 portal working copy 里直接 Edit)
-     + code-reviewer 循环 ≤3 (读 git diff,verdict 同上)
+     + code-reviewer 循环 ≤3 (读 git diff;PASSED 进下一阶段;NEEDS_ADJUSTMENT 修正;FAILED/超 3 轮 失败)
 [04] tester                补 vitest 用例 + pnpm test:unit
 [05] build smoke           pnpm install + pnpm build(best-effort,失败不阻塞)— lib/build-smoke.js
 [06] push branch + createPR git push feature/issue-N + AtomGit createPR/updatePR fallback
