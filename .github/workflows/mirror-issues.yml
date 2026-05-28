@@ -46,6 +46,10 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      # 接纳回评("已接纳本 issue ..." → atomgit 原 issue)要跟 commit author(w-robot)
+      # 署名对齐 —— mirror-accepted-issues.js 在 main 顶部若发现 ATOMGIT_ROBOT_TOKEN
+      # 存在,会 swap 到 ATOMGIT_TOKEN env。缺失时降级到 admin token,不致命。详见 ADR-0029。
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       # PORTAL_OWNER / PORTAL_REPO_NAME 不再单独配置 — 脚本从 portal-registry
       # 循环所有注册的 portal,各自跑 mirror 逻辑(ADR-0018)

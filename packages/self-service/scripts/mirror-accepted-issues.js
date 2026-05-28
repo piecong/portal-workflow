@@ -580,6 +580,17 @@ async function processPortal({ portal, existingAll }) {
 }
 
 async function main() {
+  // 本进程对 atomgit 的写操作只有一处:接纳后回评 atomgit 原 issue("已接纳本 issue …")。
+  // 其他 atomgit 调用都是 read (listIssues / listIssueComments,public 仓 robot 也能读)。
+  // 整体 swap 让那条评论的署名跟 commit author(w-robot)对齐,跟 /draft 同一个模式。
+  // 缺失 ROBOT_TOKEN 时降级到 admin token,不致命(详见 ADR-0029)。
+  if (process.env.ATOMGIT_ROBOT_TOKEN) {
+    process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
+    console.log('[mirror] using ATOMGIT_ROBOT_TOKEN (w-robot) for atomgit API calls');
+  } else {
+    console.log('[mirror] ⚠ ATOMGIT_ROBOT_TOKEN not set, falling back to ATOMGIT_TOKEN (admin) — 接纳回评署名将是管理员账号');
+  }
+
   const portals = loadPortals();
   console.log(`[mirror] portals=${portals.map((p) => p.alias).join(',')} dryRun=${DRY_RUN}`);
 
