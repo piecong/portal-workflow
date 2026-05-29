@@ -1,17 +1,6 @@
 #!/usr/bin/env node
-// Stage 4: tester — 补 vitest 用例 + 跑测试 + (失败时)自动 test-driven 修复循环
-//
-// 输入: portal_dir (含 implementation diff), design
-// 输出: test-results.md (跑测试的结果);若发生 test-driven 修复,additionally
-//       test-results-fix-N.md (developer 第 N 次修复后的测试报告)
-// 循环:
-//   1. tester 跑测试 → 报告
-//   2. 报告 ❌ 阻断 → 自动调 developer (增量 + 测试失败报告作为反馈) → 改代码
-//   3. 重跑 tester → 报告
-//   4. 撞顶 MAX_TEST_RETRY 仍失败 → 抛错评论提示 /retry-develop 或 /retry-test
-//
-// 不重跑 code-reviewer:测试驱动修复是精准窄改,代码风格/跨文件副作用 stage 03 已过。
-// 改坏其他用例 vitest 自己会发现 — 这就是这个循环的把关。
+// Stage 4: tester 补 vitest + 跑测试,阻断时 test-driven 修复(≤MAX_TEST_RETRY 轮)。
+// 修复路径不重跑 code-reviewer — 窄改风险低,改坏别的用例 vitest 自己会发现。
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from '../lib/opencode-run.js';
@@ -25,7 +14,7 @@ import {
 import { ensureWorkDir, writeState, readFile } from '../lib/work-context.js';
 import { diffAgainstDefault } from '../lib/portal-clone.js';
 
-const MAX_TEST_RETRY = 2;  // 阻断后最多 2 次"改代码 + 重测"循环
+const MAX_TEST_RETRY = 2;
 
 const env = parseEnv();
 const portalDir = process.env.PORTAL_DIR;
@@ -67,8 +56,6 @@ async function runTester(iteration) {
 }
 
 async function runDeveloperFix(iteration, testReport) {
-  // 增量模式 — 让 developer 根据 vitest 失败报告精准修复
-  // 跟 stage 03 的 reproduceImplementation 区别:feedback 来源是 tester 不是 code-reviewer
   const implFile = path.join(workDir, `implementation-summary-fix-${iteration}.md`);
   await runOpencode({
     promptFile: agentPromptFile('developer'),

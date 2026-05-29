@@ -1,4 +1,4 @@
-// stage 脚本通用配置 + 工具
+// stage 脚本共享的 env / agent context / 评论 helper。
 import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -17,25 +17,19 @@ export function agentPromptFile(name) {
   return path.join(PROJECT_ROOT, '.github', 'agents', `${name}.md`);
 }
 
-// 从 GitHub Actions env 解析公共参数。
-//
-// PORTAL_* env 由 self-service.yml 的 Resolve portal step 从
-// portal-registry (packages/shared/portal-registry/portals.yml) 解析后写 $GITHUB_ENV
-// (详见 scripts/resolve-portal.js)。
-// 这里读 env 不再硬编码默认 portal — alias 缺失才 fallback defaultPortal()
-// (兼容旧测试场景或本地手跑)。
+// PORTAL_* env 由 resolve-portal.js 在 workflow Resolve portal step 注入。
+// alias 缺失才 fallback defaultPortal(本地手跑 / 老测试场景)。
 export function parseEnv() {
   const issueNumber = Number(process.env.ISSUE_NUMBER || 0);
   if (!issueNumber) throw new Error('env ISSUE_NUMBER required');
   const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/');
   if (!owner || !repo) throw new Error('env GITHUB_REPOSITORY required');
 
-  // alias 是 portal 的稳定身份;有 alias 就用它从 yml 反查完整记录,这样
-  // display_name / website_url 等不依赖每个 env 都被注入。
+  // 有 alias 就从 yml 反查完整记录,display_name / website_url 等不必每个 env 都注入。
   const alias = process.env.PORTAL_ALIAS;
   const portal = (alias && findByAlias(alias)) || defaultPortal();
 
-  // 单独的 env 仍允许覆盖(测试 / 调试场景),但生产路径都从 portal 取
+  // 单字段 env 允许覆盖(调试用),生产走 portal 记录。
   const portalOwner = process.env.PORTAL_OWNER || portal.atomgit.owner;
   const portalRepo = process.env.PORTAL_REPO_NAME || portal.atomgit.repo;
   const portalDefaultBranch = process.env.PORTAL_DEFAULT_BRANCH || portal.atomgit.default_branch;
@@ -43,10 +37,8 @@ export function parseEnv() {
   const portalDisplayName = process.env.PORTAL_DISPLAY_NAME || portal.display_name || portal.alias;
   const portalWebsiteUrl = process.env.PORTAL_WEBSITE_URL || portal.website_url || '';
 
-  // portalIssueNumber = atomgit 上游 issue 号(由 resolve-portal.js 从 mirror marker 解出)。
-  // 用途:feature 分支命名(feature/issue-<N>,N 是 portal 仓上的号码,给 atomgit reviewer 看的);
-  //      PR / 合并里程碑回评 atomgit 原 issue。
-  // marker 缺失时 fallback 协调 issue 号 — 老的手工 issue 不会一下子全挂,但分支名会带本仓号。
+  // atomgit 上游 issue 号(resolve-portal.js 从 mirror marker 解);用于分支命名 + 回评原 issue。
+  // marker 缺失 fallback 协调 issue 号 — 老手工 issue 不全挂,但分支名会带本仓号。
   const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
   const portalIssueNumber =
     rawPortalIssue && /^\d+$/.test(rawPortalIssue) ? Number(rawPortalIssue) : issueNumber;
@@ -63,10 +55,8 @@ export function parseEnv() {
     portalDisplayName,
     portalWebsiteUrl,
     portalIssueNumber,
-    // 完整 URL — 务必在传给 agent 的 context 里带上,否则 agent 看到 owner/repo
-    // 会默认按 GitHub 仓处理(已踩坑:agent 误判为 GitHub → 误调用 gh api 等)
+    // 必须传给 agent context,否则 agent 看到 owner/repo 默认按 GitHub 处理(踩过坑:误调 gh api)。
     portalUrl: `https://${portalHost}/${portalOwner}/${portalRepo}`,
-    // 整条 portal 记录暴露给上层,push-pr 评论文案等直接拿
     portal: {
       alias: portal.alias,
       display_name: portalDisplayName,
@@ -91,17 +81,7 @@ export function defaultArgs() {
   return values;
 }
 
-// 构造 agent context 里的 portal_repo 字段。所有 stage 给 agent 的 context 都用同一份,
-// 字段名 / note 文案一处改全处生效;之前 4 个 stage 各自拼一遍(stage 2 叫 portal_repo_info,
-// stage 3/4 叫 portal_repo,note 有 3 个版本)。
-//
-// variant 微调 note 文案,适配不同 agent 角色:
-//   - 'analyst'   (requirement-analyst): 提醒"不要拼 gh / github URL"
-//   - 'architect' (architect):           同上
-//   - 'developer' (developer):           额外提醒"git remote 已配好,直接 Edit/Write"
-//   - 'reviewer'  (code-reviewer):       额外提醒"引用文件用 atomgit URL"
-//   - 'tester'    (tester):              通用 note
-//   - 缺省                                通用 note
+// 所有 stage 给 agent 的 portal_repo 字段从这里出,note 按 agent 角色微调。
 export function buildPortalAgentContext(env, variant) {
   const base = {
     alias: env.portal.alias,
@@ -123,7 +103,6 @@ export function buildPortalAgentContext(env, variant) {
   return { ...base, note: notes[variant] || notes.tester };
 }
 
-// 把 agent 输出作为评论发到本仓 issue
 export async function commentAgentOutput({ owner, repo, issue_number, outputFile, heading }) {
   const md = await fs.readFile(outputFile, 'utf8');
   const body = heading ? `${heading}\n\n${md}` : md;

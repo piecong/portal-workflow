@@ -1,4 +1,4 @@
-// 简单 ${PLACEHOLDER} 模板渲染 (从 openEuler-portal-mirror 移植)
+// 简单 ${PLACEHOLDER} 模板渲染。
 import fs from 'node:fs';
 import path from 'node:path';
 

@@ -1,9 +1,5 @@
-// 加载 config/stages.yml 单一权威 enum,暴露给 JS 侧使用。
-//
-// progress-board.js 渲染 UI 用 label_zh;workflow YAML(yaml 不能 import)继续
-// 自己维护 /retry-<X> 的 case 分支,但 retry_suffix 字段是它的 contract 声明 —
-// future 想做 `node scripts/check-stages-config.js` 校验 yml 和 yaml 同步,
-// 现在先靠人工。
+// 加载 config/stages.yml(stage enum 的单一权威)。
+// workflow yaml 无法 import,/retry-<X> case 分支由 retry_suffix 字段约定,目前靠人工同步。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,22 +29,18 @@ export function loadStagesConfig() {
   return cached;
 }
 
-// 6 个活跃阶段的完整定义(progress-board / workflow audit 都用这个)
 export function getStages() {
   return loadStagesConfig().stages;
 }
 
-// 仅 label_zh 列表 — progress-board 用
 export function getStageLabels() {
   return getStages().map((s) => s.label_zh);
 }
 
-// 仅 id 列表 — state.json `stage` 字段对照表
 export function getStageIds() {
   return getStages().map((s) => s.id);
 }
 
-// 测试用:清掉进程级 cache。
 export function _resetCacheForTests() {
   cached = null;
 }

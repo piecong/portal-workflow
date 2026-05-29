@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-// Stage 2: 架构设计 + 评审循环
-//
-// 输入: $HOME/portal-workflow-data/work/<issue>/requirements.md
-// 输出: $HOME/portal-workflow-data/work/<issue>/architecture-design.md + review-design-N.md
-// 评审循环最多 2 轮 — 第 1 轮 NEEDS_ADJUSTMENT 后 architect 改一次,第 2 轮强制收口:
-// 要么 PASSED 要么 FAILED(显式重大问题),NEEDS_ADJUSTMENT 撞顶按 PASSED 处理。
-// 设计阶段不追求完美,真正把关由 stage 03 的 code-reviewer 负责。
+// Stage 2: 架构设计 + 评审循环(≤2 轮,NEEDS_ADJUSTMENT 撞顶视为通过)。
+// 设计阶段不追求完美,真正把关由 stage 03 code-reviewer 负责。
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from '../lib/opencode-run.js';
@@ -96,8 +91,7 @@ async function onIteration(i, { productMd, reviewMd, verdict }) {
   });
 }
 
-// 子阶段(produce / review / reproduce)开始时各发一条短评论 — 一次 opencode 调用动辄 5–15 分钟,
-// 没有"进行中"提示提交者会以为卡死
+// 子阶段开始时发"进行中"评论 — 单次 5-15 分钟,没提示会被误以为卡死。
 async function onPhaseStart(phase, i) {
   const labelMap = {
     produce: `🔧 第 ${i} 轮设计 — \`architect\` 起草中…`,
@@ -123,8 +117,6 @@ const result = await reviewLoop({
 });
 
 logStage('design', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);
-
-// 注:Decision 段只展示在 issue 评论,不自动入 ADR(见 ADR-0013)
 
 await writeState(env.issueNumber, {
   stage: result.passed ? 'design' : 'design-failed',

@@ -1,8 +1,6 @@
-// AtomGit / gitcode.com REST API (v5) 客户端
-// 复用 geo-fix scripts/lib/atomgit-api.js,本仓增加 closeIssue / addLabels / removeLabels
-//
-// 实测 api.atomgit.com 与 api.gitcode.com 同源 (返回 url 字段会切换域名,数据一致),
-// 本仓默认走 api.atomgit.com,可通过 ATOMGIT_API_BASE 覆盖。
+// AtomGit / gitcode.com REST API (v5) 客户端。
+// api.atomgit.com 与 api.gitcode.com 同源(返回的 url 字段会切换域名,数据一致),
+// 默认走 atomgit,ATOMGIT_API_BASE 可覆盖。
 import axios from 'axios';
 
 const BASE = process.env.ATOMGIT_API_BASE || 'https://api.atomgit.com';
@@ -13,10 +11,8 @@ function log(msg) {
   console.error(`[${ts}] atomgit-api ${msg}`);
 }
 
-// AtomGit web 入口规范是 `/pull/<N>`(单数)。但 REST API 返回的 html_url 偶尔是
-// `/merge_requests/<N>`(legacy),并且 stage 6 之前的兜底拼接用过 `/pulls/<N>`(复数)。
-// 三种形式都和真实可点 URL 不一致 → 统一归一化成 `/pull/<N>`。
-// REST API 路径仍是复数 `/pulls/<N>`,不在这归一(那是 API,不是 web URL)。
+// AtomGit web 入口是单数 `/pull/<N>`;API 返回的 html_url 偶尔是 legacy `/merge_requests/<N>`
+// 或复数 `/pulls/<N>`,统一归一化成单数。REST 路径仍走 `/pulls/<N>` 不动。
 export function atomgitPrWebUrl({ owner, repo, number }) {
   return `https://atomgit.com/${owner}/${repo}/pull/${number}`;
 }
@@ -37,19 +33,11 @@ function client() {
   });
 }
 
-// 评论专用 client:所有写到 atomgit 上游(issue / PR)的评论统一署名 w-robot,
-// 不要署名管理员账号(ATOMGIT_TOKEN)。管理员账号是流水线运维身份(建 PR / 改 label /
-// 合 PR 都用它),把它当成评论作者会让上游用户误以为是"某个真人维护者亲自回复",
-// 也跟 commit author(w-robot,GIT_AUTHOR_NAME/EMAIL 配的)不一致,看 PR 时间线
-// 会出现 commit 是 w-robot、评论是管理员的割裂感。
-//
-// 策略:ATOMGIT_ROBOT_TOKEN 存在 → 用它(w-robot);否则 fallback ATOMGIT_TOKEN
-// (旧环境 / 本地脚本 / 没配机器人账号的下游 portal 仍能跑,只是评论署名变成管理员)。
-// 适用范围:addIssueComment / addPullRequestComment 这两个写评论的函数,其它
-// (createPullRequest / updatePullRequest / closeIssue / addLabels …)仍走 admin
-// ATOMGIT_TOKEN,因为这些是仓库状态变更,机器人账号通常没权限。
-// 历史背景:ADR-0029 原本要求在每个调用点做 scoped swap,代码到处是 try/finally
-// 还原 env;现在把策略下沉到 lib 层,调用点不需要任何 swap 样板。
+// 评论专用 client:署名 w-robot 而不是 admin,跟 commit author 对齐,
+// 避免上游看到 "commit 是 w-robot、评论是 admin" 的割裂感。
+// ROBOT_TOKEN 缺失时 fallback admin(本地脚本 / 老环境兜底)。
+// 只用于写评论 — 仓库状态变更(createPullRequest / addLabels 等)仍走 admin,
+// 机器人账号通常没权限。详见 ADR-0029。
 function commentClient() {
   const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
   if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
@@ -78,16 +66,14 @@ async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
         throw err;
       }
       const status = err.response?.status;
-      // AtomGit 反人类:限流时 HTTP status=400,真实 429 藏在 body.error_code 里
-      // (rejectOn4xx 已把 error_code 挂到 err.atomgitErrorCode 上)
+      // AtomGit 限流时 HTTP=400,真 429 在 body.error_code(rejectOn4xx 已挂到 err 上)。
       const is429 = status === 429 || err.atomgitErrorCode === 429;
       const retryable = !status || status >= 500 || is429;
       if (!retryable || i === max - 1) {
         log(`❌ ${label} failed (attempt ${i + 1}/${max}, status=${status || 'network'}${is429 ? ',429' : ''}): ${err.message}`);
         throw err;
       }
-      // 429 用线性长退避(AtomGit 限额 50/min,1-2s 指数退避完全无用,要跨过 60s 窗口);
-      // 其余 5xx / 网络错走原指数退避
+      // 429 用线性长退避跨过 60s 窗口(AtomGit 限额 50/min,指数退避无用);其余走指数。
       const delay = is429 ? 30000 * (i + 1) : baseDelayMs * Math.pow(2, i);
       log(`⚠ ${label} attempt ${i + 1}/${max} failed (${status || 'network'}${is429 ? ',429' : ''}), retry in ${delay}ms`);
       await new Promise((r) => setTimeout(r, delay));
@@ -163,9 +149,8 @@ export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all
   );
 }
 
-// AtomGit issue 列表。labels 可选 — 服务端过滤,但对照 listPullRequests 的 head 兜底经验,
-// 我们再客户端按 label name 包含再过一遍,避免服务端过滤失灵导致 N+1 假阴性。
-// 返回的 issue 对象 .labels 是 [{ name, color, ... }] 或 string[](实测两种都见过,做兼容)。
+// labels 走服务端过滤后再客户端二次筛 — 服务端偶发失灵会造成假阴性(参见 listPullRequests)。
+// .labels 字段既可能是 [{name, ...}] 也可能是 string[],做兼容。
 export async function listIssues({ owner, repo, state = 'open', labels, per_page = 100 }) {
   const params = { state, per_page };
   if (labels) params.labels = labels;
@@ -204,7 +189,6 @@ export async function listIssueComments({ owner, repo, issue_number, per_page = 
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
       const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
@@ -216,16 +200,12 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   );
 }
 
-// PR 级评论(general PR comment,非行内)— 走 pulls 命名空间,不要混到 issues 命名空间。
-// 背景: atomgit/gitcode 的 issue 和 PR **不共享编号空间**,`POST /issues/N/comments`
-// 写到的是 issue #N(可能完全无关),不是 PR #N — 之前 preview-deploy / stage 07
-// 误用 addIssueComment(issue_number=PR_NUM) 导致评论错落到同号 issue 上(gzbang/vue-test#2 案)。
-// 不传 path/position = general 评论(挂在 PR Conversation 顶层),传了就是 inline。本函数
-// 只暴露 general 用法;真要 inline reply 走 atomgit-pr-reviews 那条线。
+// PR 级评论必须走 pulls 命名空间。atomgit 的 issue 和 PR 不共享编号空间,
+// POST /issues/N/comments 会落到 issue #N(可能完全无关)— 已踩坑:gzbang/vue-test#2 案。
+// 本函数只暴露 general 评论(挂 PR Conversation 顶层);inline reply 走 atomgit-pr-reviews。
 export async function addPullRequestComment({ owner, repo, pull_number, body }) {
   return retry(
     async () => {
-      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
       const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`,
         { body }
@@ -247,13 +227,8 @@ export class PullRequestAlreadyExistsError extends Error {
   }
 }
 
-// close_related_issue: false —— AtomGit PR 资源里有这个字段(默认 true),控制"合并后
-// 是否自动关闭已关联的 issue"。本仓 poll-pr-status.yml 4h cron 独占关 issue 职责
-// (语义统一、可重试、可观测),不让 atomgit 抢。所有 createPullRequest 调用都显式传 false。
-//
-// issue: AtomGit PR 创建 body 里有专门的 `issue` 字段,填上游 issue 号后会把 PR 显式
-// 关联到该 issue(atomgit web 上"关联 Issue"区域显示),比靠 body 里 markdown 链接
-// 更可控。仅当上游 issue 号确实存在(mirror marker 解出来时)传,否则忽略字段。
+// close_related_issue: false — 关 issue 职责归 poll-pr-status.yml 4h cron 独占,不让 atomgit 抢。
+// issue: 上游 issue 号会显式关联到 atomgit web 的"关联 Issue"区,比 body markdown 链接更可控。
 export async function createPullRequest({ owner, repo, title, body, head, base, issue }) {
   return retry(
     async () => {
@@ -284,8 +259,7 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
   if (body !== undefined) payload.body = body;
   if (issue !== undefined && issue !== null) payload.issue = issue;
   if (Object.keys(payload).length === 0) return null;
-  // 同 createPullRequest:update 也强制把"合并后关 issue"关掉,避免 atomgit
-  // 在 PATCH 时把字段重置回默认 true。
+  // 防 PATCH 时 atomgit 把字段重置回默认 true,跟 createPullRequest 对齐。
   payload.close_related_issue = false;
   return retry(
     async () => {

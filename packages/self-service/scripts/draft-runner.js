@@ -1,33 +1,7 @@
 #!/usr/bin/env node
-// Draft runner: 拿 atomgit issue 标题 / 正文 / 评论 → 喂 draft-writer agent →
-// 输出 4 段结构化草案 → 回评 atomgit 原 issue。
-//
-// 触发: .github/workflows/draft.yml 的 repository_dispatch(draft-requested)
-// 入参(env):
-//   ATOMGIT_OWNER       — atomgit 仓 owner
-//   ATOMGIT_REPO        — atomgit 仓名
-//   ATOMGIT_ISSUE       — atomgit issue 号
-//   PORTAL_ALIAS        — (可选)portal-registry 里的 alias,用于 buildPortalAgentContext
-//                         传给 agent 当上下文(仅展示用,agent 不会进 portal 仓)
-//   ATOMGIT_TOKEN       — atomgit API 鉴权(listIssueComments / addIssueComment 都用)
-//   ATOMGIT_ROBOT_TOKEN — (可选)w-robot 账号 token;存在则 main() 顶部 swap 到
-//                         ATOMGIT_TOKEN env,使 /draft 评论的署名跟 commit author
-//                         (w-robot)对齐(详见 ADR-0029)。缺失时降级回管理员 token。
-//
-// 工作流:
-//   1) listIssueComments 拉全部评论
-//   2) 扫 `<!-- portal-draft v(\d+) -->` 找出最高版本号 → 新版本 = max + 1(无则 1)
-//   3) 过滤掉历史 draft 评论(避免 LLM 滚雪球读自己输出),把 title/body/comments
-//      喂给 draft-writer agent
-//   4) agent 输出已带 marker + 4 段模板,直接 addIssueComment 回 atomgit
-//
-// 失败兜底(catch-all):在 atomgit 评论 "/draft 生成失败: {msg}",**不**走 GH mirror
-// 进度板 —— /draft 命令路径不创建 GH mirror issue,没有 GH 协调侧资源。
-//
-// 与 mirror 链路的关系:
-//   - /draft 完全独立,**不**创建 GH mirror issue、**不**打 stage:* label
-//   - /draft 可重复触发,版本号 v1 / v2 / v3 ... 自增
-//   - /accept 走原 mirror 链路,stage 1 会优先读最新 v? draft 评论作为输入
+// /draft 入口:atomgit issue → draft-writer agent → 4 段结构化草案回评原 issue。
+// 独立于 mirror 链路 — 不建 GH mirror issue,不打 stage 标签,可重复触发版本号自增。
+// /accept 路径 stage 1 会优先读最新版 draft 评论作为输入。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';

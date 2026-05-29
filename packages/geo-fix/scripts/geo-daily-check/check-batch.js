@@ -1,37 +1,6 @@
 #!/usr/bin/env node
-/*
- * GEO 页面配置检查脚本 - 批量版本
- * 
- * 功能说明:
- *   批量检查多个仓库的页面配置情况，作为入口脚本调用 check-single.js
- *   支持逗号分隔的多个仓库 URL，顺序执行避免输出混乱
- * 
- * 使用方式:
- *   node check-batch.js --repo=<repo_urls> [--branch=<branch>] [--since=<time>] [--dryRun]
- * 
- * 参数说明:
- *   --repo=<urls>       必填。Git 仓库 URL，支持多个(逗号分隔):
- *                         - https://atomgit.com/owner1/repo1.git,https://atomgit.com/owner2/repo2.git
- *                         - owner1/repo1,owner2/repo2
- *   --branch=<branch>   可选。指定分支，应用于所有仓库，默认 'main'
- *   --since=<time>      可选。检查时间范围，默认 '1 day ago'
- *   --dryRun            可选。仅检查不生成配置、不提 issue
- *   --model=<model>     可选。opencode 模型
- *   --agent=<agent>     可选。opencode agent
- *   --extraArgs=<args>  可选。opencode 额外参数
- * 
- * 环境变量:
- *   ATOMGIT_TOKEN       atomgit OAuth2 token (必需)
- *   OPENCODE_MODEL      opencode 模型
- *   OPENCODE_AGENT      opencode agent
- *   OPENCODE_EXTRA_ARGS opencode 额外参数
- * 
- * 示例:
- *   node check-batch.js --repo=https://atomgit.com/openEuler/portal.git
- *   node check-batch.js --repo=openEuler/portal,openeuler/docs
- *   node check-batch.js --repo=openEuler/portal,openeuler/docs --since="3 days ago"
- */
-
+// GEO 页面配置检查 — 批量版本,逗号分隔多仓库顺序调用 check-single.js。
+// usage: check-batch.js --repo=<urls> [--branch=<b>] [--since=<t>] [--dryRun]
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';

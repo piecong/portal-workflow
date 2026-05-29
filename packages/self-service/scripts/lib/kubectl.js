@@ -1,4 +1,4 @@
-// kubectl + 子进程 helper (从 openEuler-portal-mirror/scripts/lib/kubectl.js 移植)
+// kubectl + 子进程 helper。
 import { spawn } from 'node:child_process';
 
 export function log(msg) {

@@ -1,17 +1,5 @@
-// Portal build runner — 在 workDir(portal 仓 clone)里跑一次构建,产出 dist
-// 用途:让 post-fix-verify 能在"修完之后构建出来的 HTML"上验 schema / static-render / TDK,
-// 而不是只看源码或等线上 geo-poll 重验。
-//
-// 检测策略:
-//   - package manager:看 lockfile(pnpm-lock.yaml > yarn.lock > package-lock.json),默认 npm
-//   - build script:package.json scripts.build > scripts['docs:build'] > scripts.generate > scripts['build:prod']
-//   - output dir:构建后扫一组候选目录,挑最后修改时间最新的
-//
-// 失败模式:
-//   - 无 package.json / 无 build script → { ok:false, skipped:true } (无法兜底,降级回 deferred)
-//   - install 失败 / build 失败 / 超时 → { ok:false, error:... }(强信号,通常说明 agent 改坏了 build)
-//   - 找不到 output 目录 → { ok:false, error:'output dir not found' }
-
+// Portal build runner — install + build portal,产出 dist 给 post-fix-verify 在构建产物上验 SEO。
+// pm / build script / output dir 都靠探测(lockfile / package.json scripts / 候选目录扫 mtime)。
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'node:child_process';
@@ -51,7 +39,7 @@ function detectBuildScript(pkg) {
   return null;
 }
 
-// 选出 build 产物目录 — 在候选里找存在 + 在 build 之后被修改过的
+// 候选里找存在且 build 之后修改过的目录。
 function detectOutputDir(workDir, beforeBuildMs) {
   let best = null;
   let bestMtime = 0;
@@ -62,7 +50,7 @@ function detectOutputDir(workDir, beforeBuildMs) {
       const st = fs.statSync(p);
       if (!st.isDirectory()) continue;
       const mtime = st.mtimeMs;
-      // 必须是 build 之后修改的(允许 ±5s 时钟偏移)
+      // build 后修改的(±5s 时钟偏移)。
       if (mtime < beforeBuildMs - 5000) continue;
       if (mtime > bestMtime) {
         bestMtime = mtime;
@@ -84,25 +72,20 @@ function sh(cmd, cwd, timeoutMs) {
     maxBuffer: 100 * 1024 * 1024,
     env: {
       ...process.env,
-      // 关 husky prepare/postinstall hook — 我们只跑 build,用不到 git hooks
-      // 在 self-hosted runner 里 husky install 经常因 .husky/_/ 权限或 git config 不到位挂掉
+      // 关 husky — self-hosted runner 上 .husky/_/ 权限常挂。
       HUSKY: '0',
       CI: '1',
-      // pnpm v10+ 默认对未授权的 postinstall hook(esbuild / @parcel/watcher 等 native deps)
-      // 抛 ERR_PNPM_IGNORED_BUILDS 让 install exit 非零。我们 portal 仓做 build 需要这些 binary,
-      // 但又不能去改 portal 仓的 package.json 加 onlyBuiltDependencies。
-      // 这个 env 让 pnpm 降级为 warning(deps 实际照常装好),build 阶段再看是不是真缺 binary。
+      // pnpm v10+ 默认对未授权 postinstall 抛 ERR_PNPM_IGNORED_BUILDS 让 install 非零退出 —
+      // 降级为 warning,build 阶段再判断是不是真缺 native binary。
       npm_config_fail_on_ignored_builds: 'false',
     },
   });
 }
 
-// pnpm v10+ 的 ERR_PNPM_IGNORED_BUILDS — 不是真错(deps 已装好),只是 postinstall hook 被跳。
-// 用来在 install 抛错时判定要不要软放过
+// ERR_PNPM_IGNORED_BUILDS 只是 postinstall 被跳,deps 已装好。真挂的另带 ELIFECYCLE / FETCH / 404 等。
 function isPnpmIgnoredBuildsOnly(output) {
   if (!output) return false;
   if (!/ERR_PNPM_IGNORED_BUILDS/.test(output)) return false;
-  // 进一步排除真的失败 — install 真挂时通常带 ELIFECYCLE / ERR_PNPM_FETCH / 404 等
   const realFailures = /(ELIFECYCLE|ERR_PNPM_FETCH|ENOENT|EACCES|ECONN|404 Not Found)/;
   return !realFailures.test(output);
 }

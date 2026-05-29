@@ -1,23 +1,7 @@
 #!/usr/bin/env node
-// 进度板:在 issue 评论里维护一个 checkbox 列表,随各 stage 进展更新
-//
-// 用法:
-//   progress-board.js init  --issue=N --command=/accept --start-stage=init [--run-url=...]
-//   progress-board.js mark  --issue=N --stage=1..6 --state=in_progress|done|failed
-//
-// 渲染规则(纯图标,无 markdown checkbox — 后者在 GitHub issue 里是交互式的,
-// 任意用户都能点,点完会改 body,我们下一次 PATCH 会跟用户改动冲掉):
-//   - ✅ 标签   → done(已完成)
-//   - 🔄 标签   → in_progress(进行中)
-//   - ⬜ 标签   → pending(未开始)
-//   - ❌ 标签   → failed
-//
-// 状态文件:$HOME/portal-workflow-data/work/<issue>/board.json(含 comment_id,后续 mark 命令读)
-//
-// init/mark 走 axios 客户端(github-api.js),不再 spawn `gh` CLI:
-//   - 不依赖 runner 上装 gh
-//   - 与本仓其他 API 调用一致的重试 / 错误信息
-//   - 避免之前 `gh api --input -` 对 JSON body 的两层 shell 转义
+// 在 issue 评论里维护一个 stage 进度条,跨 stage 滚动更新同一条评论。
+// 用图标而非 markdown checkbox — 后者任意用户都能点,会跟下次 PATCH 互覆盖。
+// 状态文件 $HOME/portal-workflow-data/work/<issue>/board.json 缓存 comment_id。
 
 import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
@@ -26,7 +10,6 @@ import { workDir as workDirOf } from './work-context.js';
 import { addIssueComment, updateIssueComment } from './github-api.js';
 import { getStageLabels } from './stages-config.js';
 
-// 6 个阶段的中文名 — 从 config/stages.yml 加载,单一权威
 const STAGES = getStageLabels();
 
 const MARK = {
@@ -36,7 +19,7 @@ const MARK = {
   failed: '❌',
 };
 
-// /retry-<stage> 起跑时,前置 stage 标 done(上一次跑已完成)
+// /retry-<stage> 入口时,前置 stage 标 done(认为上一轮已跑完)。
 const SKIP_UPTO = {
   init: 0,
   design: 1,
@@ -102,8 +85,7 @@ async function cmdMark({ issue, stage, newState }) {
   try {
     state = JSON.parse(await fs.readFile(boardFile(issue), 'utf8'));
   } catch {
-    // board 文件缺失:可能是 /retry 跨 runner 跑(/tmp 没了),静默跳过
-    // (workflow log 看得到,但不阻断正经 stage)
+    // /retry 跨 runner 时 board.json 可能丢,静默跳过不阻断主 stage。
     console.error(`(board.json 不存在,跳过 mark issue=${issue} stage=${stage} state=${newState})`);
     return;
   }

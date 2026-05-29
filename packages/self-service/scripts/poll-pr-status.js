@@ -1,18 +1,6 @@
 #!/usr/bin/env node
-// PR 状态轮询 (cron 4h)
-//
-// 1. 扫本仓所有 label=stage:pr-created 的 open issue
-// 2. 解析 issue 评论里的 AtomGit PR URL → atomgit-api.getPullRequest 查状态
-// 3. 状态分流:
-//    - merged  → 关 issue + 评论 ✅ + 自动派发 preview-cleanup(ADR-0019)
-//    - closed (非 merge) → 关 issue + 评论 ⚠ + 自动派发 preview-cleanup(人工放弃也清资源)
-//    - open    → 跳过 (继续观察)
-//
-// 幂等 marker: 评论 body 里加 <!-- pr-poll-v1 -->,同状态不重复评 / 不重复派发。
-//
-// NOTE: 自 ADR-0019 起 preview-cleanup 自动 dispatch(取代 ADR-0009 手动方案)。
-//       payload 必须含 pr_number / issue_number / portal_owner / portal_repo —
-//       portal 信息从 issue 评论里的 atomgit PR URL 解析(extractAtomgitPrUrl 已抽好)。
+// PR 状态轮询(cron 4h)。merged / closed 都自动派发 preview-cleanup 清 k8s 资源(ADR-0019)。
+// 评论里加 <!-- pr-poll-v1 --> 做幂等 marker,同状态不重复评。
 import {
   listOpenIssuesByLabel,
   listIssueComments,
@@ -35,14 +23,12 @@ const PORTAL_REPO = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
 const POLL_MARKER = '<!-- pr-poll-v1 -->';
 
 function extractAtomgitPrUrl(text) {
-  // 匹配 https://atomgit.com/{owner}/{repo}/pulls/{N}  或 gitcode.com/...
   const re = /https?:\/\/(?:atomgit|gitcode)\.com\/([^\s/)\]]+)\/([^\s/)\]]+)\/(?:pulls?|merge_requests)\/(\d+)/g;
   const found = [];
   let m;
   while ((m = re.exec(text)) !== null) {
     found.push({ owner: m[1], repo: m[2], number: Number(m[3]), url: m[0] });
   }
-  // 去重
   const seen = new Set();
   return found.filter((p) => {
     const k = `${p.owner}/${p.repo}#${p.number}`;
@@ -54,7 +40,7 @@ function extractAtomgitPrUrl(text) {
 
 async function findPortalPrForIssue(issueNumber) {
   const comments = await listIssueComments({ owner, repo, issue_number: issueNumber });
-  // 从最新评论往旧扫(维护者手动改过 PR 链接 → 最新优先)
+  // 倒序扫 — 维护者手动改过 PR 链接,最新评论优先。
   for (const c of comments.slice().reverse()) {
     const prs = extractAtomgitPrUrl(c.body || '');
     if (prs.length) return prs[0];

@@ -1,42 +1,6 @@
 #!/usr/bin/env node
-/*
- * GEO 页面配置检查脚本 - 单仓库版本
- * 
- * 功能说明:
- *   1. 克隆/更新指定的 VitePress 项目仓库
- *   2. 检查近期新增的 app 目录下所有 .md 页面文件
- *   3. 检测页面是否缺少 TDK 和 JSON-LD 配置
- *   4. 构建项目获取渲染产物
- *   5. 调用 opencode CLI 生成缺失的配置
- *   6. 向 atomgit 提 issue 报告问题并创建 PR
- * 
- * 使用方式:
- *   node check-single.js --repo=<repo_url> [--branch=<branch>] [--since=<time>] [--dryRun]
- * 
- * 参数说明:
- *   --repo=<url>        必填。Git 仓库 URL，支持格式:
- *                         - https://atomgit.com/owner/repo.git
- *                         - owner/repo (简写格式)
- *   --branch=<branch>   可选。指定分支，默认自动检测或 'main'
- *   --since=<time>      可选。检查时间范围，默认 '1 day ago'
- *                         示例: '2 days ago', '2024-01-01'
- *   --dryRun            可选。仅检查不生成配置、不提 issue、不创建 PR
- *   --model=<model>     可选。opencode 模型，默认从环境变量读取
- *   --agent=<agent>     可选。opencode agent，默认 'build'
- *   --extraArgs=<args>  可选。opencode 额外参数
- * 
- * 环境变量:
- *   ATOMGIT_TOKEN       atomgit OAuth2 token (必需)
- *   OPENCODE_MODEL      opencode 模型
- *   OPENCODE_AGENT      opencode agent
- *   OPENCODE_EXTRA_ARGS opencode 额外参数
- * 
- * 示例:
- *   node check-single.js --repo=https://atomgit.com/openEuler/portal.git
- *   node check-single.js --repo=openEuler/portal --branch=dev --since="3 days ago"
- *   node check-single.js --repo=openEuler/portal --dryRun
- */
-
+// GEO 页面配置检查 — 单仓库版本。检查近期新增的 .md 页面 TDK / JSON-LD,自动提 issue + PR。
+// usage: check-single.js --repo=<url> [--branch=<b>] [--since=<t>] [--dryRun]
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';

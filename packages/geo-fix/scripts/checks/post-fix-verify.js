@@ -1,17 +1,5 @@
-// Post-fix verifier — agent 改完后,在 workDir(portal 本地 clone)就地把"可静态校验"的维度再跑一遍,
-// 用来兜底 prompt 没遵守 / 改错地方 / 没改到位 等问题。
-//
-// 能验:
-//   - sitemap_inclusion:在 workDir 找 sitemap.xml(或 sitemap 生成器配置中能 grep 到的 URL 清单)
-//   - tdk.* :agent 在 output.md 自报了改的文件,在该文件中找 title/description/keywords
-// 不能验(标记 deferred):
-//   - schema:需要页面构建后才有 application/ld+json
-//   - static_render:同样,需要 SSR/SSG 出 HTML 才能验
-//
-// 返回:{ checks: [{ url, dimension, before, after, status }], blocking: bool }
-//   status: 'fixed' | 'still_failing' | 'deferred' | 'unverifiable'
-//   blocking: 仅在 fixed=0 && still_failing>0 时 true(零进展才阻断)
-//   — 部分进展(fixed>0 即使 still_failing>0)不 block,reviewer + critic 在 PR body 里看剩下的自己决策
+// Post-fix verifier — 在 workDir 静态校验 sitemap / tdk(能验);schema / static_render 标 deferred(需 build 后才能验)。
+// blocking 仅在 fixed=0 && still_failing>0 时 true;部分进展不 block,reviewer + critic 自己决策。
 
 import fs from 'fs';
 import path from 'path';
@@ -19,11 +7,7 @@ import { normalizeUrlForSitemap } from '../lib/url-normalize.js';
 import { checkSchema } from './schema.js';
 import { checkTdk } from './tdk.js';
 
-// 解析 agent 写到 output.md 的丰格式修复清单(geo-developer.md 定义的结构)
-// 从 ## ✅/⏭/❌ 状态段 + ### N. {url} ({dim}) 项里:
-//   - 优先读项体内的 **维度**: `<具体 dim>` 行(精确,如 tdk.description / static_render.h1_missing)
-//   - 项体内 **修复文件**: `<file>` 行;dim 跟 file 按 markdown 顺序 zip
-//   - 都没有时回落到 H3 头括号里的 dim(粗粒度,如 schema/tdk)
+// 解析 agent 写到 output.md 的修复清单。项内 **维度** + **修复文件** 优先,缺失时回落 H3 头里的粗粒度 dim。
 export function parseAgentOutput(md) {
   if (!md) return [];
   const records = [];

@@ -1,27 +1,8 @@
 #!/usr/bin/env node
-// geo-fix 进度板:在 GH 协调 issue 评论里维护一个 5 步进度列表,随 workflow 各步进展更新。
-//
-// 跟 self-service/scripts/lib/progress-board.js 同思路 + 同步数到 5 步(ADR-0025):
-//   - 5 步:parse / implement / built / tested / push-pr,与 stages.yml 顺序一致
-//   - 失败标记用 `--stage=current` 哨兵 + 读 board.json 的 `current` 字段反解最后一次 in_progress 的步
-//   - /retry-<stage> 现在也有(/retry-develop / /retry-build / /retry-test / /retry-pr),
-//     但 board init 时仍按 5 步从 pending 起算 — workflow 的 Decide step 会跳前面已完成的 stage,
-//     mark 时只标实际跑了的 stage
-//
-// 渲染规则与 self-service 一致:
-//   - ✅ done  / 🔄 in_progress / ⬜ pending / ❌ failed
-//
-// 状态文件:$HOME/portal-workflow-data/work/geo/<issue>/board.json
-//   - 跟 self-service 同根,但 work/geo/ 子目录隔开,避免和同号 mirror 撞(理论不会发生,稳一点)
-//
-// CLI:
-//   geo-progress-board.js init  --issue=N --run-url=... [--command=/accept-geo]
-//   geo-progress-board.js mark  --stage=1..5|current --state=in_progress|done|failed
-//
-// 作用域守卫:GH_MIRROR_ISSUE 必填,空 → no-op exit 0(跟 comment-geo-stage.js 一致),
-// 让 cron / portal-all / all-portals 模式自动跳过(workflow 端无需 if-guard)。
-//
-// 失败容忍:所有 GH API 失败仅 stderr 警告,不抛 — 进度板是观测信号,不能阻塞主链路。
+// GH 协调 issue 评论里维护 5 步 GEO 进度,跟 self-service progress-board 同思路。
+// --stage=current 哨兵 + board.json `current` 字段反解最后一次 in_progress 的步(用于失败标记)。
+// GH_MIRROR_ISSUE 空 → no-op 让 cron / all-portals 模式自动跳过。
+// 所有 GH API 失败仅 stderr 警告,不抛 — 进度板是观测信号,不能阻塞主链路。
 
 import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
@@ -69,7 +50,6 @@ function parseRepoEnv() {
   return { owner, repo: name };
 }
 
-// GH_MIRROR_ISSUE 是 single 模式专属;空 → 整个 helper no-op
 function resolveIssue(cliIssue) {
   const env = (process.env.GH_MIRROR_ISSUE || '').trim();
   const v = cliIssue || env;
@@ -117,17 +97,14 @@ async function cmdMark({ issue, stage, newState }) {
   try {
     state = JSON.parse(await fs.readFile(boardFile(issue), 'utf8'));
   } catch {
-    // board 缺失:可能是 init 没跑成功 / 跨 runner 跑丢了。静默跳过,不阻塞主链路。
     console.error(`[geo-board] mark: board.json 不存在,跳过 issue=${issue} stage=${stage} state=${newState}`);
     return;
   }
 
-  // 解析 stage:支持 1..N 或 'current' 哨兵
   let idx;
   if (stage === 'current') {
     const cur = state.current;
     if (cur == null) {
-      // 还没 in_progress 过任何步(比如 init 后立刻失败) — 没东西可标,直接退出
       console.error(`[geo-board] mark: --stage=current 但 board 上没有正在进行的步,跳过`);
       return;
     }
@@ -174,7 +151,6 @@ const sub = positionals[0];
 
 const issue = resolveIssue(values.issue);
 if (!issue) {
-  // GH_MIRROR_ISSUE 空 = 不是 single 模式,helper 整体 no-op
   console.error('[geo-board] GH_MIRROR_ISSUE / --issue 为空,跳过');
   process.exit(0);
 }

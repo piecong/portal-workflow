@@ -1,9 +1,6 @@
-// GitHub REST API 轻量客户端 (本仓 issue 评论 / label / dispatch)
-//
-// 注意:本模块同时被 packages/geo-fix 通过相对路径 import 复用
-// (packages/geo-fix/scripts/comment-geo-stage.js → ../../self-service/scripts/lib/github-api.js)。
-// 设计上是 portal-agnostic 的 GH HTTP 客户端,不要在这里塞 self-service 业务字段。
-// 删除/重命名 export 之前先 grep 跨 package 用法。
+// GitHub REST API 客户端(issue 评论 / label / dispatch)。
+// 跨 package 复用 — geo-fix 通过相对路径 import,删/改 export 前 grep 一下。
+// 保持 portal-agnostic,不要塞 self-service 业务字段。
 import axios from 'axios';
 
 const BASE = process.env.GITHUB_API_BASE || 'https://api.github.com';
@@ -61,9 +58,7 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   }, `addIssueComment(${owner}/${repo}#${issue_number})`);
 }
 
-// 改一条已发布的 issue 评论(progress-board 持续更新进度条用)。
-// GitHub API: PATCH /repos/{owner}/{repo}/issues/comments/{comment_id} —
-// 注意 endpoint 是 /issues/comments/{id},不是 /issues/{n}/comments/{id}(easy mistake)。
+// progress-board 滚动更新用。endpoint 是 /issues/comments/{id},不是 /issues/{n}/comments/{id}。
 export async function updateIssueComment({ owner, repo, comment_id, body }) {
   return retry(async () => {
     const res = await client().patch(
@@ -94,7 +89,7 @@ export async function listIssueComments({ owner, repo, issue_number, per_page = 
   }, `listIssueComments(${owner}/${repo}#${issue_number})`);
 }
 
-// 状态(stage:*)labels 用 label API,不要用 setLabels(会覆盖整个 label 列表)
+// 用 labels endpoint,不要用 setLabels — 后者会覆盖整个 label 列表。
 export async function addIssueLabels({ owner, repo, issue_number, labels }) {
   return retry(async () => {
     const res = await client().post(
@@ -117,11 +112,7 @@ export async function removeIssueLabel({ owner, repo, issue_number, name }) {
   }, `removeIssueLabel(${owner}/${repo}#${issue_number} -${name})`);
 }
 
-// 删除该 issue 上以 stage: 开头的所有 label,然后加上指定的新 stage label,实现状态机切换。
-//
-// oldStage(可选):调用方已知上一阶段 label name 时传进来,省一次 getIssue 调用。
-// 不传 → 走 getIssue 兜底扫所有 stage:* label(慢但安全,适合首次设置 / state.json 丢失时)。
-// 之前每个 stage 推进都吃一次 getIssue,6 stage = 6 次额外 API 调用。
+// 状态机切换:删 stage:* 旧标签 + 加新标签。oldStage 已知就传,省一次 getIssue。
 export async function setStageLabel({ owner, repo, issue_number, newStage, oldStage }) {
   let oldStageLabels;
   if (oldStage) {
@@ -180,7 +171,6 @@ export async function listOpenIssuesByLabel({ owner, repo, label }) {
   }, `listIssuesByLabel(${owner}/${repo}/${label})`);
 }
 
-// repository_dispatch 触发本仓另一个 workflow (预览部署 / 清理)
 export async function dispatchEvent({ owner, repo, event_type, client_payload }) {
   return retry(async () => {
     const res = await client().post(`/repos/${owner}/${repo}/dispatches`, {

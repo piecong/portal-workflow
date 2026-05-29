@@ -1,6 +1,6 @@
 import { canonicalizeUrlHost } from './community-map.js';
 
-// 用于 sitemap 收录判断的 URL 归一化：把 /b.html、/b、/b/ 视为同一个 URL。
+// /b.html、/b、/b/ 视为同一个 URL,sitemap 收录判断用。
 export function normalizeUrlForSitemap(url, community) {
   const canonical = community ? canonicalizeUrlHost(community, url) : url;
   try {

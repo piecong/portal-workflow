@@ -24,14 +24,8 @@ function client() {
   });
 }
 
-// 评论专用 client:所有写到 atomgit 上游(issue / PR)的评论统一署名 w-robot,
-// 不要署名管理员账号(ATOMGIT_TOKEN)。管理员账号是流水线运维身份(建 PR / 改 label),
-// 让它当评论作者会让上游用户误以为是真人维护者亲自回复,也跟 commit author(w-robot,
-// 由 GIT_AUTHOR_NAME/EMAIL 配的)不一致,看 PR 时间线会割裂。
-//
-// 策略:ATOMGIT_ROBOT_TOKEN 存在 → 用它;否则 fallback ATOMGIT_TOKEN(旧环境兼容)。
-// 仅 addIssueComment 走这里,createPullRequest / updatePullRequest 仍走 admin。
-// 对齐 self-service 侧 lib/atomgit-api.js 的同名函数。
+// 评论用 ROBOT_TOKEN 署名 w-robot 跟 commit author 对齐,fallback ATOMGIT_TOKEN(老环境)。
+// 跟 self-service 侧 commentClient 对齐,详见 ADR-0029。
 function commentClient() {
   const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
   if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
@@ -48,9 +42,7 @@ function commentClient() {
   });
 }
 
-// 通用重试:网络错误 + 5xx + 429,指数退避
-// 业务异常(err.nonRetryable=true)直接抛,不再尝试
-// AtomGit 反人类:限流时 HTTP status=400,真实 429 藏在 body.error_code(见 rejectOn4xx)
+// AtomGit 限流时 HTTP=400,真 429 在 body.error_code(rejectOn4xx 已挂到 err 上)。
 async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
   let lastErr;
   for (let i = 0; i < max; i++) {
@@ -69,7 +61,7 @@ async function retry(fn, { label = 'http', max = 3, baseDelayMs = 1000 } = {}) {
         log(`❌ ${label} failed (attempt ${i + 1}/${max}, status=${status || 'network'}${is429 ? ',429' : ''}): ${err.message}`);
         throw err;
       }
-      // 429 用线性长退避(AtomGit 限额 50/min,要跨过 60s 窗口);其余走原指数退避
+      // 429 走线性长退避跨过 60s 窗口(AtomGit 限额 50/min)。
       const delay = is429 ? 30000 * (i + 1) : baseDelayMs * Math.pow(2, i);
       log(`⚠ ${label} attempt ${i + 1}/${max} failed (${status || 'network'}${is429 ? ',429' : ''}), retry in ${delay}ms: ${err.message.slice(0, 120)}`);
       await new Promise((r) => setTimeout(r, delay));
@@ -82,7 +74,6 @@ function rejectOn4xx(res, label) {
   if (res.status >= 300) {
     const e = new Error(`${label} failed: ${res.status} ${JSON.stringify(res.data).slice(0, 500)}`);
     e.response = res;
-    // AtomGit 限流编码塞在 body.error_code(HTTP 状态可能是 400),exposed 给 retry 判断
     if (res.data && typeof res.data === 'object' && Number(res.data.error_code) === 429) {
       e.atomgitErrorCode = 429;
     }
@@ -90,8 +81,6 @@ function rejectOn4xx(res, label) {
   }
 }
 
-// 单条 issue:GET /api/v5/repos/{owner}/{repo}/issues/{number}
-// repo-scoped,与 create 的 owner-scoped 路径不同。retry 通用规则覆盖 5xx/网络。
 export async function getIssue({ owner, repo, issue_number }) {
   return retry(
     async () => {
@@ -103,7 +92,7 @@ export async function getIssue({ owner, repo, issue_number }) {
   );
 }
 
-// AtomGit Issue 接口是 owner-scoped:repo 字段在 body 里
+// owner-scoped 路径:repo 在 body 里。
 export async function createIssue({ owner, repo, title, body, labels }) {
   const payload = { repo, title, body };
   if (labels && labels.length) payload.labels = Array.isArray(labels) ? labels.join(',') : labels;
@@ -117,8 +106,7 @@ export async function createIssue({ owner, repo, title, body, labels }) {
   );
 }
 
-// 更新 issue:PATCH /api/v5/repos/{owner}/{repo}/issues/{number}
-// 注意:PATCH 走 repo-scoped 路径(与 owner-scoped 的 create 不同),body 字段用 `body`(实测;`description` 会被 400)
+// PATCH 走 repo-scoped 路径(create 是 owner-scoped),字段名是 `body` 而非 `description`。
 export async function updateIssue({ owner, repo, issue_number, title, body, labels }) {
   const payload = {};
   if (title !== undefined) payload.title = title;
@@ -135,8 +123,6 @@ export async function updateIssue({ owner, repo, issue_number, title, body, labe
   );
 }
 
-// 按 title 前缀查找已存在的 issue,用于去重
-// AtomGit/Gitee 风格:GET /api/v5/repos/{owner}/{repo}/issues?state=all
 export async function listIssues({ owner, repo, state = 'open' }) {
   return retry(
     async () => {
@@ -171,7 +157,6 @@ export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      // commentClient:署名 w-robot(ATOMGIT_ROBOT_TOKEN)而非管理员账号,见 commentClient 注释
       const res = await commentClient().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
@@ -183,8 +168,7 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   );
 }
 
-// AtomGit 错误信息里若已有同源分支的 open MR,会带 `!NNNN`(MR 编号)
-// 解析出来给上层做 fallback-update
+// AtomGit "already exists" 错误里带 `!NNNN` 的 MR 号,解出给上层 fallback update。
 export class PullRequestAlreadyExistsError extends Error {
   constructor(existingNumber, raw) {
     super(`Another open PR already exists: #${existingNumber}`);
@@ -195,13 +179,8 @@ export class PullRequestAlreadyExistsError extends Error {
   }
 }
 
-// close_related_issue: false —— AtomGit PR 资源里有这个字段(默认 true),控制"合并后
-// 是否自动关闭已关联的 issue"。本仓 poll-pr-status.yml 4h cron 独占关 issue 职责
-// (语义统一、可重试、可观测),不让 atomgit 抢。所有 createPullRequest 调用都显式传 false。
-//
-// issue: AtomGit PR 创建 body 里有专门的 `issue` 字段,填上游 issue 号后会把 PR 显式
-// 关联到该 issue(atomgit web 上"关联 Issue"区域显示),比靠 body 里 markdown 链接
-// 更可控。仅当上游 issue 号确实存在时传,否则忽略字段。
+// close_related_issue: false — 关 issue 归 poll-pr-status 4h cron 独占,不让 atomgit 抢。
+// issue: 上游 issue 号会显式关联到 atomgit web 的"关联 Issue"区,比 body markdown 链接更可控。
 export async function createPullRequest({ owner, repo, title, body, head, base, issue }) {
   return retry(
     async () => {
@@ -215,7 +194,6 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
       if (issue !== undefined && issue !== null) payload.issue = issue;
       const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
       if (res.status >= 300) {
-        // 业务错:同源分支已有 open MR — 抛专用类型,上层走 update 流程
         const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
         const m = raw.match(/already exists[^!]*!(\d+)/);
         if (m) throw new PullRequestAlreadyExistsError(Number(m[1]), raw);
@@ -233,8 +211,7 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
   if (body !== undefined) payload.body = body;
   if (issue !== undefined && issue !== null) payload.issue = issue;
   if (Object.keys(payload).length === 0) return null;
-  // 同 createPullRequest:update 也强制把"合并后关 issue"关掉,避免 atomgit
-  // 在 PATCH 时把字段重置回默认 true。
+  // 防 PATCH 时 atomgit 重置回默认 true,跟 createPullRequest 对齐。
   payload.close_related_issue = false;
   return retry(
     async () => {
@@ -246,7 +223,6 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
   );
 }
 
-// PATCH state=closed 关闭 PR(不 merge,纯关)
 export async function closePullRequest({ owner, repo, number }) {
   return retry(
     async () => {
@@ -271,9 +247,7 @@ export async function getPullRequest({ owner, repo, number }) {
   );
 }
 
-// AtomGit 的 `head` 过滤只认裸 branch 名,不认 GitHub 风格的 `owner:branch`。
-// 为了兼容历史调用方,这里把 `owner:branch` 拆出 branch 部分;另外 API 过滤偶发失灵,
-// 兜底再做一次客户端过滤(按 head.ref 全字符串匹配)。
+// atomgit 的 head 只认裸 branch 名;服务端过滤偶发失灵 → 客户端再筛一遍。
 export async function listPullRequests({ owner, repo, head, state = 'open' }) {
   const params = { state, per_page: 100 };
   const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
@@ -287,9 +261,7 @@ export async function listPullRequests({ owner, repo, head, state = 'open' }) {
     { label: `listPullRequests(${owner}/${repo})` }
   );
   if (!branch) return list;
-  // 服务器若按 head 过滤过就只剩匹配项;若没过滤过(API 静默忽略未知参数)就需要再筛
-  const filtered = list.filter((pr) => (pr.head && pr.head.ref) === branch);
-  return filtered;
+  return list.filter((pr) => (pr.head && pr.head.ref) === branch);
 }
 
 export async function getRef({ owner, repo, ref }) {

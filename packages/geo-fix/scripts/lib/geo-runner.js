@@ -1,22 +1,5 @@
-// geo-fix 5 stage 共享 runner:stages/02..05 都要用的工具函数。
-// 原从 execute-fix-runs.js 抽出,后者已删(legacy monolithic 路径下线)。
-//
-// 公开 API:
-//   - clonePortal(run)                              clone / refresh portal 工作目录
-//   - runOpencode(run, workDir, agentFile, contextFile, outputFile, options)  spawn opencode
-//   - buildSlimContext(run, workDir, outputFile)    给 agent 的精简 context payload
-//   - runCritic(run, workDir, ctxDir, agentOutput, verify)  单轮 critic verdict
-//   - buildPrBody(run, verify, critic, buildInfo)   PR 描述拼接
-//   - pushAndPr(run, workDir, verify, critic, buildInfo)    push + createPR / updatePR
-//   - parsePayload(input)                           parse-task / build-fix-tasks 产物 → run
-//   - portalCacheDir(run)                           $HOME/.cache/geo-bot/portals/<owner>-<repo>
-//   - log(msg)                                      统一 timestamped stderr
-//
-// 注意:
-//   - log() 用模块级 T0 计时,跨 stage 重新 import 会重置;每个 stage 脚本自己看相对时间即可
-//   - 所有 git/network helper 都用 ATOMGIT_TOKEN 拼 oauth2 URL;**严禁** log 到 stdout
-//     (会污染 stage script 末尾输出的 JSON);log() 走 stderr 是故意的
-
+// geo-fix stages/02..05 共享的 runner 工具。
+// 所有 log 走 stderr — stage 脚本末尾输出 JSON,stdout 污染会让上层解析炸。
 import fs from 'fs';
 import path from 'path';
 import { execSync, spawn } from 'node:child_process';
@@ -53,14 +36,8 @@ function tryRun(cmd, opts) {
   }
 }
 
-// 01-parse.js 输出 → "run" payload(stage 02..05 用)。
-//
-// 两种 tasks 形态都进这条入口:
-//   - 标准:01-parse 走 build-fix-tasks.js → 有 problems[] + question 派生的 urls[]
-//   - sniff(非标准 body):01-parse 自己造 tasks → sniff_mode=true + issue_body 透传 +
-//     从 issue body 正则提到的 urls[](problems[] = [])
-// sniff_mode + issue_body 在 buildSlimContext 里再拼进 agent 上下文,告知 agent
-// 这是兜底场景、要自己读 issue 里的描述决定要改什么。
+// 标准路径:build-fix-tasks 产出 problems[] + urls[]。
+// sniff 路径:issue body 非标准,01-parse 透传 issue_body 让 agent 自己读描述决定改什么。
 export function parsePayload(input) {
   if (input.skip) {
     return { skip: true, skip_reason: input.skip_reason, ...input };
@@ -99,8 +76,6 @@ export function parsePayload(input) {
     urls: input.urls,
     problems,
     portal,
-    // sniff fallback:01-parse 标记非标准 issue 走 agent 嗅探;下游 buildSlimContext
-    // 据此把 issue_body 原文塞进 agent context。两个字段都 optional,标准路径里都缺。
     sniff_mode: input.sniff_mode === true,
     issue_body: input.issue_body || null,
   };
@@ -241,8 +216,6 @@ export function buildSlimContext(run, workDir, outputFile) {
     fixes: [...byUrl.values()],
     output_file: outputFile,
   };
-  // sniff 模式:agent 拿不到 problems(分析跳过),只有 urls + 原 issue body。
-  // mode 字段 + issue_body 给 agent 一个明确的入口走"自己嗅探"分支(读描述、决定维度)。
   if (run.sniff_mode) {
     ctx.mode = 'sniff';
     ctx.issue_body = run.issue_body || '';
@@ -320,27 +293,15 @@ function cell(s) {
   return String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-// 剥裸 `#数字`(`fix #99` / `issue #27` → `fix 99` / `issue 27`)。
-// 目的:
-//   1) atomgit 把 PR body / title / commit 里裸 `#N` 当成自己仓 issue 自动 cross-link,
-//      但这里的 N 通常是 GitHub 协调仓号 / atomgit 上游号,语义不匹配 →
-//      错位链到 /issues/N。
-//   2) `fix #N` / `fixes #N` 是 atomgit 合并后自动关 issue 的关键字,这里关 issue
-//      由 poll-pr-status.yml 4h cron 独占职责,不让 PR 抢。
-// 不动:markdown 显式链接 `[issue #27](url)` 里 `#27` 是 link text 不被 atomgit 解析;
-//      `#abc` hex 颜色不动;`### Header` 不动(`#` 后非数字)。
+// 剥裸 `#N` — atomgit 会当成自己仓 issue 自动 cross-link,且 `fix #N` 触发合并自动关 issue
+// (关 issue 归 poll-pr-status 独占)。markdown link / 颜色 / header 不动。
 function stripIssueRefs(s) {
   if (!s) return s;
   return String(s).replace(/(^|[^a-zA-Z0-9_])#(\d+)\b/g, '$1$2');
 }
 
 export function buildPrBody(run, verify, critic, buildInfo) {
-  // PR body 开头固定模板:`## 相关 Issue` + `resolve <atomgit issue 完整 URL>` + `___` 分隔
-  // (对齐 self-service 06-push-pr.js)。
-  // 用完整 URL 而非裸 `#N`:跨仓贴 markdown 时更稳,不会被 atomgit 误解析成其他仓的 issue。
-  // auto-close 行为由 atomgit-api.js createPullRequest 内部硬编码的 close_related_issue:false
-  // 兜住,合并不会自动关 issue,统一由 poll-pr-status 4h cron 在 PR merge 后关。
-  // 上游 PR 必有对应的 atomgit 上游 issue,run.geo_issue_number 缺失视为流程异常直接抛。
+  // 跟 self-service 06-push-pr.js 对齐:resolve <完整 URL>,而非裸 #N。
   if (!run.geo_issue_number) {
     throw new Error('buildPrBody: run.geo_issue_number 缺失 — 上游 PR body 的"相关 Issue"段是必备的');
   }
@@ -381,7 +342,7 @@ export function buildPrBody(run, verify, critic, buildInfo) {
 }
 
 export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
-  // agent 在 workDir 里偶尔会写一些 output*.md 草稿,提交前清掉避免污染 PR diff
+  // agent 偶发写 output*.md 草稿到 workDir,提交前清掉避免污染 PR diff。
   for (const f of fs.readdirSync(workDir)) {
     if (/^output(-.*)?\.md$/i.test(f)) {
       try { fs.unlinkSync(path.join(workDir, f)); } catch {}
@@ -418,7 +379,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
   log(`  📍 remote ${run.branch_name} before push: ${remoteBeforeSha === '(none)' ? '(分支不存在)' : remoteBeforeSha.slice(0, 12)}`);
 
   try {
-    // stderr inherit 让 push 进度/错误直接打到 workflow log;stdout pipe 走丢避免污染脚本末尾 JSON 输出
+    // stderr inherit 让 push 进度直通 workflow log;stdout pipe 避免污染脚本末尾 JSON。
     execSync(`git push -f origin HEAD:${run.branch_name}`, { cwd: workDir, stdio: ['ignore', 'pipe', 'inherit'] });
   } catch (err) {
     log(`  ❌ git push 失败 (exit=${err.status ?? '?'})`);
@@ -437,8 +398,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     log(`  ✅ pushed to ${run.branch_name} (${remoteBeforeSha === '(none)' ? '新建分支' : `${remoteBeforeSha.slice(0, 12)} → ${remoteAfterSha.slice(0, 12)}`})`);
   }
 
-  // PR title 不带 `#` —— atomgit 会把 `fix #N` 当成合并自动关 issue 的关键字,
-  // 我们要让 poll-pr-status.yml 独占关 issue 职责。issue 关联走 PR body 显式链接(`[issue #N](url)`)。
+  // 不带 `#` — 防 atomgit `fix #N` 触发合并自动关 issue(归 poll-pr-status 独占)。
   const prTitle = `[GEO] fix ${run.geo_issue_number}: ${stripIssueRefs(run.geo_issue_title)}`;
   const prBody = buildPrBody(run, verify, critic, buildInfo);
 
@@ -449,9 +409,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     state: 'open',
   });
 
-  // atomgit createPR `issue` 字段:填上游 issue 号后,PR 页"关联 Issue" UI 区域会显式
-  // 挂上该 issue,比单靠 body 里 markdown 链接稳。仅在 run.geo_issue_number 是正整数
-  // 时传(防 0 / NaN 触发 4xx)。
+  // issue 字段触发 atomgit "关联 Issue" UI 区域,比 body 里 markdown 链接稳。
   const upstreamIssueNumber = Number.isInteger(run.geo_issue_number) && run.geo_issue_number > 0
     ? run.geo_issue_number
     : null;

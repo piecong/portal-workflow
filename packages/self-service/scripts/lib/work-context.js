@@ -1,55 +1,29 @@
-// 单一权威:portal-workflow 在 self-hosted runner 上的数据根目录 + 单次 /accept 的工作上下文 + state.json 读写
-//
-// 目录布局:
-//   $HOME/portal-workflow-data/                    ← DATA_ROOT(可被 PORTAL_WORKFLOW_DATA_ROOT 覆盖)
-//   ├── <portal-repo>/                              ← portal clone(几 GB,持久 cache),如 openEuler-portal/
-//   └── work/<issue_number>/                        ← 每 issue 工作目录
-//       ├── requirements.md
-//       ├── architecture-design.md
-//       ├── review-design-N.md / code-review-N.md
-//       ├── test-results.md / build.log
-//       ├── state.json / board.json
-//       └── opencode-prompt-*.txt / opencode-*.log  ← agent prompt/log(原来落在 portal cwd,污染 commit)
-//
-// 旧布局(本次迁移前,自动清理):
-//   $HOME/.cache/portal-workflow/portal/<owner>-<repo>/   ← LEGACY_CACHE_ROOT
-//   /tmp/portal-workflow/<issue>/                          ← /tmp 工作目录(harmless,留着自然清理)
+// runner 上的数据根目录 + 每 issue 工作目录 + state.json 读写。
+// 布局:$HOME/portal-workflow-data/{<portal-repo>/, work/<issue>/}
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-// ─────────────────────────────────────────────────────────────────────────
-// 路径常量
-// ─────────────────────────────────────────────────────────────────────────
 export const DATA_ROOT =
   process.env.PORTAL_WORKFLOW_DATA_ROOT || path.join(os.homedir(), 'portal-workflow-data');
 
-// portal clone 根目录。默认 = DATA_ROOT,即 $HOME/portal-workflow-data/<repo>/。
-// PORTAL_CACHE_DIR 旧接口仍支持(/.github/actions/clone-portal action.yml 的 cache_dir input 用)。
+// PORTAL_CACHE_DIR / PORTAL_WORKFLOW_TMP 是兼容老接口的 env 入口。
 export const PORTAL_CACHE_ROOT =
   process.env.PORTAL_CACHE_DIR || DATA_ROOT;
-
-// 每 issue 工作目录的父目录。PORTAL_WORKFLOW_TMP 旧接口仍支持(测试用)。
 export const WORK_ROOT =
   process.env.PORTAL_WORKFLOW_TMP || path.join(DATA_ROOT, 'work');
 
-// 迁移前的旧根目录,prepareWorkingCopy 首次运行时会自动 rm -rf。
+// 旧 cache 根 — prepareWorkingCopy 首次跑时自动清。
 export const LEGACY_CACHE_ROOT = path.join(os.homedir(), '.cache', 'portal-workflow');
 
 export function workDir(issueNumber) {
   return path.join(WORK_ROOT, String(issueNumber));
 }
 
-// portal clone 目录名:历史上是 `<owner>-<repo>`(为多 owner 兼容),但实际部署里只有
-// 一个 owner(gzbang),前缀让目录名冗余。改成纯 `<repo>` 更整洁。
-// 注意:这是个 breaking change,但配合 LEGACY_CACHE_ROOT 自动清理,用户无感知。
 export function portalCacheDir({ repo }) {
   return path.join(PORTAL_CACHE_ROOT, repo);
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// 工作目录读写(每 issue)
-// ─────────────────────────────────────────────────────────────────────────
 export async function ensureWorkDir(issueNumber) {
   const d = workDir(issueNumber);
   await fs.mkdir(d, { recursive: true });
@@ -103,5 +77,3 @@ export async function fileExists(issueNumber, name) {
   }
 }
 
-// 阶段 enum 已迁到 config/stages.yml,通过 scripts/lib/stages-config.js 读取。
-// 这里之前的 STAGES / stageIndex / nextStageOf 是死代码(无外部 import),已删除。

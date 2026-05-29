@@ -1,24 +1,6 @@
 #!/usr/bin/env node
-// Stage 2 / 5:代码开发 + 评审
-//
-// 对应 self-service implement(同语义):
-//   1) clonePortal:上游 portal 工作目录(token 拼 oauth2 URL,带 cache 复用)
-//   2) runOpencode(AGENT_FILE):geo-developer agent 自动改源码
-//   3) runCritic(CRITIC_AGENT_FILE):geo-code-reviewer 单轮 verdict — pass/warn/block
-//
-// critic 当前是**单轮**(plan:本次保持,不接 reviewLoop ≤3 轮 — 那是 followup)。
-//
-// 输入:state.parse_result → tasks.json,包含 portal/community/urls/problems 等
-// 输出 state:
-//   stage              'implement' 或抛错 exit 1
-//   implement_result   { work_dir, agent_output_excerpt, critic: { verdict, reason, body_excerpt } }
-//
-// 失败语义:
-//   - 子进程 opencode 退出非零 / 超时 → 抛 exit 1,workflow 失败兜底接 /retry-develop
-//   - critic verdict=block → 同上 exit 1,/retry-develop 让 agent 再试一次
-//   - critic verdict=pass / warn → 接受,继续后续 stage
-//   - critic 配置缺失 / 子进程错(verdict=unknown)→ 当作通过(self-service 也是 best-effort,
-//     避免 critic 自身故障阻塞整链路)
+// Stage 2: clonePortal → geo-developer agent 改源码 → geo-code-reviewer 单轮 critic verdict。
+// critic verdict=block 走 exit 1;unknown(配置缺失 / 子进程错)当作通过避免阻塞。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,7 +27,6 @@ async function main() {
 
   const run = parsePayload(tasks);
   if (run.skip) {
-    // parse 阶段已经判 skip 了不该到这里 — 但兜底防御
     log(`[implement] tasks.skip=true(${run.skip_reason}),跳过`);
     await writeState(env, { stage: 'geo-skipped', skip_reason: run.skip_reason });
     return;
@@ -58,10 +39,9 @@ async function main() {
 
   log(`[implement] ▶ ${run.community} issue #${run.geo_issue_number}, ${run.urls.length} URLs`);
 
-  // 1) clone 上游 portal(work dir 在 $HOME/.cache/geo-bot/portals/<owner>-<repo>)
   const workDir = clonePortal(run);
 
-  // 2) agent context 用 stage work dir(stable per-issue,跨 stage 共享)避免污染 portal cache
+  // agent context 用 stage work dir(跨 stage 共享),避免污染 portal cache。
   const contextFile = await writeWorkFile(
     env,
     `fix-context-${run.community}-${run.geo_issue_number}.json`,
@@ -77,7 +57,7 @@ async function main() {
     throw new Error(`opencode (agent) 失败: ${ocRes.error || '未知'}`);
   }
 
-  // 3) critic — 单轮 verdict;verify 还没跑(stage 3/4 之后才有),传 null
+  // critic 单轮;verify 还没跑(stage 3/4 之后才有),传 null。
   log('[implement] runCritic');
   const critic = process.env.CRITIC_DISABLE === '1'
     ? null

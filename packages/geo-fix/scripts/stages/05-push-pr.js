@@ -1,28 +1,6 @@
 #!/usr/bin/env node
-// Stage 5 / 5:提 PR
-//
-// 复用 geo-runner.js 的 pushAndPr,完成:
-//   1) git add -A + commit + force-push 到 geo/fix-<community>-<issue> 分支
-//   2) listPullRequests:存在 open PR → updatePullRequest;否则 createPullRequest
-//      createPullRequest 抛 PullRequestAlreadyExistsError → fallback 到 update(竞态保护)
-//   3) PR body 用 buildPrBody(run, verify, critic, buildInfo) 拼接:
-//      关联 issue + Verify summary + URL 表 + Verify 详情(逐 URL 状态)+ 代码评审折叠块
-//   4) git diff 为空 → 写 state.stage='pushed-empty' + exit 0(workflow 后续 setStageLabel)
-//   5) PR 成功创建/更新后回评 atomgit 上游 issue,告知 PR URL + 分支
-//      (对齐 self-service stage 6 行为,详见 ADR-0026 修订)
-//
-// 输入 state:
-//   parse_result          tasks.json 路径(读 run/urls/problems/community/portal 等)
-//   implement_result      work_dir + agent_output_excerpt + critic
-//   build_result          { ok, output_dir, pm, build_script, ... }(可选,build-skipped 时 null)
-//   test_result           { summary, blocking, checks_path }(读 checks_path 拿完整 verify)
-//
-// 输出 state:
-//   stage         'push-pr' 或 'pushed-empty'(再或 exit 1)
-//   push_result   { has_changes, pr_url, pr_number, pr_action }
-//
-// 失败语义:
-//   - git push 失败 / createPR 既不是 already-exists 又抛错 → exit 1,/retry-pr
+// Stage 5: 提 PR(复用 geo-runner.pushAndPr)。git diff 空 → stage='pushed-empty' exit 0。
+// PR 成功后回评 atomgit 上游 issue,跟 self-service 06-push-pr.js 对齐。
 
 import fs from 'node:fs';
 import { parseEnv } from '../lib/geo-stage-common.js';
@@ -50,7 +28,6 @@ async function main() {
     throw new Error('state.implement_result.work_dir 缺失,先跑 stage 2 (implement)');
   }
 
-  // critic:从 stage 2 写的 implement_result.critic 还原(body_excerpt 已截 2000 字)
   const criticIn = state.implement_result?.critic || null;
   const critic = criticIn
     ? {
@@ -61,7 +38,6 @@ async function main() {
       }
     : null;
 
-  // verify:从 stage 4 写的 checks_path 完整 JSON 文件还原(state.json 只存 summary + path)
   let verify = null;
   if (state.test_result?.checks_path && fs.existsSync(state.test_result.checks_path)) {
     try {
@@ -71,7 +47,6 @@ async function main() {
     }
   }
 
-  // buildInfo:从 stage 3 还原(buildPrBody 当前不读 buildInfo 字段,但保留接口给 followup)
   const buildInfo = state.build_result || null;
 
   log(`[push-pr] ▶ ${run.community} issue #${run.geo_issue_number} branch=${run.branch_name}`);
@@ -97,9 +72,6 @@ async function main() {
   });
   log(`[push-pr] ✅ PR ${pushed.pr_action}: ${pushed.pr_url}`);
 
-  // 回评 atomgit 上游 issue:跟 self-service 06-push-pr.js 对齐 — PR 创建是上游
-  // 提交者最关心的里程碑。失败 swallow,主链路已完成不应再阻断。
-  // 文案故意不暴露预览地址(预览地址是内部资源,通过 GH 协调仓 / PR 评论展示)。
   if (env.portalOwner && env.portalRepo && env.geoIssueNumber) {
     try {
       await atomgitAddComment({

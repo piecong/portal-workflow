@@ -1,30 +1,7 @@
 #!/usr/bin/env node
-// Stage 7: /incorporate-review — 把 atomgit PR 上维护者的人工评审意见拉回来,
-// 喂给 developer agent 做窄改,再 push 回同一 feature 分支(PR 不重建)。
-//
-// 触发:维护者在 mirror 协调 issue 评论 `/incorporate-review`(且 portal PR 上已有评审)
-// 不进 /accept happy path — 它是一个独立的 follow-up 命令,跑完不切 stage label
-// (stage 仍是 pr-created),只更新 last_incorporated_review_at cursor。
-//
-// 前置 state(必须):
-//   - portal_pr_number — stage 6 写入
-//   - portal_branch    — stage 6 写入
-//
-// 输入:atomgit PR 行内 + 一般评论
-// 输出:
-//   - work/<issue>/review-feedback-<round>.md — 这一轮拉到的格式化反馈(发到协调 issue)
-//   - work/<issue>/implementation-summary-review-<round>.md — developer 修正说明
-//   - state.json.last_incorporated_review_at — cursor
-//   - state.json.review_incorporation_rounds  — 总轮次
-//   - feature/issue-N 分支被 force-push(commit 后)
-//
-// 与 stage 04 test-driven 修复(04-test.js)/ stage 03 内部 reviewer loop(03-implement-feature.js)
-// 的边界:
-//   - 04 是机器(vitest)发现的失败,反馈是 test report,fully automated retry
-//   - 03 reviewer 是 LLM,反馈是 code review markdown
-//   - 07 是人(维护者)发现的问题,反馈是 atomgit PR 行内 / 一般评论
-// 三类反馈都走 developer.md 的 `previous_review_feedback` 字段,但反馈头部 prefix 不同,
-// developer 据此识别来源(详见 developer.md "previous_review_feedback 来源" 段)。
+// Stage 7: /incorporate-review follow-up 命令 — 拉 atomgit PR 上的人工评审,喂给 developer
+// 做窄改,force-push 回同一分支(PR 不重建,stage label 仍是 pr-created)。
+// 维护者评审反馈和 stage 03/04 的反馈走同一字段(previous_review_feedback),用 prefix 区分来源。
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { fetchPullRequestReviewFeedback } from 'atomgit-pr-reviews';
@@ -68,8 +45,7 @@ if (!state.portal_pr_number) {
   throw new Error('no portal_pr_number in state');
 }
 
-// 解 PR head ref:state.portal_branch 是 stage 6 写入的,但 /incorporate-review 也可能
-// 在 retry-pr 后跑(stage 6 重建过分支)— 以 atomgit 上 PR.head.ref 为准更稳。
+// 用 atomgit PR.head.ref 而非 state.portal_branch — /retry-pr 后 stage 6 可能重建过分支。
 const pr = await getPullRequest({
   owner: env.portalOwner,
   repo: env.portalRepo,
@@ -94,10 +70,7 @@ logStage(
   `round=${rounds} PR=#${state.portal_pr_number} branch=${branch} cursor=${cursor || '(none — 首次拉)'}`
 );
 
-// atomgit PR 上经常有大量机器人评论:openeuler-ci-bot / github-actions[bot] / cla-bot /
-// w-robot 自己的 push 评论 / preview-deploy 回复 …… 这些不是维护者评审意见,喂给 developer
-// 只会污染 previous_review_feedback。atomgit-pr-reviews 已按 /bot/i regex 自动过滤所有
-// 含 "bot" 子串的 login(社区惯例,"robot" 也匹配 → w-robot 顺带捕获),这里不再列白名单。
+// bot 评论(openeuler-ci-bot / w-robot 自己的回评等)由 atomgit-pr-reviews 按 /bot/i 自动过滤。
 const fetched = await fetchPullRequestReviewFeedback({
   owner: env.portalOwner,
   repo: env.portalRepo,
@@ -136,8 +109,7 @@ if (fetched.counts.total === 0) {
   process.exit(0);
 }
 
-// 有新评审 → 把 portal working copy 拉回 feature 分支(/incorporate-review 命令路径
-// 走的是 stage 07 step,workflow 不会跑 clone-portal step,本地 cache 可能 stale 或缺失)
+// /incorporate-review 路径 workflow 不跑 clone-portal step,自己 recover。
 logStage('incorporate-review', `恢复 feature 分支 ${branch} 到本地 working copy`);
 const portalDir = await recoverFeatureBranch({
   owner: env.portalOwner,
@@ -146,15 +118,8 @@ const portalDir = await recoverFeatureBranch({
   featureBranch: branch,
 });
 
-// rebase 到 origin/<default> 最新 — 必须在 developer agent 跑之前。
-// 否则后续 commitAll 的 reset --mixed origin/<default> 会 silently swallow 上游变更
-// (HEAD 强制移到 master-new,但 working tree 仍是 master-old + 我们 patch → add+commit 出
-// 的 patch = -(master 新变更) + 我们 patch,把别人的工作擦掉)。
-// 三种情况:
-//   - up-to-date / 自动合并成功:working tree 已正确,正常进 developer
-//   - 冲突:已 reset 到 master-new,非冲突文件恢复我们的版本,冲突文件保持 master 新版,
-//     冲突详情拼成 upstream_conflict_feedback 字段,塞给 developer 让它重写冲突文件
-//     (详见 lib/portal-clone.js rebaseOntoDefault 头部注释)
+// 必须在 developer 跑之前 rebase,否则 commitAll 的 reset --mixed 会 silent revert 上游变更。
+// 冲突由 rebaseOntoDefault 自动处理 + 拼出 upstream_conflict_feedback 喂给 developer 重写。
 logStage('incorporate-review', `rebase ${branch} onto origin/${env.portalDefaultBranch}`);
 const rebaseResult = await rebaseOntoDefault({
   dir: portalDir,
@@ -171,7 +136,6 @@ logStage(
 
 let upstreamConflictFeedback = '';
 if (rebaseResult.reason === 'conflict' && rebaseResult.conflictFiles.length > 0) {
-  // 拼 feedback 给 developer:解释自动处理了什么 + 列每个冲突文件的 master 新版 vs 我们旧版
   const conflictHeader =
     `🔀 **上游 master 在你上轮提交之后又有合入(\`${upstreamSha.slice(0, 8)}\`),git rebase 检测到下面这些文件冲突**\n\n` +
     `自动处理:\n` +
@@ -198,7 +162,6 @@ if (rebaseResult.reason === 'conflict' && rebaseResult.conflictFiles.length > 0)
     .join('\n---\n\n');
   upstreamConflictFeedback = conflictHeader + conflictBlocks;
 
-  // 同时回评协调 issue,让提交者/维护者第一时间知道发生了 upstream 冲突自动处理
   await addIssueComment({
     owner: env.owner,
     repo: env.repo,
@@ -213,7 +176,6 @@ if (rebaseResult.reason === 'conflict' && rebaseResult.conflictFiles.length > 0)
   });
 }
 
-// 先把维护者评审反馈 echo 到协调 issue,让提交者知道 developer 正在处理什么
 await addIssueComment({
   owner: env.owner,
   repo: env.repo,
@@ -225,11 +187,9 @@ await addIssueComment({
     fetched.markdown_slim,
 });
 
-// 喂给 developer 做窄改 — 复用 stage 03 reproduceImplementation 的契约
 const requirements = (await readFile(env.issueNumber, 'requirements.md')) || '';
 const design = (await readFile(env.issueNumber, 'architecture-design.md')) || '';
-// testResults 在本 stage 不喂给 developer(评审反馈才是这一轮的输入),但 push 完后
-// updatePullRequest 重算 PR body 时需要它来渲染"自动化校验/单元测试"段
+// 不喂 developer,留给后面 updatePullRequest 刷新 PR body 用。
 const testResults = (await readFile(env.issueNumber, 'test-results.md')) || '';
 const developerCtx = buildPortalAgentContext(env, 'developer');
 const implFile = path.join(workDir, `implementation-summary-review-${rounds}.md`);
@@ -246,7 +206,6 @@ await runOpencode({
       '👥 上一轮 atomgit PR 上**维护者**留下的人工评审意见 — 请逐条针对反馈精准修源代码,' +
       '不要重新发挥,不要绕过任何一条。修完后所有改动会被 force-push 回同一 PR 分支。\n\n' +
       fetched.markdown,
-    // 仅 rebase 检测到冲突时非空 — developer.md 描述了如何处理(重写冲突文件,不要回退)
     upstream_conflict_feedback: upstreamConflictFeedback,
   },
   instruction:
@@ -257,7 +216,6 @@ await runOpencode({
   outputFile: implFile,
 });
 
-// 把 developer 修复说明也评论出来
 const implMd = await fs.readFile(implFile, 'utf8');
 const implCommentBody = `### 💻 PR Review意见修复 (第 ${rounds} 轮)\n\n${implMd}`;
 await addIssueComment({
@@ -267,15 +225,7 @@ await addIssueComment({
   body: implCommentBody,
 });
 
-// 同步把"怎么改的"也回评到 atomgit PR — 留评审的维护者多半在 atomgit 那边,
-// 让他们直接在原 PR 上看到 dev agent 的回应,不用切回 GH 协调 issue。
-// 用 PR 级评论端点(POST /pulls/N/comments),**不要**用 issue endpoint:atomgit 的
-// issue 和 PR 编号不共享(参见 atomgit-api.js addPullRequestComment 注释)— 误用会污染
-// 同号 issue(gzbang/vue-test#2 案)。回评失败不阻塞主流程 — GH 这边已经有完整记录,
-// push 也会继续。
-//
-// 署名:atomgitAddPRComment 已自带 ROBOT_TOKEN 优先(见 lib/atomgit-api.js commentClient),
-// 调用点不再做 scoped swap;ADR-0029 的策略保留,实现下沉到 lib 层。
+// 回评走 PR 级 endpoint 让 atomgit 那边的维护者直接看到响应。
 try {
   await atomgitAddPRComment({
     owner: env.portalOwner,
@@ -288,7 +238,6 @@ try {
   logStage('incorporate-review', `(回评 atomgit PR 失败,不影响主流程: ${e.message})`);
 }
 
-// 检查实际产生了 diff 没有 — 没有就别 commit/push(developer 可能判定不需要改)
 const stat = await diffAgainstDefault({
   dir: portalDir,
   defaultBranch: env.portalDefaultBranch,
@@ -305,9 +254,6 @@ if (!stat.trim()) {
     issue_number: env.issueNumber,
     body: noChangeBody,
   });
-  // 同步回评 atomgit PR — 维护者主要在 atomgit 那边盯 PR,这里不发就只剩"💻 修改点摘要"
-  // 一条,看不出本轮是不是真的做了 push,容易被理解成"机器人卡了"。走 PR 级评论端点
-  // (atomgitAddPRComment,理由同上);署名 w-robot 由 lib commentClient 统一处理。
   try {
     await atomgitAddPRComment({
       owner: env.portalOwner,
@@ -320,16 +266,9 @@ if (!stat.trim()) {
     logStage('incorporate-review', `(回评 atomgit PR 无改动提示失败,不影响主流程: ${e.message})`);
   }
 } else {
-  // Build smoke(best-effort,跟 stage 5 同一 lib,append 到同一份 build.log)。
-  // 跳过条件:state.build_ok === false —— 上一轮跑过 build 已经失败了,这一轮再跑
-  // 大概率还是同一错(install/build 一次要 10-15 分钟),空耗;评论里告知维护者
-  // 之前已失败,可去 PR 预览(更权威)验证修复效果。
-  // 跑成功 → 把 state.build_ok 更新成 true(这一轮把上一轮的 build 失败修好了);
-  // 跑失败 → state.build_ok=false,下一轮会自动跳过。
-  // 不阻塞 push —— stage 5 也是 best-effort,这里保持一致。
+  // build smoke 跟 stage 5 共用 lib(append 同一份 build.log)。
+  // state.build_ok=false 时跳过,避免每轮重复跑同一个失败的 install/build(~10-15min)。
   const buildLogFile = path.join(workDir, 'build.log');
-  // 跟踪本轮"最终生效"的 build_ok 值,push 后 updatePullRequest 用它刷新 PR body 的自动化校验段。
-  // 跳过 smoke → 保留 state 中旧值(state.build_ok=false);跑了 smoke → 用 runBuildSmoke 返回值。
   let currentBuildOk = state.build_ok;
   if (state.build_ok === false) {
     logStage('incorporate-review', 'state.build_ok=false → 跳过 build smoke(上轮已失败,本轮直接 push)');
@@ -368,12 +307,8 @@ if (!stat.trim()) {
     });
   }
 
-  // commit 标题沿用 stage 6 起的 PR 标题(pr.title 是上面已拿到的 atomgit PR 当前标题)。
-  // 原因:commitAll 走 `reset --mixed` + 重新 commit,force-push 后会**完全覆盖**远端
-  // commit message — 如果这里另起一个 `fix(review): ...` 前缀,维护者看到的 commit
-  // 标题会随每轮评审反复变化,既丢失 stage 6 推断好的 conventional type,也让 PR
-  // 时间线噪声大。沿用 pr.title 是最稳的选择:PR 标题与 commit 标题对齐,反复评审
-  // 也只改正文不改标题。
+  // 沿用 PR 标题做 commit message — force-push 完全覆盖远端 commit,
+  // 反复评审只改正文不改标题,避免 conventional type 在每轮抖动。
   const commitMsg = pr.title;
 
   const committed = await commitAll({
@@ -394,16 +329,10 @@ if (!stat.trim()) {
     pushed = true;
     logStage('incorporate-review', `✅ pushed to ${branch}`);
 
-    // 代码已变更 + force-push 后,PR body 里的"自动化校验"段需要刷新:
-    //   - build_ok 可能从上一轮的 false → 这一轮 true(修好了);
-    //   - 本轮 rebase 到了新的 upstream sha,reviewer 看 PR 时一眼能知道基线;
-    // 否则 PR body 永远卡在 stage 6 那一刻的快照(reviewer 看到"build 失败"以为还没修)。
-    // 失败不阻塞 — push 已成功是主结果,body 没刷新让维护者从 commit 列表也能看出本轮。
+    // push 后刷新 PR body — 让 build_ok 变化 + 新 rebase sha 反映出来,不卡在 stage 6 快照。
     const rawPortalIssue = process.env.PORTAL_ISSUE_NUMBER;
     if (rawPortalIssue && /^\d+$/.test(rawPortalIssue)) {
-      // 域名走 gitcode.com 而非 atomgit.com — atomgit 上游 CI 只识别 gitcode
-      // 域名做 PR↔Issue 自动关联;atomgit.com 时 CI 不解析。仅 PR body"相关 Issue"
-      // 段需要此换皮,其他对外文案沿用 atomgit.com。与 stage 06-push-pr.js 同源。
+      // gitcode 域名才能让 atomgit CI 做 PR↔Issue 自动关联,跟 stage 06 同源。
       const portalIssueUrl =
         `https://gitcode.com/${env.portalOwner}/${env.portalRepo}/issues/${Number(env.portalIssueNumber)}`;
       const refreshedBody = buildPrBody({
@@ -444,9 +373,7 @@ if (!stat.trim()) {
   });
 }
 
-// 写回 cursor — 严格用 fetched.latest_created_at(本轮最后一条评论的时间),
-// 这样下一轮 /incorporate-review 不会重复拉同一条;若 latest 为 null(本分支不会进这里,
-// 因为前面已 short-circuit)兜底沿用旧 cursor
+// cursor 走本轮最后一条评论的时间,确保下一轮不重复拉。
 await writeState(env.issueNumber, {
   stage: state.stage || 'pr-created',
   last_incorporated_review_at: fetched.latest_created_at || cursor,

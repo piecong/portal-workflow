@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// Stage 3: 代码开发 + 评审循环
-//
-// 前置: portal 仓已 clone 到本地,working dir 在 feature/issue-N 分支 (clone-portal action 完成)
-// 输入: requirements.md + architecture-design.md
-// 输出: implementation-summary.md + code-review-N.md
-//        portal 仓 working copy 里有 diff
-// 评审循环最多 3 轮
+// Stage 3: 代码开发 + 评审循环(≤3 轮)。前置 clone-portal action 已切到 feature/issue-N 分支。
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from '../lib/opencode-run.js';
@@ -36,7 +30,6 @@ if (!requirements || !design) {
 const state = (await readState(env.issueNumber)) || {};
 const branchExists = !!state.implement_started;
 
-// portal_repo 上下文 — developer / code-reviewer 两类 agent note 不同,分别构造
 const developerCtx = buildPortalAgentContext(env, 'developer');
 const reviewerCtx = buildPortalAgentContext(env, 'reviewer');
 
@@ -51,8 +44,8 @@ async function produceImplementation() {
       branch_exists: branchExists,
     },
     instruction: `请在 portal 仓 working copy (${portalDir}) 里**直接修改代码**,然后把改动说明写入 ${implFile}。所有代码改动用 Edit / Write 工具完成,不要 git commit / push。`,
-    workDir: portalDir,  // opencode CWD 设为 portal dir,这样 agent 才能改 portal 代码
-    logDir: workDir,     // prompt dump / log 写到 issue 工作目录,避免被 git add -A 抓进 portal commit
+    workDir: portalDir,
+    logDir: workDir,  // log 引开 portal git tree,避免被 git add -A 抓进 commit
     outputFile: implFile,
   });
   await writeState(env.issueNumber, { implement_started: true });
@@ -114,8 +107,7 @@ async function onIteration(i, { productMd, reviewMd, verdict }) {
   });
 }
 
-// 子阶段(produce / review / reproduce)开始时各发一条短评论 — 大仓 grep + LLM 思考
-// 单次 5–15 分钟,没有"进行中"提示提交者会以为卡死
+// 子阶段开始时发"进行中"评论 — 单次 5-15 分钟,没提示会被误以为卡死。
 async function onPhaseStart(phase, i) {
   const labelMap = {
     produce: `🔧 第 ${i} 轮代码开发 — \`developer\` 改 portal 代码中…`,
@@ -140,8 +132,6 @@ const result = await reviewLoop({
 });
 
 logStage('implement', `verdict=${result.finalVerdict} after ${result.iterations} iter(s)`);
-
-// 注:Decision 段只展示在 issue 评论,不自动入 ADR(见 ADR-0013)
 
 await writeState(env.issueNumber, {
   stage: result.passed ? 'implement' : 'implement-failed',

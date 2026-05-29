@@ -1,15 +1,6 @@
 #!/usr/bin/env node
-// 给 GH mirror issue 切 stage label + 发评论,合并成一个原子小工具。
-//
-// 触发方式:
-//   - geo-fix.yml 的 mirror-dispatch 路径在 scan-done / fix-done / failure 节点 invoke
-//   - cron / workflow_dispatch 路径下 GH_MIRROR_ISSUE 为空 → no-op exit 0(没有 mirror issue 可评)
-//
-// 与 self-service 一致:portal-agnostic GH HTTP 用 self-service/lib/github-api.js
-// (跨 package 相对路径 import,详见该文件顶端注释)。
-//
-// 失败策略:setStageLabel / addIssueComment 任一失败仅 stderr log,不影响 workflow 退出码 —
-// stage 评论是观测信号,不是主链路一部分,丢失一条评论不应阻断主流程。
+// GH mirror issue 切 stage label + 发评论的小工具。GH_MIRROR_ISSUE 空 → no-op exit 0。
+// 失败仅 stderr log,不影响 workflow 退出码 — stage 评论是观测信号不能阻塞主链路。
 import { setStageLabel, addIssueComment } from '../../self-service/scripts/lib/github-api.js';
 
 const ghIssueRaw = process.env.GH_MIRROR_ISSUE || '';

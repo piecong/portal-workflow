@@ -1,32 +1,8 @@
 #!/usr/bin/env node
-// Stage 1 / 5:解析 GEO 问题(对应 self-service 的 requirement + design 合并体,见 ADR-0025)
-//
-// 流程:getIssue(单条) → 走两条路径之一:
-//   A) 标准 — body 含 "## 涉及问题" 表格 → parseProblemIdsFromBody → spawn build-fix-tasks.js
-//      → 出 tasks.json(含 questions.json 派生的 urls[] + 各 URL 的 problems[])
-//   B) 嗅探 — body 无表格 → 从 body 正则抽 URL → site_hosts 过滤 → 直接造 tasks.json
-//      (sniff_mode=true + issue_body 透传给 agent,由 agent 读 issue 描述自己决定要改什么)
-//   两条路径任一最终 urls.length == 0 → state.stage = geo-skipped(workflow if guard 自动跳过 2..5)
-//
-// 跟原实现的差异:
-//   - 不再 spawn scan-geo-issues.js(列全部 issue 后再 filter 是 N+1 浪费;mirror 派发已经
-//     提供精确的 atomgit_issue,直接 getIssue 单条即可)
-//   - 不再调 checkIssueSkipStatus:mirror-accepted-issues.js 的 needsRedispatch 已经在
-//     GH 协调 issue label 层做掉了去重(self-service / geo-fix 共享同一套语义,见 ADR-0024)。
-//
-// 输入 env(由 geo-stage-common.parseEnv 解析):
-//   GEO_ATOMGIT_OWNER / GEO_ATOMGIT_REPO / GEO_ATOMGIT_ISSUE   atomgit 上游 ref(必填)
-//   GH_MIRROR_ISSUE                                             GH 协调 issue(空时下游 no-op)
-//
-// 产物:
-//   $WORK_DIR/issue.json    上游 issue 原文(便于 stage 2+ debug)
-//   $WORK_DIR/tasks.json    01-parse 最终产物(给 02-implement 喂)
-//   state.parse_result      指向 tasks.json 绝对路径
-//   state.stage             'parse' / 'geo-skipped'
-//
-// 退出码:
-//   0  parse 成功 或 geo-skipped(后续 stage 自然 skip)
-//   1  getIssue 失败 / build-fix-tasks 子进程失败(workflow 失败兜底接 retry)
+// Stage 1: 解析 GEO 问题。两条路径:
+//   - 标准:body 有 "## 涉及问题" 表格 → spawn build-fix-tasks → tasks.json(含派生 urls + problems)
+//   - 嗅探:body 无表格 → 从正文抽 URL → sniff_mode=true 让 agent 自己读 issue body
+// urls=0 时 state.stage='geo-skipped',workflow guard 跳过后续 stage。
 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';

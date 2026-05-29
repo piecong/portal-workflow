@@ -1,18 +1,9 @@
 #!/usr/bin/env node
-// PR 预览部署 / 清理 / 状态查询
+// PR 预览部署 / 清理 / 状态查询。
+// 评论只回 GH 协调 issue,不回 atomgit — 之前误用 issue endpoint 把预览结果发到同号 issue
+// 上污染(atomgit issue/PR 编号不共享,gzbang/vue-test#2 案)。
 //
-// 移植自 openEuler-portal-mirror/scripts/pr-preview.js, 改造点:
-//   - PR resolver: GitHub gh CLI → atomgit-api.getPullRequest
-//   - clone URL 风格: x-access-token → oauth2 (AtomGit token 形式)
-//   - 评论:**只回评本仓 portal-workflow 协调 issue**(github-api.addIssueComment)。
-//     不再写 atomgit:atomgit issue/PR 编号独立(参见 atomgit-api.js addPullRequestComment 注释),
-//     之前误把预览结果发到 issues/{PR}/comments 导致同号 issue 收到污染评论
-//     (gzbang/vue-test#2 案);维护者要看预览 URL 走 GH 协调 issue 那侧。
-//
-// 用法:
-//   preview-deploy.js deploy   --pr <N> --issue <portal-workflow-issue> --branch <feature/issue-N>
-//   preview-deploy.js cleanup  --pr <N> --issue <portal-workflow-issue>
-//   preview-deploy.js status   --pr <N>
+// 用法:preview-deploy.js {deploy|cleanup|status} --pr <N> --issue <gh-issue> [--branch <name>]
 import { parseArgs } from 'node:util';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -31,9 +22,7 @@ const HEALTH_PATH = process.env.PREVIEW_HEALTH_PATH || '/';
 const PORTAL_OWNER = process.env.PORTAL_OWNER || 'gzbang';
 const PORTAL_REPO = process.env.PORTAL_REPO_NAME || 'openEuler-portal';
 
-// 把 owner / repo 转成 DNS-1123 兼容片段(lowercase + 非 [a-z0-9-] 折叠成 -)。
-// k8s ingress host / resource name 都要求小写 + 受限字符集,owner=`openEuler-portal` 这种含大写
-// 的会被 ingress controller 拒掉,得规范化。
+// k8s 资源名要 DNS-1123 — lowercase + 折叠非 [a-z0-9-];否则 ingress controller 会拒掉。
 function sanitize(s) {
   return String(s || '')
     .toLowerCase()

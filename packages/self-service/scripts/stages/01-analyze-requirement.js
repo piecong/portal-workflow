@@ -1,15 +1,6 @@
 #!/usr/bin/env node
-// Stage 1: 需求分析
-//
-// 输入(按优先级):
-//   1. atomgit 原 issue 上最新的 `<!-- portal-draft v? -->` 评论(由 /draft 命令产出)
-//      → 结构化 4 段模板(背景 / 期望行为 / 验收标准 / 范围),首选
-//   2. 降级:GH mirror issue body(走原路径,日志打 warn 提示推荐先 /draft)
-// 输出: $HOME/portal-workflow-data/work/<issue>/requirements.md(work-context.workDir(N))
-// 副作用:
-//   - 评论 issue
-//   - state.json.stage = 'requirement'
-//   - 标 issue label stage:requirement
+// Stage 1: 需求分析。
+// 输入优先级:atomgit 上最新 portal-draft 评论(4 段结构化,首选)→ 降级 GH mirror issue body。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { runOpencode } from '../lib/opencode-run.js';
@@ -28,8 +19,7 @@ import { ensureWorkDir, writeState } from '../lib/work-context.js';
 
 const DRAFT_MARKER_RE = /<!--\s*portal-draft\s+v(\d+)\s*-->/i;
 
-// 从 atomgit issue 评论列表里找最新 draft 评论(版本号最高)。
-// 返回 { version, body } 或 null。
+// 找版本号最高的 portal-draft 评论。
 function findLatestDraftComment(comments) {
   let best = null;
   for (const c of comments || []) {
@@ -57,12 +47,7 @@ const issue = await getIssue({
   issue_number: env.issueNumber,
 });
 
-// 优先读 atomgit 上的 `/draft` 草案评论 —— 这是 /draft 命令引入后的首选输入
-// (4 段结构化模板,质量高于原始 issue body)。
-// 反查 atomgit ref:GH mirror issue body 顶部嵌了 `<!-- mirror-of: owner/repo#N -->` marker
-// (由 mirror-accepted-issues.js 写入),用 parseMirrorMarker 解析。
-// /draft 是辅助命令(ADR-0024 / 0028 路径,可选)。有就用草案,没有就用原 body。
-// 维护者已经 /accept,说明他认可当前输入,不再向产物挂 ⚠ 提示,也不分流给 agent。
+// 优先 /draft 草案(4 段结构化,质量高于原始 body)。mirror marker 没有就直接用 body。
 let issueBody = issue.body || '(no body)';
 const atomgitRef = parseMirrorMarker(issue.body);
 if (atomgitRef) {
@@ -109,12 +94,7 @@ await commentAgentOutput({
   outputFile,
 });
 
-// 注:agent 输出末尾的 **Decision** 段仅展示在 issue 评论里(供提交者 / reviewer 阅读),
-// 不自动追加到 docs/decisions.md。ADR 只记跨需求长期生效的决策,见 ADR-0013。
-
-// 抽 `**Change Type**:` marker(由 requirement-analyst 强制要求填写)→ 持久化到
-// state.json,stage 6 push-pr 优先用它做 conventional commit / PR title 前缀,
-// 不再从 git diff 反推 feat/fix(diff 启发式无法区分缺陷修复 vs 新功能)。
+// stage 6 push-pr 优先用 Change Type 做 conventional commit 前缀(diff 启发式分不清 fix/feat)。
 const requirementsMd = await fs.readFile(outputFile, 'utf8');
 const changeType = extractChangeType(requirementsMd);
 if (!changeType) {

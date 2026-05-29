@@ -1,14 +1,5 @@
-// portal 仓 build smoke 共享实现(stage 5 /accept happy path + stage 07 /incorporate-review 复用)。
-//
-// 跑 `pnpm install --prefer-offline` → 若过,再跑 `pnpm build`,产物写入 logFile(append 模式,
-// 不同 stage / 不同轮次的 build 都堆到同一份日志里方便排查)。
-//
-// 失败 best-effort —— 调用方决定是否阻塞(stage 5 / 07 当前都不阻塞,只评论 warning)。
-//
-// 返回 { buildOk, phase, tail }:
-//   - buildOk: install 和 build 都 exit 0 才 true
-//   - phase: 失败阶段('install' / 'build');成功时是 'build'
-//   - tail: 最后 ~2000 字符的 stdout/stderr 合并,贴评论用
+// portal 仓 build smoke,stage 5 / 07 共用。pnpm install → build,日志 append 到同一份 logFile
+// 方便跨 stage / 跨轮排查。失败 best-effort,调用方自决是否阻塞。
 import fsSync from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -41,18 +32,7 @@ function run(cmd, args, { cwd, timeoutMs, stdoutFile }) {
   });
 }
 
-/**
- * 在 portalDir 跑 pnpm install + pnpm build,append 到 logFile。
- *
- * @param {Object} params
- * @param {string} params.portalDir            portal 仓本地 working copy 路径
- * @param {string} params.logFile              build.log 完整路径(append 模式)
- * @param {function} [params.logger]           每个 phase 开始时调一次,签名 (msg: string) => void
- * @param {number}   [params.installTimeoutMs] 默认 10 分钟
- * @param {number}   [params.buildTimeoutMs]   默认 12 分钟
- * @returns {Promise<{ buildOk: boolean|null, phase: 'install'|'build'|'skipped', tail: string }>}
- *   buildOk=null + phase='skipped' 表示 SKIP_BUILD_SMOKE 短路(未真正跑)
- */
+// 返回三态 buildOk:true=通过 / false=失败 / null=SKIP_BUILD_SMOKE 短路未跑。
 export async function runBuildSmoke({
   portalDir,
   logFile,
@@ -63,10 +43,7 @@ export async function runBuildSmoke({
   if (!portalDir) throw new Error('runBuildSmoke: portalDir required');
   if (!logFile) throw new Error('runBuildSmoke: logFile required');
 
-  // env 开关 SKIP_BUILD_SMOKE=1 → 完全跳过(install + build 一次合计 10-25 分钟,且经常
-  // 因 portal 仓自身依赖问题失败,堵塞主链路毫无收益)。临时关闭手段:GHA repo variable
-  // `SKIP_BUILD_SMOKE` 在 self-service.yml env 区注入;删 variable 即恢复。
-  // 返回 buildOk=null(三态:true=通过 / false=失败 / null=未校验),调用方据此区分。
+  // SKIP_BUILD_SMOKE 短路:install + build 合计 10-25 分钟,portal 自身依赖问题常拖垮主链路。
   if (process.env.SKIP_BUILD_SMOKE && process.env.SKIP_BUILD_SMOKE !== '0' && process.env.SKIP_BUILD_SMOKE.toLowerCase() !== 'false') {
     logger('SKIP_BUILD_SMOKE 已设置 → 跳过 install + build,以 PR 预览部署为准');
     try {
@@ -75,7 +52,7 @@ export async function runBuildSmoke({
         `\n==== build smoke SKIPPED @ ${new Date().toISOString()} (env SKIP_BUILD_SMOKE set) ====\n`
       );
     } catch {
-      // logFile 路径不可写不阻断 — skip 本身已是退出语义
+      // logFile 不可写不阻断 — skip 本身已是退出语义
     }
     return { buildOk: null, phase: 'skipped', tail: '' };
   }
@@ -101,9 +78,7 @@ export async function runBuildSmoke({
   return { buildOk: r2.code === 0, phase: 'build', tail: r2.tail };
 }
 
-// 拼一段贴 issue / PR 评论的 markdown(stage 5 / 07 共用,保证 UI 一致)。
-// header 可定制(stage 5 用 "🏗 Build Smoke",stage 07 用 "🏗 Build Smoke(评审后)")。
-// 三态:true=通过 / false=失败 / null/'skipped'=未校验(SKIP_BUILD_SMOKE 短路)
+// stage 5 / 07 共用,保证评论 UI 一致。三态:true / false / null=skipped。
 export function formatBuildSmokeComment({ buildOk, phase, tail, header = '🏗 Build Smoke (best-effort)' }) {
   if (phase === 'skipped' || buildOk === null || buildOk === undefined) {
     return (

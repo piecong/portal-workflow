@@ -1,24 +1,6 @@
 #!/usr/bin/env node
-// Stage 4 / 5:SEO 静态校验(对照 self-service 的 tested,但跑的是 geo 专属的 SEO checks)
-//
-// 流程:
-//   读 state.implement_result.work_dir   portal 工作目录
-//   读 state.implement_result.agent_output_excerpt  agent 自报的修复清单(parseAgentOutput 用)
-//   读 state.build_result.output_dir     build 产物目录(stage 3 写,build-skipped 时是 null)
-//   读 state.parse_result → tasks.problems  待修复 problem 列表
-//   verifyFixesInWorkDir({...}) → { checks, summary, blocking }
-//
-// 失败语义:
-//   - verifyFixesInWorkDir 抛错 → exit 1,workflow 失败兜底接 /retry-test
-//   - summary.still_failing > 0 但 blocking=false(部分进展)→ 不失败,继续 push-pr,
-//     让 reviewer 在 PR body 的 verify 表里自己看
-//   - summary.blocking=true(零进展 + 全错)→ 当前**仍然继续**(geo 现有行为),
-//     不在本次重构范围(改成 block 是 followup,见 plan "不在范围")
-//
-// 输入 state:implement_result / build_result / parse_result
-// 输出 state:
-//   stage         'tested'
-//   test_result   { summary, blocking, checks_path } — checks 过大时落盘,state 只存路径
+// Stage 4: SEO 静态校验。verifyFixesInWorkDir 在 dist/HTML 上跑 TDK / schema / sitemap / static-render。
+// still_failing > 0 但非 blocking 时继续 push-pr,由 reviewer 看 verify 表自己判断。
 
 import fs from 'node:fs';
 import { parseEnv } from '../lib/geo-stage-common.js';
@@ -36,8 +18,7 @@ async function main() {
   }
 
   const agentOutput = state.implement_result?.agent_output_excerpt || '';
-  // build-skipped 时 outputDir=null,verifyFixesInWorkDir 会自动退化为只验 sitemap + 源码 TDK,
-  // schema / static_render 标 deferred
+  // build-skipped 时退化为只验 sitemap + 源码 TDK,schema / static_render 标 deferred。
   const outputDir = state.build_result?.ok ? state.build_result.output_dir : null;
 
   if (!state.parse_result) {
@@ -57,7 +38,7 @@ async function main() {
     outputDir,
   });
 
-  // checks 数组可能很大(逐 URL 逐 dim),落盘避免污染 state.json
+  // checks 逐 URL 逐 dim 可能很大,落盘不污染 state.json。
   const checksFile = await writeWorkFile(
     env,
     `verify-${env.community}-${env.geoIssueNumber}.json`,

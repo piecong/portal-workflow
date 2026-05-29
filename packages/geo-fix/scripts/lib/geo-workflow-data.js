@@ -1,14 +1,10 @@
-// 共享 helper:从 geo-workflow(private GitHub 仓)拉评估侧数据
-// 之前 fetch-geo-issues.js 内联了这些函数,sync-geo-issues.js 也要用 → 提到 lib 复用
-
+// 从 geo-workflow 私仓拉评估侧数据(questions.json / issue-map.json / 上游 issue)。
 import axios from 'axios';
 
 export const GEO_REPO = process.env.GEO_WORKFLOW_REPO || 'opensourceways/geo-workflow';
 const GH_API = 'https://api.github.com';
 
-// Token fallback:GEO_GITHUB_TOKEN 是首选(语义清晰 — "读 geo-workflow 的 PAT"),
-// 但兼容 GITHUB_TOKEN 命名,避免 workflow env 名字一旦写错就触发 GitHub 反枚举 404,
-// 让人误以为是文件路径错(实际上是 axios 不带 Authorization)
+// GEO_GITHUB_TOKEN 首选,GITHUB_TOKEN 兜底 — 缺 token 时 GH 反枚举返 404 容易误判成文件不存在。
 export function ghClient(token = process.env.GEO_GITHUB_TOKEN || process.env.GITHUB_TOKEN) {
   return axios.create({
     headers: {
@@ -82,20 +78,14 @@ export function extractQuestionIdsFromBody(body) {
   return [...ids];
 }
 
-// 上游 geo-workflow issue 标题约定:`[<community>] ...`
+// 上游 issue 标题约定 `[<community>] ...`。
 export function extractCommunityFromTitle(title) {
   if (!title) return null;
   const m = title.match(/^\[([^\]]+)\]/);
   return m ? m[1] : null;
 }
 
-// 给一个上游 geo-workflow issue(srcIssue 是 GitHub issue 对象),判断其关联的 question 是否有可处理的 official_urls
-// 用来在 sync 时过滤"P1 内容空白"类(关联 question 全无 official_urls)上游 issue
-//
-// 返回:
-//   { hasUrls: true, community, valid_question_count, question_ids }
-//   { hasUrls: false, community, reason }
-//   { hasUrls: null, reason }   ← 抓不到数据时,谨慎当作 "无法判定",上游不动
+// hasUrls=null 是"抓不到数据"的谨慎值,上游处理时不动。
 export async function issueHasOfficialUrls(srcIssue) {
   const community = extractCommunityFromTitle(srcIssue.title);
   if (!community) {
@@ -115,7 +105,7 @@ export async function issueHasOfficialUrls(srcIssue) {
 
   const questionById = new Map(questions.map((q) => [q.id, q]));
 
-  // 先从 issueMap 取 question_ids(权威);没命中再从 issue body 抽
+  // issueMap 优先,没命中再从 issue body 抽。
   let questionIds = null;
   for (const [, entry] of Object.entries(issueMap)) {
     if (String(entry.issue_number) === String(srcIssue.number)) {
