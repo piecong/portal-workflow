@@ -200,6 +200,21 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
   );
 }
 
+// 用 admin token 评论 — 给斜杠命令(如 /close)用,社区机器人通常过滤 bot 账号。
+export async function addIssueCommentAsAdmin({ owner, repo, issue_number, body }) {
+  return retry(
+    async () => {
+      const res = await client().post(
+        `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
+        { body }
+      );
+      rejectOn4xx(res, 'addIssueCommentAsAdmin');
+      return res.data;
+    },
+    { label: `addIssueCommentAsAdmin(${owner}/${repo}#${issue_number})` }
+  );
+}
+
 // PR 级评论必须走 pulls 命名空间。atomgit 的 issue 和 PR 不共享编号空间,
 // POST /issues/N/comments 会落到 issue #N(可能完全无关)— 已踩坑:gzbang/vue-test#2 案。
 // 本函数只暴露 general 评论(挂 PR Conversation 顶层);inline reply 走 atomgit-pr-reviews。

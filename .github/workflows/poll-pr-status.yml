@@ -38,6 +38,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      # 让 "合并完成" / "PR 未合并" 回评 atomgit 上游 issue 时署名 w-robot,跟 commit author 对齐。
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       PORTAL_OWNER: ${{ vars.PORTAL_OWNER || 'gzbang' }}
       PORTAL_REPO_NAME: ${{ vars.PORTAL_REPO_NAME || 'openEuler-portal' }}
