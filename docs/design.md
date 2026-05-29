@@ -453,7 +453,15 @@ stage 05(happy path)+ stage 07(评审纳入后)共用的 `pnpm install --prefer-
 4. **按命令派发**:
    - `/accept` → `repository_dispatch type=mirror-accepted` → `self-service.yml`
    - `/accept-geo` → `repository_dispatch type=geo-fix-requested` → `geo-fix.yml`
-5. 在 atomgit 原 issue 回评 mirror 启动通知(不暴露协调仓 URL)
+   - `/draft` → `repository_dispatch type=draft-requested` → `draft.yml`(辅助工具,
+     `draft-writer` agent 把 atomgit issue 整成"背景/期望/验收/范围"4 段草案,带
+     `<!-- portal-draft v{N} -->` marker 回评到原 atomgit issue;**不**建 mirror issue、
+     **不**打 stage label,可多次 `/draft` 出 v1/v2/v3。`/accept` 走主链路时 stage 1
+     `requirement-analyst` 会优先把最新版 draft 评论作为输入。详见
+     [`scripts/draft-runner.js`](../packages/self-service/scripts/draft-runner.js)
+     与 [`agents/draft-writer.md`](../packages/self-service/.github/agents/draft-writer.md))
+5. 在 atomgit 原 issue 回评 mirror 启动通知(不暴露协调仓 URL;`/draft` 路径走自己的草案回评,
+   不触发本步)
 6. **自愈**:若本仓已有 mirror issue 但**无任何 `stage:*` label + 非 failed + 创建超过 15 分钟**,
    自动按 `kind:*` label 补一发对应 event_type 的 dispatch(ADR-0016)
 
