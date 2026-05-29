@@ -71,8 +71,11 @@ export function buildPrBody({
 }) {
   if (!portalIssueUrl) throw new Error('buildPrBody: portalIssueUrl required');
 
+  // build_ok 三态:true=通过 / false=失败 / null|undefined=未校验(SKIP_BUILD_SMOKE 短路或 stage 5 未跑)
+  const buildSmokeLabel =
+    build_ok === true ? '✅ 通过' : build_ok === false ? '⚠️ 失败' : '⏭ 已跳过 (以 PR 预览部署为准)';
   const checkLines = [
-    `- Build smoke: ${build_ok ? '✅ 通过' : '⚠️ 失败'}`,
+    `- Build smoke: ${buildSmokeLabel}`,
     `- 单元测试: ${testStatusLabel(testResults)}`,
   ];
   if (upstream_sha) {

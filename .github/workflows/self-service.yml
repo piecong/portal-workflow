@@ -61,6 +61,13 @@ env:
   # 不进 git,merge 回 main 无冲突;格式见 portals.yml 头部注释。
   # 未设变量时透传空字符串,loadPortals 跳过合并 → 行为同生产。
   PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
+  # 临时关 build smoke 开关:lib/build-smoke.js 见到 truthy 值直接短路返回
+  # { buildOk: null, phase: 'skipped' },stage 5 / 07 都不会再跑 pnpm install + pnpm build。
+  # 设置原因:install + build 单次 10-25 分钟,且 portal 仓自身依赖问题导致经常失败,
+  # 堵塞主链路没有实际收益 — 真正的 build 校验由 PR 预览部署兜底。
+  # 临时启用 / 关闭:GH repo Settings → Variables 加 / 删 `SKIP_BUILD_SMOKE`(值 = 1 / true)。
+  # 未设变量时透传空字符串,build smoke 正常跑。
+  SKIP_BUILD_SMOKE: ${{ vars.SKIP_BUILD_SMOKE }}
   # PORTAL_OWNER / PORTAL_REPO_NAME / PORTAL_DEFAULT_BRANCH / PORTAL_ALIAS /
   # PORTAL_DISPLAY_NAME / PORTAL_WEBSITE_URL 由下面的 Resolve portal step
   # 从 portal-registry (packages/shared/portal-registry/portals.yml) 解析后写入 $GITHUB_ENV — 不在这里硬编码默认值,
