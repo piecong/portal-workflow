@@ -28,7 +28,29 @@
 geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 [docs/design.md#geo-fix-链路5-stage](docs/design.md#geo-fix-链路5-stage));标题无前缀要求。
 
-### 2. 维护者接纳
+> 如果原始 issue 描述比较松散(口语化、需求/缺陷混在一起、缺验收标准),维护者或提交者
+> 可以先评一条 `/draft` 让流水线**自动整理出结构化草案**,见下一步。
+
+### 2. (可选)`/draft` 草案预演
+
+任何人(只要 atomgit 账号在 `accept_users` 白名单内)在原 issue 顶格评论 `/draft`,
+`mirror-issues.yml` 15 分钟 cron 扫到 → 派发 [`draft.yml`](.github/workflows/draft.yml):
+
+1. 拉 atomgit issue 标题 / 正文 / 评论(自动过滤掉历史草案评论,避免滚雪球)
+2. 喂 `draft-writer` agent → 输出 **4 段固定模板**(背景 / 期望行为 / 验收标准 / 范围)
+3. 把草案**回评到原 atomgit issue**,带版本 marker `<!-- portal-draft v{N} -->`
+
+要点:
+
+- **可重复触发**:再评一次 `/draft` 出 v2、v3 …… 版本号自增,旧版评论保留
+- **不进主链路**:不创建本仓 mirror issue、不打 `stage:*` label
+- **接纳时自动接力**:后面评 `/accept` 走主链路,stage 1 `requirement-analyst`
+  会**优先读最新版本的 draft 评论**作为输入
+- **评论署名 w-robot**(`ATOMGIT_ROBOT_TOKEN`),与 commit author 对齐
+
+适合"需求模糊 → 先让 agent 整理一版 → 维护者与提交者基于草案对话校准 → 校准满意后 `/accept`"的工作流。
+
+### 3. 维护者接纳
 
 维护者在 atomgit 那条 issue **顶格评论**以下命令之一:
 
@@ -39,9 +61,9 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 `accept_users` 白名单。
 
 `mirror-issues.yml` 15 分钟扫一次(`8,23,38,53 * * * *`),把接纳的 issue 镜像到本仓 + 触发
-对应主链路;同一次扫描也会捕获 `/draft` 评论,派发 `draft.yml` 出独立草案(不进主链路)。
+对应主链路(`/draft` 在同一次扫描里被分流到 `draft.yml`,见上一节)。
 
-### 3. 看进度
+### 4. 看进度
 
 本仓 mirror issue 上有:
 
@@ -49,7 +71,7 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 - **progress board 评论**:6 / 5 槽位进度板,每个 stage 完成就刷新
 - **失败评论**:任意 stage 失败 → 评论失败摘要 + 叠加 `failed` label(保留原 `stage:*` 便于定位)
 
-### 4. 重试
+### 5. 重试
 
 按失败评论提示在 mirror issue 评论对应 `/retry-<stage>`:
 
@@ -58,7 +80,7 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 state.json 持久化已有产物,retry 续跑不重头扫。
 
-### 5. PR Review意见纳入(`/incorporate-review`)
+### 6. PR Review意见纳入(`/incorporate-review`)
 
 PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mirror issue 评论
 `/incorporate-review`,workflow 会:
@@ -70,7 +92,7 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 
 不是 retry,是独立 follow-up 命令;跑完 stage label 仍是 `pr-created`,只更新轮次 cursor。
 
-### 6. PR 合并 → 自动关 issue
+### 7. PR 合并 → 自动关 issue
 
 `poll-pr-status.yml` 4 小时扫一次 `stage:pr-created` 的 issue,检测到 atomgit PR 合并就关 issue。
 两条链路共用同一个 cron。
