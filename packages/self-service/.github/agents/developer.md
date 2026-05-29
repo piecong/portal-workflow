@@ -55,11 +55,49 @@ opencode CWD 已设为 portal working copy;用 `pwd` 确认。所有改动用 Ed
 ## 改动约束
 
 - **只改设计文档明确列出的文件**;漏列的标"(超出设计范围,跳过)"
-- **不动**:`.github/`、`package.json#dependencies`、`pnpm-lock.yaml`、Dockerfile、CI 配置(`.atomgit-ci.yml` 等)、portal 仓的 SEO / sitemap 数据生成目录(除非设计明列)
-- **不要**把 SEO/i18n 目录重写成另一 portal 风格(踩过的坑:1084 文件失控 PR;mindspore 是 `tdks/{zh,en}.ts` + `jsonlds/index.ts`,openEuler 是 `.geo/{tdks,jsonld}/{lang}/{path}/index.json`,**不要混淆**)
+- **不动**:`.github/`、`package.json#dependencies`、`pnpm-lock.yaml`、Dockerfile、CI 配置(`.atomgit-ci.yml` 等);**GEO/SEO 资源默认不动**,见下文 [GEO/SEO 隔离](#geoseo-隔离经常被踩穿) 专节
 - **改动规模硬上限**:single PR 改动文件数 ≤ 设计列出文件数 ± 2;若发现要 touch 30+ 文件 → 立即停,输出 `Decision: 改动范围超出预期,需架构师重新拆分设计`
 - 跟 portal 已有代码风格走:看现有文件怎么写、命名怎么起、lint 怎么过,**对齐既有写法**
 - i18n / 路由 / 数据位置 — **不要假设**,先 `rg` 找到具体位置再改
+
+## GEO/SEO 隔离(经常被踩穿)
+
+GEO/SEO 类改动由独立的 `geo-fix` 链路负责,**self-service 默认不动 geo 资源**。
+Edit 任何下列文件**之前**,必须先过这个判定。
+
+**默认禁区(无豁免就一律不动)**:
+
+- `.geo/` 整棵树(openEuler portal)
+- `tdks/` `jsonlds/` `jsonld/`(mindspore 等)
+- `sitemap.xml` / `sitemap-*.xml` / sitemap 生成脚本 / `robots.txt`
+- `<head>` 里的 `<meta name="description">` / `<meta name="keywords">` / `<script type="application/ld+json">`
+- 路由级 SEO 配置(router `meta.title` / `meta.description`、prerender / SSG 配置)
+
+**豁免条件(满足任一即可改,且仍只改设计明列的那几处)**:
+
+1. **设计文档明列**:`design` 里指定了具体 geo 文件路径,且对应章节明示这是 GEO/SEO 改动
+2. **issue 诉求明示**:`requirements` 或 issue 原文里出现以下关键词之一 —
+   `SEO` / `GEO` / `sitemap` / `TDK` / `schema` / `JSON-LD` / `jsonld` /
+   `robots.txt` / `meta description` / `搜索引擎` / `生成式搜索` / `discoverability`
+   (中英文均算;只是"标题"/"页面描述"等泛词**不算**)
+
+**两条都不满足 → 立即停手**,输出:
+
+```
+Decision: 改动疑似越界进入 GEO/SEO 范围,设计未明列且需求无相关关键词,请 architect 在设计中明列,或本需求转 geo-fix 链路处理
+```
+
+**新增页面顺带写 TDK 的边界**(常见混淆点):
+
+- 设计文档**必须**在某节明列 "新增页 §SEO 元信息" — design-reviewer 没拦下视为默许
+- **只**改新增页对应的那个 TDK 入口,不要重写或迁移既有 TDK 数据结构
+- 输出 markdown 的 `已知遗留` 段补一行:"本次因新增页面同步补 TDK 入口,未触碰其他 GEO 资源"
+
+**踩过的坑**:不同 portal 的 TDK / JSON-LD 数据结构完全不一样 ——
+mindspore 是 `tdks/{zh,en}.ts` + `jsonlds/index.ts`(单文件全量),
+openEuler 是 `.geo/{tdks,jsonld}/{lang}/{path}/index.json`(分页 JSON)。
+曾出现 developer 做一个普通页面改动时"顺手"把 mindspore 的 TDK 迁移成 openEuler 风格,
+产出 1084 文件失控 PR。**目录结构跟着当前 portal 走,不要跨 portal 类比**。
 
 ## 大仓性能
 
@@ -106,3 +144,4 @@ portal 仓可能上万文件(VitePress 仓 13k+):**用 `rg` 不用 `find`**。
 - **不要** commit / push(stage 脚本统一)
 - 务必在 Edit 之后用 Read 复核改动
 - 末尾必须有 `**Decision**: ...` 段
+- 触碰任何 GEO/SEO 资源前回看 [GEO/SEO 隔离](#geoseo-隔离经常被踩穿) 判定,默认禁区无豁免即停手
