@@ -40,7 +40,7 @@
 #                  留空数组 → 完全禁用 /accept 评论路径(只剩 label 和状态)。
 portals:
   - alias: openEuler
-    display_name: openEuler 社区官网
+    display_name: openEuler社区官网
     atomgit:
       owner: openeuler
       repo: openEuler-portal
@@ -54,10 +54,10 @@ portals:
     accept_users:
       - gzbang
       - persimmonzzz
-
+      - sky-winter
 
   - alias: MindSpore
-    display_name: MindSpore 社区官网
+    display_name: MindSpore社区官网
     atomgit:
       owner: mindspore
       repo: mindspore-portal
@@ -68,19 +68,64 @@ portals:
       - mindspore.cn
     accept_users:
       - gzbang
+      - piecong
       - cctvcat
 
-  # - alias: openGauss
-  #   display_name: openGauss 社区官网
-  #   atomgit:
-  #     owner: opengauss
-  #     repo: website
-  #     default_branch: v2
-  #   website_url: https://opengauss.org/
-  #   website_hosts:
-  #     - www.opengauss.org
-  #     - opengauss.org
-  #   accept_users:
-  #     - gzbang
-  #     - jwzmiao
+  - alias: openGauss
+    display_name: openGauss社区官网
+    atomgit:
+      owner: opengauss
+      repo: website
+      default_branch: v2
+    website_url: https://opengauss.org/
+    website_hosts:
+      - www.opengauss.org
+      - opengauss.org
+    accept_users:
+      - gzbang
+      - persimmonzzz
+      - jwzmiao
 
+  - alias: openUBMC
+    display_name: openUBMC社区官网
+    atomgit:
+      owner: openubmc
+      repo: website
+      default_branch: main
+    website_url: https://www.openubmc.cn/
+    website_hosts:
+      - www.openubmc.cn
+      - openubmc.cn
+    accept_users:
+      - gzbang
+      - persimmonzzz
+      - liuyong2000139
+
+  - alias: UnifiedBus
+    display_name: 灵衢社区官网
+    atomgit:
+      owner: unifiedbus
+      repo: UnifiedBus-portal
+      default_branch: main
+    website_url: https://www.unifiedbus.com/
+    website_hosts:
+      - www.unifiedbus.com
+      - unifiedbus.com
+    accept_users:
+      - gzbang
+      - liuyong2000139
+      - piecong
+
+  - alias: HiFloat
+    display_name: HiFloat社区官网
+    atomgit:
+      owner: hifloat
+      repo: hifloat-portal
+      default_branch: main
+    website_url: https://hifloat.gccorg.com/
+    website_hosts:
+      - hifloat.gccorg.com
+    accept_users:
+      - gzbang
+      - piecong
+      - cctvcat

@@ -17,7 +17,11 @@
 | alias | display_name | atomgit 仓 | 官网 |
 | --- | --- | --- | --- |
 | `openEuler` | openEuler 社区官网 | [`openeuler/openEuler-portal`](https://atomgit.com/openeuler/openEuler-portal) | <https://www.openeuler.org/> |
-| `MindSpore` | 昇思 MindSpore 社区官网 | [`mindspore/mindspore-portal`](https://atomgit.com/mindspore/mindspore-portal) | <https://www.mindspore.cn/> |
+| `MindSpore` | MindSpore 社区官网 | [`mindspore/mindspore-portal`](https://atomgit.com/mindspore/mindspore-portal) | <https://www.mindspore.cn/> |
+| `openGauss` | openGauss 社区官网 | [`opengauss/website`](https://atomgit.com/opengauss/website) | <https://opengauss.org/> |
+| `openUBMC` | openUBMC 社区官网 | [`openubmc/website`](https://atomgit.com/openubmc/website) | <https://www.openubmc.cn/> |
+| `UnifiedBus` | 灵衢社区官网 | [`unifiedbus/UnifiedBus-portal`](https://atomgit.com/unifiedbus/UnifiedBus-portal) | <https://www.unifiedbus.com/> |
+| `HiFloat` | HiFloat 社区官网 | [`hifloat/hifloat-portal`](https://atomgit.com/hifloat/hifloat-portal) | <https://hifloat.gccorg.com/> |
 
 ## 用法
 
@@ -62,6 +66,20 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 `mirror-issues.yml` 15 分钟扫一次(`8,23,38,53 * * * *`),把接纳的 issue 镜像到本仓 + 触发
 对应主链路(`/draft` 在同一次扫描里被分流到 `draft.yml`,见上一节)。
+
+### 3.1 (可选)运营自己提的 PR 拿预览环境
+
+运营自己改 portal 仓代码、提了 PR、想要一个临时预览站。在自己提的 atomgit **PR** 上(不是 issue)
+顶格评论 `/preview`,流程:
+
+1. mirror cron 扫到 → 派发 [`community-preview.yml`](.github/workflows/community-preview.yml)
+2. 本仓建一份轻量 GH 协调 issue(打 `kind:community-preview` label)
+3. preview-deploy 通过 `refs/pull/N/head` 从 base 仓 fetch 代码(**fork 仓 / 私有 fork 都支持**,
+   bot 不需要访问 fork 仓的权限),k8s 起 vite-dev pod
+4. 预览 URL **只评论到本仓 GH 协调 issue**,不回评 atomgit PR(预览资源不对外暴露)
+5. atomgit PR 合并 / 关闭后 4h cron 自动 cleanup
+
+权限同 `/accept`:评论人 atomgit 账号需要在对应 portal 的 `accept_users` 白名单。
 
 ### 4. 看进度
 

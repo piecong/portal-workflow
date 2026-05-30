@@ -19,47 +19,53 @@
 
 ## 整体架构
 
-跨平台两层 + 两条主链路 + 三个共享基础设施。
+跨平台两层 + 三条主链路 + 三个共享基础设施。
 
 - **平台两层**:上游 portal 仓托管在 **AtomGit**(atomgit.com);本仓(`gzbang/portal-workflow`)
   是 issue 池 + GitHub Actions 触发中枢,托管在 **GitHub**。
-- **主链路两条**:`self-service`(6 stage,通用需求/缺陷)+ `geo-fix`(5 stage,SEO/GEO 修复)。
-  分别由 `/accept` 和 `/accept-geo` 评论命令路由(ADR-0024)。
-- **共享基础设施**:`mirror-issues`(15 分钟扫 atomgit + 评论分流派发,含 `/accept` / `/accept-geo` / `/draft`)+ `preview-deploy`
-  (PR 创建后 k8s 部署 vite-dev pod)+ `poll-pr-status`(4 小时轮询 PR 合并 + close issue)。
+- **主链路三条**:`self-service`(6 stage,通用需求/缺陷)、`geo-fix`(5 stage,SEO/GEO 修复)、
+  `community-preview`(运营自己提 PR 拿临时预览,无 stage)。分别由 `/accept` / `/accept-geo` /
+  `/preview` 评论命令路由(ADR-0024)。
+- **共享基础设施**:`mirror-issues`(15 分钟扫 atomgit issue / PR 评论,按命令分流派发,
+  含 `/accept`、`/accept-geo`、`/draft`、`/preview`)、`preview-deploy`(k8s 部署 vite-dev pod,
+  base 仓 `refs/pull/N/head` 模型,fork 私有仓也可)、`poll-pr-status`(4 小时轮询 PR 状态、
+  close issue、cleanup 预览)。
 
 ```mermaid
 flowchart TB
-    USER[/"提交者在 atomgit portal 仓提 issue"/]
-    ACCEPT[/"维护者顶格评论<br/>/accept · /accept-geo"/]
-    MIRROR["mirror-issues.yml<br/>cron 15min<br/>扫评论 + 白名单分流"]
-    GHISSUE[("GH 协调 mirror issue<br/>kind:self-service · kind:geo<br/>+ stage:* label")]
+    USER[/"提交者在 atomgit portal 仓提 issue<br/>或运营自己在 atomgit PR 评论"/]
+    ACCEPT[/"维护者顶格评论<br/>/accept · /accept-geo · /preview"/]
+    MIRROR["mirror-issues.yml<br/>cron 15min<br/>扫 issue 评论 + PR 评论 + 白名单分流"]
+    GHISSUE[("GH 协调 mirror issue<br/>kind:self-service · kind:geo · kind:community-preview<br/>+ stage:* label")]
 
-    subgraph chains["主链路(两条)"]
+    subgraph chains["主链路(三条)"]
         direction LR
         SS["self-service.yml<br/>6 stage<br/>requirement → design →<br/>implement → built →<br/>tested → push-pr"]
         GF["geo-fix.yml<br/>5 stage<br/>parse → implement →<br/>built → tested → push-pr"]
+        CP["community-preview.yml<br/>无 stage<br/>直接调 preview-deploy"]
     end
 
-    PR["AtomGit portal 仓 PR<br/>feature/issue-N · geo/fix-..."]
-    PREVIEW["preview-deploy.yml<br/>k8s vite-dev pod<br/>仅 openEuler"]
+    PR["AtomGit portal 仓 PR<br/>feature/issue-N · geo/fix-... · 运营自己的 PR"]
+    PREVIEW["preview-deploy.yml<br/>k8s vite-dev pod<br/>base 仓 fetch refs/pull/N/head<br/>fork 私有仓也可"]
     POLL["poll-pr-status.yml<br/>cron 4h<br/>查 PR 合并 + close issue"]
     DONE[/"PR 合并 → issue 关闭<br/>预览资源 cleanup"/]
 
     USER --> ACCEPT --> MIRROR --> GHISSUE
     GHISSUE -- "kind:self-service · /accept" --> SS
     GHISSUE -- "kind:geo · /accept-geo" --> GF
+    GHISSUE -- "kind:community-preview · /preview" --> CP
     SS --> PR
     GF --> PR
-    PR -- "self-service only" --> PREVIEW
-    PREVIEW -- "预览 URL 评论回 mirror issue" --> GHISSUE
+    CP --> PREVIEW
+    PR -- "self-service" --> PREVIEW
+    PREVIEW -- "预览 URL 仅评回 GH 协调 issue" --> GHISSUE
     PR --> POLL --> DONE
 
     classDef trigger fill:#fef3c7,stroke:#92400e
     classDef chain fill:#dbeafe,stroke:#1e40af
     classDef infra fill:#dcfce7,stroke:#166534
     class USER,ACCEPT trigger
-    class SS,GF chain
+    class SS,GF,CP chain
     class MIRROR,PREVIEW,POLL infra
 ```
 
@@ -444,26 +450,28 @@ stage 05(happy path)+ stage 07(评审纳入后)共用的 `pnpm install --prefer-
 
 `mirror-issues.yml` 15 分钟跑一次(`8,23,38,53 * * * *`),遍历 portals.yml 注册的每个 portal:
 
-1. 扫 atomgit 上所有 open issue 的评论,按 `/accept` / `/accept-geo` 命令 + `accept_users` 白名单
-   筛出接纳候选(评论需精确单词匹配,strip 全部空白 / 换行后等值比较)
-2. 在本仓自动建一个 `[mirror] <原标题>` 的 GH mirror issue(带 `mirror:atomgit` + `kind:self-service` /
-   `kind:geo` label + mirror marker)
-3. 贴一条来源 metadata 评论(portal alias / 源 issue URL / 路由 kind / 接纳人,用反引号包裹用户名
-   避免 GitHub ghost-mention)
-4. **按命令派发**:
-   - `/accept` → `repository_dispatch type=mirror-accepted` → `self-service.yml`
-   - `/accept-geo` → `repository_dispatch type=geo-fix-requested` → `geo-fix.yml`
-   - `/draft` → `repository_dispatch type=draft-requested` → `draft.yml`(辅助工具,
-     `draft-writer` agent 把 atomgit issue 整成"背景/期望/验收/范围"4 段草案,带
-     `<!-- portal-draft v{N} -->` marker 回评到原 atomgit issue;**不**建 mirror issue、
-     **不**打 stage label,可多次 `/draft` 出 v1/v2/v3。`/accept` 走主链路时 stage 1
-     `requirement-analyst` 会优先把最新版 draft 评论作为输入。详见
+1. **扫 issue 评论**:atomgit 所有 open issue 的评论,按 `/accept` / `/accept-geo` / `/draft`
+   命令 + `accept_users` 白名单筛出候选(精确单词匹配,strip 全部空白 / 换行后等值比较)
+2. **扫 PR 评论**(community-preview 路径):atomgit 所有 open PR 的评论,按 `/preview` 命令
+   并用同一份 `accept_users` 白名单筛候选
+3. 在本仓自动建对应 GH 协调 issue:
+   - issue 源:`[mirror][<repo>] <原标题>`,body 嵌 `<!-- mirror-of: owner/repo#N -->`
+   - PR 源:`[preview][<repo>] PR #N: <原标题>`,body 嵌 `<!-- mirror-of-pr: owner/repo!N -->`
+4. 贴来源 metadata 评论(仅 issue 路径;PR 路径只放精简 body)
+5. **按命令派发**:
+   - `/accept` → `mirror-accepted` → `self-service.yml`
+   - `/accept-geo` → `geo-fix-requested` → `geo-fix.yml`
+   - `/preview` → `preview-requested` → `community-preview.yml`(详见
+     [community-preview](#community-previewcommunity-previewyml) 节)
+   - `/draft` → `draft-requested` → `draft.yml`(辅助工具,`draft-writer` agent 把 atomgit issue
+     整成"背景/期望/验收/范围"4 段草案,带 `<!-- portal-draft v{N} -->` marker 回评到原 atomgit
+     issue;**不**建 mirror issue、**不**打 stage label,可多次 `/draft` 出 v1/v2/v3。`/accept`
+     走主链路时 stage 1 `requirement-analyst` 会优先把最新版 draft 评论作为输入。详见
      [`scripts/draft-runner.js`](../packages/self-service/scripts/draft-runner.js)
      与 [`agents/draft-writer.md`](../packages/self-service/.github/agents/draft-writer.md))
-5. 在 atomgit 原 issue 回评 mirror 启动通知(不暴露协调仓 URL;`/draft` 路径走自己的草案回评,
-   不触发本步)
-6. **自愈**:若本仓已有 mirror issue 但**无任何 `stage:*` label + 非 failed + 创建超过 15 分钟**,
-   自动按 `kind:*` label 补一发对应 event_type 的 dispatch(ADR-0016)
+6. 在 atomgit 原 issue 回评 mirror 启动通知(仅 issue 路径;PR 路径**不回评**,预览资源不外露)
+7. **自愈**:若本仓已有 mirror issue 但**无任何 `stage:*` label + 非 failed + 创建超过 15 分钟**,
+   自动按 `kind:*` label 补一发对应 event_type 的 dispatch(ADR-0016);PR mirror 也走同一逻辑
 
 > `GITHUB_TOKEN` 触发的评论不会再触发其他 workflow(GitHub 平台规则),所以必须用
 > `repository_dispatch` 而不是发 `/accept` 评论(ADR-0015)。
@@ -475,19 +483,54 @@ PR 创建后,push-pr stage 自动 `dispatch type=preview-deploy`,触发 `preview
 
 - 域名:`https://${owner}-${repo}-pr-${PR}.${PREVIEW_DOMAIN}/`(默认 `ai.test.osinfra.cn`)
 - 部署完成后评论 PR + 协调 issue
-- 当前**只接 openEuler**(ADR-0009 过渡期),其他 portal 暂不自动预览
+- **clone 模型**:始终从 base 仓 fetch `refs/pull/N/head`(atomgit 跟 GitHub 一样支持 PR ref),
+  fork 仓不参与;**私有 fork 也可预览**(bot token 只需要 base 仓读权限)
 - cleanup:由 `poll-pr-status` 检测到 PR merged → dispatch `preview-cleanup` 清掉 k8s 资源
+
+### community-preview(`community-preview.yml`)
+
+运营自己提的 PR(非自动化生成)拿临时预览环境的链路,跟 self-service / geo-fix 解耦:
+
+1. 运营在 atomgit **PR** 顶格评论 `/preview`(必须在 `accept_users` 白名单内)
+2. `mirror-issues.yml` 15min cron 扫到 → 派发 `repository_dispatch type=preview-requested`
+3. 本仓建一份**轻量** GH 协调 issue(打 `kind:community-preview` label,body 嵌
+   `<!-- mirror-of-pr: owner/repo!N -->` PR marker)— 用 `!` 区分 PR 跟 issue 的编号空间
+4. `community-preview.yml` 调用 `preview-deploy.js deploy`(完全复用 self-service preview infra)
+5. 部署成功后切 `stage:preview-deployed` label,**预览 URL 只评到本仓协调 issue**,
+   atomgit PR 那边完全不动(预览资源不对外暴露)
+6. atomgit PR merged / closed 后 `poll-pr-status` 走独立分支:派 `preview-cleanup` + 关协调 issue
+
+**跟 self-service 的关键差异**:
+
+- 触发对象是 PR 评论(不是 issue 评论);白名单跟 `/accept` 共用
+- 协调 issue 只承载预览状态,**没有** 6/5 stage 状态机
+- 不回评 atomgit(URL 是内部资源,运营从 GH 协调 issue 取)
+- PR mirror marker 用 `!`(PR)而不是 `#`(issue),`portal-registry.parseMirrorPrMarker`
+  / `mirrorPrMarker` 跟 issue marker 完全独立,互不串扰
+
+**clone 模型**(同 preview-deploy 节):始终从 base 仓 fetch `refs/pull/N/head`,
+fork 仓不参与 → 私有 fork 也可预览。
 
 ### poll-pr-status(`poll-pr-status.yml`)
 
-4 小时跑一次:
+4 小时跑一次,扫两类 issue:
 
-1. 扫本仓 `stage:pr-created` open issue
-2. 对每条 issue,解 mirror marker 拿 portal 信息,查 AtomGit 上对应 PR 的合并状态
-3. merged → 关闭本仓协调 issue + dispatch `preview-cleanup`
+**self-service / geo-fix 主链路** — 扫 `stage:pr-created` open issue:
 
-> `stage:pr-created` 是 self-service / geo-fix **共享** label,所以 poll-pr-status 一个 cron
-> 同时覆盖两条主链路(ADR-0026)。
+1. 解 mirror marker 拿 portal 信息,查 AtomGit 上对应 PR 的合并状态
+2. merged → 关本仓协调 issue + dispatch `preview-cleanup` + admin token 评论 `/close` 到 atomgit
+   上游 issue(社区机器人接管关闭)
+3. closed without merge → **不关**本仓协调 issue(避免 mirror cron `existingAll` 反查不到导致重派),
+   切 `stage:closed` label,文案提示维护者保持 open 或手动关掉
+
+**community-preview** — 扫 `stage:preview-deployed` open issue:
+
+1. 解 PR mirror marker 拿 atomgit PR 信息
+2. merged / closed → 派 `preview-cleanup` + 关协调 issue(预览 issue 是状态容器,PR 终态即关,
+   不需要保留 — `/preview` 是显式人工命令,重启走重评)
+
+> `stage:pr-created` 跨 self-service / geo-fix 共享,`stage:preview-deployed` 是
+> community-preview 专属;一个 cron 覆盖三条链路(ADR-0026)。
 
 ### stage label 共享语义
 
@@ -669,14 +712,14 @@ echo '{
 ## 范围与限制
 
 - 纳管多个 portal,清单见 [`portal-registry/portals.yml`](../packages/shared/portal-registry/portals.yml)
-  (当前: openEuler、MindSpore)
+  (当前: openEuler、MindSpore、openGauss、openUBMC、UnifiedBus、HiFloat)
 - 不预定义 portal 框架 / 目录:agent 进仓后自己探(看 `package.json` scripts / `pnpm-workspace.yaml` /
   `*.config.{ts,js}`)。如果探不出来,优先看是不是上游 portal 仓的目录 / scripts 命名需要规范化,
   而**不是**在 portal-workflow 这边硬编码(ADR-0018)
 - 需求改动**小到中**(< 5 个文件,< 200 行 diff);大改动建议人工介入
 - agent 不会改 `.github/`, `Dockerfile`, CI 配置(硬约束)
 - 当前不接 webhook,AtomGit PR 状态靠 cron 4h 轮询(滞后最多 4 小时)
-- 预览部署当前**只接 openEuler**(ADR-0009 过渡期),其他 portal 暂不自动预览
+- 预览部署对所有 portal 开放(通过 base 仓 `refs/pull/N/head` fetch,fork 私有仓也可)
 - GEO 链路目前只跑 fix + critic + push PR,**不接预览**(SEO 改动通常在 robots.txt / sitemap.xml /
   meta 级别,预览意义有限),PR 合并通过 portal 链路的 `poll-pr-status` 兜底关 issue
 - self-hosted runner `portal-ci-x86` 是单点,长时间任务并发能力有限(portal 链路 60min /
