@@ -1,0 +1,120 @@
+name: "[3·派生] community-preview PR 预览 (AtomGit)"
+# 前缀 [3·派生] 见 ADR-0023:派生 workflow(被 mirror dispatch 触发,服务运营自助提的 PR)。
+#
+# 跟 preview-deploy.yml 的区别:
+#   - 触发源:mirror cron 扫到 atomgit PR 上的 /preview 评论 → dispatch preview-requested
+#   - 数据源:atomgit_pr / atomgit_owner / atomgit_repo / issue_number(mirror 协议)
+#     而非 preview-deploy.yml 的 pr_number 协议
+#   - 仅 deploy,**不**接 cleanup(cleanup 复用 preview-deploy.yml 的 preview-cleanup 类型)
+#   - 不暴露预览 URL 到 atomgit;只评论到本仓 GH 协调 issue
+run-name: "Community preview ← atomgit !${{ github.event.client_payload.atomgit_pr || github.event.inputs.pr || '?' }}"
+
+on:
+  repository_dispatch:
+    types: [preview-requested]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'AtomGit PR 编号'
+        required: true
+      issue:
+        description: '本仓 GH 协调 issue 编号(可选,用于回评 URL)'
+        required: false
+        default: ''
+      portal_owner:
+        description: 'AtomGit owner'
+        required: false
+        default: openeuler
+      portal_repo:
+        description: 'AtomGit repo'
+        required: false
+        default: openEuler-portal
+
+concurrency:
+  group: community-preview-${{ github.event.client_payload.issue_number || github.event.inputs.issue || github.event.client_payload.atomgit_pr || github.event.inputs.pr }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+defaults:
+  run:
+    working-directory: packages/self-service
+
+jobs:
+  preview:
+    runs-on: portal-ci-x86
+    timeout-minutes: 20
+    env:
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_TOKEN }}
+      PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'ai.test.osinfra.cn' }}
+      PREVIEW_NAMESPACE: ${{ vars.PREVIEW_NAMESPACE || 'portal-preview' }}
+      PREVIEW_INGRESS_CLASS: ${{ vars.PREVIEW_INGRESS_CLASS || 'nginx' }}
+      PREVIEW_TLS_SECRET: ${{ vars.PREVIEW_TLS_SECRET || '' }}
+      PREVIEW_IMAGE: ${{ vars.PREVIEW_IMAGE || 'ghcr.io/opensourceways-test/opencode-dev:latest' }}
+      PORTAL_OWNER: ${{ github.event.client_payload.atomgit_owner || github.event.inputs.portal_owner || 'gzbang' }}
+      PORTAL_REPO_NAME: ${{ github.event.client_payload.atomgit_repo || github.event.inputs.portal_repo || 'openEuler-portal' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
+        uses: ./.github/actions/setup
+
+      - name: Decide args
+        id: act
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            PR="${{ github.event.client_payload.atomgit_pr }}"
+            ISSUE="${{ github.event.client_payload.issue_number }}"
+          else
+            PR="${{ github.event.inputs.pr }}"
+            ISSUE="${{ github.event.inputs.issue }}"
+          fi
+          echo "pr=$PR" >> $GITHUB_OUTPUT
+          echo "issue=$ISSUE" >> $GITHUB_OUTPUT
+
+      - name: Prepare kubeconfig
+        shell: bash
+        env:
+          KCFG_B64: ${{ secrets.PREVIEW_KUBECONFIG_B64 }}
+        run: |
+          if [ -z "$KCFG_B64" ]; then
+            echo "::error::缺少 secret PREVIEW_KUBECONFIG_B64"; exit 1
+          fi
+          echo "$KCFG_B64" | base64 -d > /tmp/kubeconfig
+          chmod 600 /tmp/kubeconfig
+
+      - name: Run preview deploy
+        shell: bash
+        env:
+          KUBECONFIG: /tmp/kubeconfig
+        run: |
+          ARGS="--pr=${{ steps.act.outputs.pr }} --portal-owner=$PORTAL_OWNER --portal-repo=$PORTAL_REPO_NAME --result-file=/tmp/dr.json"
+          if [ -n "${{ steps.act.outputs.issue }}" ]; then
+            ARGS="$ARGS --issue=${{ steps.act.outputs.issue }}"
+          fi
+          node scripts/preview-deploy.js deploy $ARGS
+
+      # 标记协调 issue 为 stage:preview-deployed,poll-pr-status 据此监控对应 atomgit PR 状态。
+      # 只在 deploy 成功(上一步不失败)且有 issue 编号时打;失败时不打,维护者人工排查。
+      - name: Tag stage:preview-deployed
+        if: success() && steps.act.outputs.issue != ''
+        shell: bash
+        run: |
+          gh issue edit "${{ steps.act.outputs.issue }}" \
+            --repo "${{ github.repository }}" \
+            --add-label "stage:preview-deployed" || echo "(label add failed, 不阻塞)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cleanup kubeconfig
+        if: always()
+        shell: bash
+        run: rm -f /tmp/kubeconfig

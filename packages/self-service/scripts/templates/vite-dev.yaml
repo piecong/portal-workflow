@@ -6,9 +6,9 @@
 #     后缀、selector label `instance` 的值;一个 key 三处用,方便 kubectl -l instance=<key>
 #   - 信息标签 portal-owner / portal-repo / pr 用于多 portal 时的 batch 查询(不参与 selector)
 #
-# 与 openEuler-portal-mirror/scripts/templates/vite-dev.yaml 几乎相同, 区别:
-#   - git clone 用 `oauth2:TOKEN` (AtomGit 风格, GitHub 是 `x-access-token:TOKEN`)
-#   - clone-token Secret 里也是 AtomGit PAT (而非 GitHub PAT)
+# 始终从 base 仓 clone + fetch atomgit PR ref(refs/pull/N/head),fork 仓不参与 —
+# 私有 fork 也能预览,bot token 只需 base 仓读权限。
+# git clone 用 `oauth2:TOKEN` (AtomGit 风格, GitHub 是 `x-access-token:TOKEN`)。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,10 +58,10 @@ spec:
         image: ${IMAGE}
         imagePullPolicy: IfNotPresent
         env:
-        - name: BRANCH
-          value: "${BRANCH}"
         - name: REPO_URL
           value: "${REPO_CLONE_URL}"
+        - name: PR_REF
+          value: "${PR_REF}"
         - name: PORT
           value: "${HEALTH_PORT}"
         command:
@@ -72,8 +72,11 @@ spec:
           WORKDIR=/tmp/app
           TOK="$(cat /run/secrets/clone/token 2>/dev/null || true)"
           HOSTPATH="$(printf '%s' "$REPO_URL" | sed -E 's#^https?://##')"
-          git clone --depth 1 --branch "$BRANCH" "https://oauth2:${TOK}@${HOSTPATH}" "$WORKDIR"
+          # base 仓 shallow clone(只拿默认分支 HEAD,不消耗带宽),再 fetch PR ref。
+          git clone --depth 1 "https://oauth2:${TOK}@${HOSTPATH}" "$WORKDIR"
           cd "$WORKDIR"
+          git fetch origin "+${PR_REF}:refs/heads/preview" --depth 1
+          git checkout preview
           ${VITE_PATCH}
           (command -v pnpm >/dev/null || npm install -g pnpm)
           pnpm install --no-frozen-lockfile

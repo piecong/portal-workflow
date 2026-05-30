@@ -215,6 +215,21 @@ export async function addIssueCommentAsAdmin({ owner, repo, issue_number, body }
   );
 }
 
+// PR 评论列表。同样走 pulls 命名空间,跟 addPullRequestComment 对称。
+export async function listPullRequestComments({ owner, repo, pull_number, per_page = 100 }) {
+  return retry(
+    async () => {
+      const res = await client().get(
+        `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`,
+        { params: { per_page } }
+      );
+      rejectOn4xx(res, 'listPullRequestComments');
+      return Array.isArray(res.data) ? res.data : [];
+    },
+    { label: `listPullRequestComments(${owner}/${repo}#${pull_number})` }
+  );
+}
+
 // PR 级评论必须走 pulls 命名空间。atomgit 的 issue 和 PR 不共享编号空间,
 // POST /issues/N/comments 会落到 issue #N(可能完全无关)— 已踩坑:gzbang/vue-test#2 案。
 // 本函数只暴露 general 评论(挂 PR Conversation 顶层);inline reply 走 atomgit-pr-reviews。

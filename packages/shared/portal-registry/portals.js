@@ -1,5 +1,8 @@
 // 多 portal 注册表读取层。权威来源:同目录 portals.yml。
-// mirror marker `<!-- mirror-of: <owner>/<repo>#<N> -->` 是长期 contract,改了会破坏历史 mirror 解析。
+// mirror marker 长期 contract,改了会破坏历史 mirror 解析:
+//   - issue mirror: `<!-- mirror-of: <owner>/<repo>#<N> -->`(self-service / geo-fix)
+//   - PR mirror:    `<!-- mirror-of-pr: <owner>/<repo>!<N> -->`(community-preview)
+// 用 `!` 区分 PR 与 issue,因为 atomgit 的 issue 和 PR 编号空间独立。
 import { promises as fs } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -93,6 +96,18 @@ export function parseMirrorMarker(body) {
 
 export function mirrorMarker({ owner, repo, number }) {
   return `<!-- mirror-of: ${owner}/${repo}#${number} -->`;
+}
+
+// PR mirror marker(community-preview 用)。`!` 区分 PR,与 issue 编号空间隔离。
+export function parseMirrorPrMarker(body) {
+  if (!body) return null;
+  const m = body.match(/<!--\s*mirror-of-pr:\s*([^/\s]+)\/([^!\s]+)!(\d+)\s*-->/);
+  if (!m) return null;
+  return { owner: m[1], repo: m[2], number: Number(m[3]) };
+}
+
+export function mirrorPrMarker({ owner, repo, number }) {
+  return `<!-- mirror-of-pr: ${owner}/${repo}!${number} -->`;
 }
 
 // yml 第一条 — 业务约定是 openEuler,但代码不依赖这点。

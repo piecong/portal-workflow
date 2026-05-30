@@ -61,15 +61,15 @@ function previewSelector(key) { return `app=preview,instance=${key}`; }
 function resourceName(key) { return `preview-${key}`; }
 function ingressHost(key) { return `${key}.${DOMAIN}`; }
 
+// 始终从 base 仓 fetch PR ref(refs/pull/N/head),fork 仓不再参与。私有 fork 也可用,
+// bot token 只需要 base 仓的读权限。branch/sha 仅作注解,checkout 走 PR ref。
 async function resolvePortalPr({ owner, repo, prNumber }) {
   const info = await atomgitGetPullRequest({ owner, repo, number: prNumber });
-  const branch = info.head?.ref || info.head?.name || info.source_branch;
+  const branch = info.head?.ref || info.head?.name || info.source_branch || '';
   const sha = info.head?.sha || info.head?.id || '';
-  const cloneUrl = info.head?.repo?.http_url_to_repo
-    || info.head?.repo?.clone_url
-    || `https://atomgit.com/${owner}/${repo}.git`;
-  if (!branch) throw new Error(`无法解析 AtomGit PR ${owner}/${repo}#${prNumber} 的 head 分支`);
-  return { branch, sha, cloneUrl };
+  const baseCloneUrl = `https://atomgit.com/${owner}/${repo}.git`;
+  const prRef = `refs/pull/${prNumber}/head`;
+  return { branch, sha, baseCloneUrl, prRef };
 }
 
 async function collectFailure(ns, name, key) {
@@ -120,7 +120,7 @@ async function waitHealthy(ns, key, { tries = 90, interval = 5 } = {}) {
   return false;
 }
 
-async function devPodIncrementalUpdate(ns, name, branch, key) {
+async function devPodIncrementalUpdate(ns, name, prRef, key) {
   const sel = previewSelector(key);
   const r = await kubectl(
     ['get', 'pods', '-l', sel, '--field-selector=status.phase=Running',
@@ -140,10 +140,11 @@ async function devPodIncrementalUpdate(ns, name, branch, key) {
     await kubectl(['rollout', 'status', `deployment/${name}`, '--timeout=480s'], { ns });
     return;
   }
-  ghaNotice(`pod ${pod} 已 running, exec git pull 增量更新 (vite HMR)`);
+  ghaNotice(`pod ${pod} 已 running, exec git fetch PR ref 增量更新 (vite HMR)`);
+  // `+REF:LOCAL` 强制更新本地 ref(fork push -f 后远端 PR ref 非快进,无 + 会拒绝)
   const cmd =
-    `cd /tmp/app && git fetch origin '${branch}' 2>&1 | tail -3 && ` +
-    `git reset --hard origin/'${branch}' 2>&1 | tail -3 && ` +
+    `cd /tmp/app && git fetch origin '+${prRef}:refs/heads/preview' 2>&1 | tail -3 && ` +
+    `git reset --hard refs/heads/preview 2>&1 | tail -3 && ` +
     `(${VITEPRESS_ALLOWEDHOSTS_PATCH}) && ` +
     `(git diff HEAD@{1} HEAD -- package.json pnpm-lock.yaml 2>/dev/null | grep -q '^[+-]' ` +
     `&& (echo '== deps changed, pnpm install =='; pnpm install --no-frozen-lockfile 2>&1 | tail -5) || true)`;
@@ -160,7 +161,7 @@ async function cmdDeploy(args) {
   const ownerLc = sanitize(args.portalOwner);
   const repoLc = sanitize(args.portalRepo);
 
-  ghaNotice(`deploy ${args.portalOwner}/${args.portalRepo}#${args.pr} branch=${prInfo.branch} -> ${name}`);
+  ghaNotice(`deploy ${args.portalOwner}/${args.portalRepo}#${args.pr} ref=${prInfo.prRef} (head=${prInfo.branch}@${prInfo.sha.slice(0, 8)}) -> ${name}`);
 
   // 1) 建 per-PR clone-token Secret (AtomGit PAT)
   const cloneToken = process.env.PREVIEW_CLONE_TOKEN || process.env.ATOMGIT_TOKEN;
@@ -188,7 +189,8 @@ async function cmdDeploy(args) {
     BRANCH: prInfo.branch,
     SHA: prInfo.sha,
     IMAGE,
-    REPO_CLONE_URL: prInfo.cloneUrl,
+    REPO_CLONE_URL: prInfo.baseCloneUrl,
+    PR_REF: prInfo.prRef,
     CLONE_SECRET: cloneSecret,
     HEALTH_PATH,
     HEALTH_PORT,
@@ -210,7 +212,7 @@ async function cmdDeploy(args) {
   }
 
   // 3) 增量更新 (如果已 running)
-  await devPodIncrementalUpdate(NAMESPACE, name, prInfo.branch, key);
+  await devPodIncrementalUpdate(NAMESPACE, name, prInfo.prRef, key);
 
   // 4) 等健康
   const ready = await waitHealthy(NAMESPACE, key);

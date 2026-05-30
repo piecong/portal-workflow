@@ -13,6 +13,8 @@
 import {
   listIssues,
   listIssueComments as atomgitListIssueComments,
+  listPullRequests as atomgitListPullRequests,
+  listPullRequestComments as atomgitListPullRequestComments,
   addIssueComment as atomgitAddComment,
 } from './lib/atomgit-api.js';
 import {
@@ -22,7 +24,13 @@ import {
   addIssueComment as ghAddIssueComment,
   addIssueLabels,
 } from './lib/github-api.js';
-import { loadPortals, parseMirrorMarker, mirrorMarker } from 'portal-registry';
+import {
+  loadPortals,
+  parseMirrorMarker,
+  mirrorMarker,
+  parseMirrorPrMarker,
+  mirrorPrMarker,
+} from 'portal-registry';
 
 const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');
@@ -34,10 +42,13 @@ const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 // `kind:*` label 留在 GH mirror 上让 routeFromExisting / workflow guard 在 retry 路径知道老 mirror 走哪条链。
 // 老 `kind:portal` 标签等价于 `kind:self-service`(guard 只排除 `kind:geo`),不用迁移。
 // `community:<alias>` label 仅用于 GH issue 列表筛选,不参与路由判断。
+//
+// /preview 单列 SOURCE_TARGET='pr' — 跟其他命令(targets 上游 issue)不同源。
 const COMMAND_ROUTES = {
-  '/accept':     { kind: 'self-service', label: 'kind:self-service', eventType: 'mirror-accepted'   },
-  '/accept-geo': { kind: 'geo',          label: 'kind:geo',          eventType: 'geo-fix-requested' },
-  '/draft':      { kind: 'draft',        label: null,                eventType: 'draft-requested'   },
+  '/accept':     { kind: 'self-service',      label: 'kind:self-service',      eventType: 'mirror-accepted',   sourceTarget: 'issue' },
+  '/accept-geo': { kind: 'geo',               label: 'kind:geo',               eventType: 'geo-fix-requested', sourceTarget: 'issue' },
+  '/draft':      { kind: 'draft',             label: null,                     eventType: 'draft-requested',   sourceTarget: 'issue' },
+  '/preview':    { kind: 'community-preview', label: 'kind:community-preview', eventType: 'preview-requested', sourceTarget: 'pr' },
 };
 
 // 故意不用 startsWith — 会让 /accept 误命中 /accept-geo。strip 全部空白后等值比较。
@@ -68,12 +79,11 @@ function needsRedispatch(mirrorIssue) {
   return { redispatch: true, reason: 'no stage label and not fresh' };
 }
 
-// 重派路由:有 kind:geo 走 geo-fix-requested,其余(self-service / 老 portal / 历史无 label)走 mirror-accepted。
+// 重派路由:按 kind 标签反查 COMMAND_ROUTES。历史无 label / 老 `kind:portal` → 走 self-service。
 function routeFromExisting(mirrorIssue) {
   const names = issueLabelNames(mirrorIssue);
-  if (names.includes('kind:geo')) {
-    return COMMAND_ROUTES['/accept-geo'];
-  }
+  if (names.includes('kind:community-preview')) return COMMAND_ROUTES['/preview'];
+  if (names.includes('kind:geo')) return COMMAND_ROUTES['/accept-geo'];
   return COMMAND_ROUTES['/accept'];
 }
 
@@ -108,43 +118,48 @@ async function dispatchDraft({ portal, atomgitIssue, comment }) {
 
 async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
   const route = routeFromExisting(mirrorIssue);
+  const sourceTarget = route.sourceTarget || 'issue';
+  const sep = sourceTarget === 'pr' ? '!' : '#';
   if (DRY_RUN) {
     console.log(
-      `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+      `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number})`
     );
     return;
   }
-  await dispatchEvent({
-    owner,
-    repo,
-    event_type: route.eventType,
-    client_payload: {
-      issue_number: mirrorIssue.number,
-      // issue_title 仅用于 workflow run-name 展示(Actions 列表不用点进 run 就能看处理哪条)。
-      // truncate 80 字符避免 run-name 过长。
-      issue_title: (mirrorIssue.title || '').slice(0, 80),
-      source: 'mirror-self-heal',
-      kind: route.kind,
-      atomgit_owner: portal.atomgit.owner,
-      atomgit_repo: portal.atomgit.repo,
-      atomgit_issue: atomgitRef.number,
-      reason: 'no stage label observed, redispatching',
-    },
-  });
+  const payload = {
+    issue_number: mirrorIssue.number,
+    // issue_title 仅用于 workflow run-name 展示;truncate 80 字符避免过长。
+    issue_title: (mirrorIssue.title || '').slice(0, 80),
+    source: 'mirror-self-heal',
+    kind: route.kind,
+    atomgit_owner: portal.atomgit.owner,
+    atomgit_repo: portal.atomgit.repo,
+    reason: 'no stage label observed, redispatching',
+  };
+  if (sourceTarget === 'pr') payload.atomgit_pr = atomgitRef.number;
+  else payload.atomgit_issue = atomgitRef.number;
+  await dispatchEvent({ owner, repo, event_type: route.eventType, client_payload: payload });
   console.log(
-    `[mirror][${portal.alias}] ↻ redispatch(${route.eventType}) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}#${atomgitRef.number})`
+    `[mirror][${portal.alias}] ↻ redispatch(${route.eventType}) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number})`
   );
 }
 
 // 一次性把本仓所有 mirror:atomgit open issue 拉出来,按 marker 分桶 → 各 portal 直接查。
 // 不为每个 portal 各扫一次本仓(label 查询 portal 无关,一次足够)。
+// 同时索引 issue marker(`owner/repo#N`)和 PR marker(`owner/repo!N`),编号空间不共享,key 前缀也不同。
 async function loadExistingMirrorsAllPortals() {
   const mirrors = await listOpenIssuesByLabel({ owner, repo, label: MIRROR_TRACK_LABEL });
   const map = new Map();
   for (const issue of mirrors) {
-    const ref = parseMirrorMarker(issue.body);
-    if (!ref) continue;
-    map.set(`${ref.owner}/${ref.repo}#${ref.number}`, issue);
+    const issueRef = parseMirrorMarker(issue.body);
+    if (issueRef) {
+      map.set(`${issueRef.owner}/${issueRef.repo}#${issueRef.number}`, issue);
+      continue;
+    }
+    const prRef = parseMirrorPrMarker(issue.body);
+    if (prRef) {
+      map.set(`${prRef.owner}/${prRef.repo}!${prRef.number}`, issue);
+    }
   }
   return map;
 }
@@ -234,6 +249,64 @@ async function collectAccepted(portal) {
         acceptedBy: lastDraft.comment.user.login,
         acceptedCmd: '/draft',
         comment: lastDraft.comment,
+      });
+    }
+  }
+  return accepted;
+}
+
+// 扫 atomgit open PR 找 /preview 评论(白名单内)。返回 candidate 列表。
+// 跟 collectAccepted(扫 issue)结构对称,但 source target 是 PR。
+async function collectAcceptedPreviews(portal) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
+  const acceptUsers = new Set(portal.accept_users || []);
+
+  if (acceptUsers.size === 0) {
+    return [];
+  }
+
+  let openPrs;
+  try {
+    openPrs = await atomgitListPullRequests({ owner: portalOwner, repo: portalRepo, state: 'open' });
+  } catch (e) {
+    console.error(`[mirror][${portal.alias}] 扫 atomgit open PR 失败,跳过 /preview 路径: ${e.message}`);
+    return [];
+  }
+
+  const accepted = [];
+  for (const pr of openPrs) {
+    let comments;
+    try {
+      comments = await atomgitListPullRequestComments({
+        owner: portalOwner,
+        repo: portalRepo,
+        pull_number: pr.number,
+      });
+    } catch (e) {
+      console.error(`[mirror][${portal.alias}] 扫 atomgit PR #${pr.number} 评论失败,跳过: ${e.message}`);
+      continue;
+    }
+
+    // /preview 只取首个命中(后续重复评不再触发新 mirror — 已有 mirror 走自愈 redispatch 路径)。
+    let hit = null;
+    for (const c of comments) {
+      const route = classifyComment(c.body);
+      if (!route || route.kind !== 'community-preview') continue;
+      if (!c.user || typeof c.user.login !== 'string') continue;
+      if (!acceptUsers.has(c.user.login.toLowerCase())) continue;
+      hit = { route, comment: c };
+      break;
+    }
+
+    if (hit) {
+      const cmd = (hit.comment.body || '').replace(/\s+/g, '');
+      accepted.push({
+        pr,
+        reason: `PR 评论 ${cmd} by @${hit.comment.user.login}`,
+        route: hit.route,
+        acceptedBy: hit.comment.user.login,
+        acceptedCmd: cmd,
       });
     }
   }
@@ -339,6 +412,60 @@ async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acce
   } catch (e) {
     console.error(`[mirror][${portal.alias}] ⚠ 回评 atomgit ${key} 失败(主链路不受影响): ${e.message}`);
   }
+  return created;
+}
+
+// community-preview 专用:建一个轻量 GH 协调 issue 承接预览状态/URL,**不**回评 atomgit PR
+// (预览 URL 是内部资源,不对外暴露;运营从 GH issue 拿 URL)。
+async function mirrorPreviewPr({ portal, atomgitPr, reason, route, acceptedBy, acceptedCmd }) {
+  const portalOwner = portal.atomgit.owner;
+  const portalRepo = portal.atomgit.repo;
+  const key = `${portalOwner}/${portalRepo}!${atomgitPr.number}`;
+  const title = `[preview][${portalRepo}] PR #${atomgitPr.number}: ${atomgitPr.title || ''}`.slice(0, 200);
+
+  const atomgitPrUrl = `https://atomgit.com/${portalOwner}/${portalRepo}/pull/${atomgitPr.number}`;
+  const marker = mirrorPrMarker({ owner: portalOwner, repo: portalRepo, number: atomgitPr.number });
+  const body = [
+    marker,
+    '',
+    `**预览 PR**: [${portalOwner}/${portalRepo}#${atomgitPr.number}](${atomgitPrUrl})`,
+    `**接纳**: 评论 \`${acceptedCmd}\` by \`${acceptedBy}\``,
+    '',
+    '> 本 issue 仅承载预览部署状态与访问 URL,不对应任何上游 issue。',
+    '> 预览 URL 会在部署完成后由 `community-preview.yml` 评论到此。',
+  ].join('\n');
+
+  if (DRY_RUN) {
+    console.log(`[mirror][${portal.alias}][DRY] would create GH preview-mirror for ${key}`);
+    return null;
+  }
+
+  const communityLabel = `community:${portal.alias}`;
+  const created = await createIssue({
+    owner,
+    repo,
+    title,
+    body,
+    labels: [MIRROR_TRACK_LABEL, route.label, communityLabel],
+  });
+  console.log(`[mirror][${portal.alias}] ✓ 创建 GH preview-mirror #${created.number} ← atomgit ${key}`);
+
+  await dispatchEvent({
+    owner,
+    repo,
+    event_type: route.eventType,
+    client_payload: {
+      issue_number: created.number,
+      issue_title: (created.title || '').slice(0, 80),
+      source: 'mirror',
+      kind: route.kind,
+      atomgit_owner: portalOwner,
+      atomgit_repo: portalRepo,
+      atomgit_pr: atomgitPr.number,
+      reason,
+    },
+  });
+  console.log(`[mirror][${portal.alias}] ✓ dispatch(${route.eventType}) → GH #${created.number}`);
   return created;
 }
 
@@ -458,7 +585,71 @@ async function processPortal({ portal, existingAll }) {
     }
   }
 
+  // community-preview 路径(扫 atomgit open PR 的 /preview 评论)。
+  let previewCandidates;
+  try {
+    previewCandidates = await collectAcceptedPreviews(portal);
+  } catch (e) {
+    console.error(`[mirror][${portal.alias}] ✗ collectAcceptedPreviews 失败: ${e.message}`);
+    previewCandidates = [];
+  }
+
+  const previewTodo = [];
+  const previewToRedispatch = [];
+  for (const cand of previewCandidates) {
+    const key = `${portal.atomgit.owner}/${portal.atomgit.repo}!${cand.pr.number}`;
+    const existed = existingAll.get(key);
+    if (!existed) {
+      previewTodo.push(cand);
+      continue;
+    }
+    const verdict = needsRedispatch(existed);
+    if (verdict.redispatch) {
+      console.log(
+        `[mirror][${portal.alias}] · ${key} 已有 GH preview-mirror #${existed.number},但 ${verdict.reason} → 自愈重派`
+      );
+      previewToRedispatch.push({
+        mirrorIssue: existed,
+        atomgitRef: { owner: portal.atomgit.owner, repo: portal.atomgit.repo, number: cand.pr.number },
+      });
+    } else {
+      console.log(
+        `[mirror][${portal.alias}] · ${key} 已有 GH preview-mirror #${existed.number},${verdict.reason},跳过`
+      );
+    }
+  }
+
+  let previewOk = 0;
+  let previewFail = 0;
+  for (const { pr, reason, route, acceptedBy, acceptedCmd } of previewTodo) {
+    try {
+      await mirrorPreviewPr({ portal, atomgitPr: pr, reason, route, acceptedBy, acceptedCmd });
+      previewOk++;
+    } catch (e) {
+      console.error(`[mirror][${portal.alias}] ✗ atomgit PR !${pr.number} preview-mirror 失败: ${e.message}`);
+      previewFail++;
+    }
+  }
+
+  let previewHealOk = 0;
+  let previewHealFail = 0;
+  for (const { mirrorIssue, atomgitRef } of previewToRedispatch) {
+    try {
+      await redispatchExisting({ portal, mirrorIssue, atomgitRef });
+      previewHealOk++;
+    } catch (e) {
+      console.error(
+        `[mirror][${portal.alias}] ✗ preview 自愈重派 GH #${mirrorIssue.number} 失败: ${e.message}`
+      );
+      previewHealFail++;
+    }
+  }
+
   const skipped = candidates.length - todo.length - toRedispatch.length - drafts.length;
+  console.log(
+    `[mirror][${portal.alias}] preview todo: ${previewTodo.length} (ok=${previewOk}, fail=${previewFail});` +
+      ` heal: ${previewToRedispatch.length} (ok=${previewHealOk}, fail=${previewHealFail})`
+  );
   return {
     portal: portal.alias,
     todo: todo.length,
@@ -471,6 +662,12 @@ async function processPortal({ portal, existingAll }) {
     draftOk,
     draftFail,
     skipped,
+    previewTodo: previewTodo.length,
+    previewOk,
+    previewFail,
+    previewHeal: previewToRedispatch.length,
+    previewHealOk,
+    previewHealFail,
   };
 }
 

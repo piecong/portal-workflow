@@ -15,9 +15,10 @@ import {
   addIssueComment as atomgitAddComment,
   addIssueCommentAsAdmin as atomgitAddCommentAsAdmin,
 } from './lib/atomgit-api.js';
-import { parseMirrorMarker } from 'portal-registry';
+import { parseMirrorMarker, parseMirrorPrMarker } from 'portal-registry';
 
 const POLL_LABEL = process.env.POLL_LABEL || 'stage:pr-created';
+const PREVIEW_LABEL = process.env.PREVIEW_POLL_LABEL || 'stage:preview-deployed';
 const ghRepo = process.env.GITHUB_REPOSITORY;
 if (!ghRepo) throw new Error('GITHUB_REPOSITORY env required');
 const [owner, repo] = ghRepo.split('/');
@@ -188,6 +189,96 @@ async function processIssue(issue) {
   }
 }
 
+// community-preview 走独立的处理路径:协调 issue body 嵌 `<!-- mirror-of-pr: ... -->` marker,
+// 直接解出 atomgit PR 信息查状态;不像 self-service 还得扫评论里的 PR URL。
+// PR merged / closed → dispatch preview-cleanup(复用 preview-deploy.yml 的 cleanup 类型)+ 关 GH 协调 issue。
+// 不评论 /close 到 atomgit:这里源是 PR(不是 issue),且 community-preview 不暴露任何信息到 atomgit。
+async function processPreviewMirror(issue) {
+  const num = issue.number;
+  console.log(`[poll-preview] processing issue #${num}: ${issue.title}`);
+  const ref = parseMirrorPrMarker(issue.body || '');
+  if (!ref) {
+    console.log(`  no PR mirror marker in body, skip`);
+    return;
+  }
+  const atomgitPrUrl = `https://atomgit.com/${ref.owner}/${ref.repo}/pull/${ref.number}`;
+  console.log(`  ← atomgit PR ${ref.owner}/${ref.repo}!${ref.number}`);
+
+  let prInfo;
+  try {
+    prInfo = await getPullRequest({ owner: ref.owner, repo: ref.repo, number: ref.number });
+  } catch (e) {
+    console.log(`  getPullRequest 失败: ${e.message}`);
+    return;
+  }
+  const state = prInfo.state;
+  const merged = prInfo.merged === true || Boolean(prInfo.merged_at);
+  const finalState = merged ? 'merged' : state;
+  console.log(`  PR state=${state} merged=${merged} → finalState=${finalState}`);
+
+  if (finalState === 'open') return;
+
+  if (await hasAlreadyCommentedForState(num, finalState)) {
+    console.log(`  已为 state=${finalState} 评过论 (幂等跳过)`);
+    return;
+  }
+
+  // 派发 preview-cleanup 清 k8s 资源(复用 preview-deploy.yml 的 cleanup handler)。
+  let cleanupDispatched = false;
+  try {
+    await dispatchEvent({
+      owner,
+      repo,
+      event_type: 'preview-cleanup',
+      client_payload: {
+        pr_number: ref.number,
+        issue_number: num,
+        portal_owner: ref.owner,
+        portal_repo: ref.repo,
+        source: 'poll-pr-status-preview',
+        reason: `pr ${finalState}`,
+      },
+    });
+    cleanupDispatched = true;
+    console.log(`  ✓ dispatch(preview-cleanup) pr=${ref.number} issue=${num} portal=${ref.owner}/${ref.repo}`);
+  } catch (e) {
+    console.log(`  (dispatch preview-cleanup 失败,issue 仍按计划关闭: ${e.message})`);
+  }
+
+  const cleanupUrl =
+    `${process.env.GITHUB_SERVER_URL || 'https://github.com'}` +
+    `/${owner}/${repo}/actions/workflows/preview-deploy.yml`;
+  const cleanupSection = cleanupDispatched
+    ? `### 🧹 预览资源清理\n已自动派发 preview-cleanup workflow。`
+    : `### 🧹 预览资源清理(自动派发失败,需手动)\n请到 ${cleanupUrl} 跑 workflow_dispatch:\n` +
+      `- action: \`cleanup\`\n- pr: \`${ref.number}\`\n- issue: \`${num}\`\n` +
+      `- portal_owner: \`${ref.owner}\`\n- portal_repo: \`${ref.repo}\``;
+
+  const stateHead = finalState === 'merged' ? '✅ PR 已合并' : '⚠️ PR 已关闭(未合并)';
+  await addIssueComment({
+    owner,
+    repo,
+    issue_number: num,
+    body:
+      `${POLL_MARKER}\n## ${stateHead}\n\n` +
+      `- AtomGit PR: ${atomgitPrUrl}\n\n` +
+      `${cleanupSection}\n\n*state=${finalState}*`,
+  });
+
+  // community-preview 协调 issue 本身只是预览状态容器,PR 终态就关掉,不保留 — 不像 self-service
+  // 拒绝路径需要保留协调 issue 让 mirror cron existingAll 反查防重派(参见 processIssue 注释)。
+  // PR mirror 的去重 key 是 `owner/repo!N`,closed mirror 漏掉的代价是 atomgit PR 重新评 /preview
+  // 时会建一份新 mirror — 但 /preview 是显式人工命令,这种情况是用户主动重启,不算 bug。
+  const targetStage = finalState === 'merged' ? 'stage:preview-merged' : 'stage:preview-closed';
+  await setStageLabel({ owner, repo, issue_number: num, newStage: targetStage, oldStage: PREVIEW_LABEL });
+  await closeIssue({
+    owner,
+    repo,
+    issue_number: num,
+    comment: `🔒 PR ${finalState},预览资源已清理,关闭本协调 issue。`,
+  });
+}
+
 const openIssues = await listOpenIssuesByLabel({ owner, repo, label: POLL_LABEL });
 console.log(`[poll] ${openIssues.length} open issue(s) with label ${POLL_LABEL}`);
 for (const issue of openIssues) {
@@ -197,4 +288,15 @@ for (const issue of openIssues) {
     console.log(`[poll] issue #${issue.number} 处理失败: ${e.message}`);
   }
 }
+
+const previewIssues = await listOpenIssuesByLabel({ owner, repo, label: PREVIEW_LABEL });
+console.log(`[poll-preview] ${previewIssues.length} open issue(s) with label ${PREVIEW_LABEL}`);
+for (const issue of previewIssues) {
+  try {
+    await processPreviewMirror(issue);
+  } catch (e) {
+    console.log(`[poll-preview] issue #${issue.number} 处理失败: ${e.message}`);
+  }
+}
+
 console.log('[poll] done');
