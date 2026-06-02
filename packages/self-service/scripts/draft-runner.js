@@ -45,14 +45,15 @@ function filterNonDraftComments(comments) {
 }
 
 async function main() {
-  // /draft 是辅助工具,ADR-0020 的单 token 主链路模型不动 —— 但本进程内的所有 atomgit
-  // API 调用(全部经 atomgit-api.js 读 ATOMGIT_TOKEN env)优先走 ROBOT_TOKEN,让评论
-  // 署名跟 commit author(w-robot)对齐。缺失时降级回管理员 token,不致命(详见 ADR-0029)。
+  // 不再做 process.env.ATOMGIT_TOKEN = ROBOT_TOKEN 整体 swap:
+  //   - read(listIssueComments / getIssue)需要 admin 权限 — 新加的 portal w-robot 可能
+  //     还没被授权 read,被 swap 后会 401/403 失败
+  //   - write(草案回评、响应 marker 回评)— addIssueComment 内部走 commentClient(),
+  //     已自动用 ROBOT_TOKEN 署名 w-robot
   if (process.env.ATOMGIT_ROBOT_TOKEN) {
-    process.env.ATOMGIT_TOKEN = process.env.ATOMGIT_ROBOT_TOKEN;
-    log('using ATOMGIT_ROBOT_TOKEN (w-robot) for atomgit API calls');
+    log('ATOMGIT_ROBOT_TOKEN set: 草案评论将署名 w-robot;read API 仍走 ATOMGIT_TOKEN (admin)');
   } else {
-    log('⚠ ATOMGIT_ROBOT_TOKEN not set, falling back to ATOMGIT_TOKEN (admin) — 评论署名将是管理员账号');
+    log('⚠ ATOMGIT_ROBOT_TOKEN not set, 草案评论署名将降级为 admin');
   }
 
   const atomgitOwner = process.env.ATOMGIT_OWNER;
