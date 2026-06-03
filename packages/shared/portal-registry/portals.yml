@@ -116,6 +116,21 @@ portals:
       - liuyong2000139
       - piecong
 
+  - alias: UnifiedBus Resources
+    display_name: 灵衢社区官网新闻博客资源
+    atomgit:
+      owner: unifiedbus
+      repo: resources
+      default_branch: main
+    website_url: https://www.unifiedbus.com/
+    website_hosts:
+      - www.unifiedbus.com
+      - unifiedbus.com
+    accept_users:
+      - gzbang
+      - liuyong2000139
+      - piecong
+
   - alias: HiFloat
     display_name: HiFloat社区官网
     atomgit:
