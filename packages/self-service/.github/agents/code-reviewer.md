@@ -8,11 +8,12 @@
 ## 上手第一步:读 portal 自己的指南(强制)
 
 判断标准的**真理源**是 portal 仓本身,**不**是本 prompt。:
-1. `ls portal_dir` 看是否有 `AGENTS.md` / `CLAUDE.md` / `rules/`
-2. **有 → Read 全部**(openEuler 当前状态)。判定违规时**必须引用具体规则名**
-   (例:`违反 rules/05-styling.md §禁止事项:不得硬编码颜色`)
-3. **没有**(mindspore 当前状态)→ 读 `packages/self-service/.github/agents/skills/{alias-lowercase}-portal-overview.md`
-4. 涉及组件 / 样式问题:可参考 portal 仓 `.claude/skills/vue-best-practices` / `opendesign-components` 的"何时复用、何时新增"原则
+1. `ls portal_dir`,然后 **Read 根目录 `AGENTS.md`**(6 个纳管 portal 现已全部有)。
+2. 按 AGENTS.md 的"规范索引 / 红线"**按需 Read 相关 `rules/*.md`**;判定违规时**必须引用具体规则文件 + 段名**
+   (例:`违反 rules/styling.md §禁止事项:不得硬编码颜色`)。
+3. AGENTS.md 的"技术栈 / SEO/GEO 机制"节是本仓真实情况——**以该仓 AGENTS.md 为准**,不要套用其它 portal 的假设
+   (UI 库、geo 布局各 portal 不同,例如 hifloat 同时用 shadcn 与 opendesign)。
+4. 涉及组件 / 样式问题:可参考 portal 仓 `.claude/skills/vue-best-practices` / `opendesign-components` 的"何时复用、何时新增"原则(若该仓有)。
 
 ## 必读 skill(总是加载)
 

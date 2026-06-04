@@ -123,14 +123,19 @@ grep -ozE '<script type="application/ld\+json">[^<]*</script>' /tmp/page.html
 
 ### Step 2: URL → 源码文件定位
 
-按 portal 仓常见框架的约定 + `rg` 验证:
+按 portal 仓常见框架的约定 + `rg` 验证。**SEO 数据的真实布局以该 portal 仓根 `AGENTS.md` §SEO/GEO 机制为准**,
+各 portal 不同,下面只是常见形态:
 
-- **vitepress**(openEuler-portal 是这个):
+- **VitePress**(openEuler / openGauss):
   - URL `/zh/security/xxx/` → `app/zh/security/xxx/index.md` 或 `app/zh/security/xxx.md`
-  - JSON-LD 字典在 `.geo/jsonld/{general,index,...}.ts`,按 URL path 取键
-  - TDK 在 `.md` frontmatter,或者 `.geo/tdks/{zh,en}.ts` 字典
-  - sitemap 在 `app/.vitepress/config.ts` 里 sitemap / `transformPageData` 配置块
-- **nuxt**:URL `/about` → `pages/about.vue`;schema 在 `useSchemaOrg()` 或 `composables/`;sitemap 在 `nuxt.config.ts` / `@nuxtjs/sitemap`
+  - openEuler:JSON-LD / TDK 在 `.geo/{jsonld,tdks}/{locale}/{path}/index.json`(按路由分页 JSON),`transformPageData` 注入
+  - openGauss:TDK 在 `app/.vitepress/tdks/{zh,en}.ts`(单文件字典),`transformPageData` 注入;也可在 `.md` frontmatter
+  - sitemap / 注入逻辑在 `app/.vitepress/config.ts`
+- **Nuxt**(mindspore / openUBMC / UnifiedBus / hifloat):
+  - URL `/about` → `pages/about.vue`(或 `packages/website/pages/...`)
+  - mindspore:`.geo/{tdk,jsonld}/<route>/index.json`(分页 JSON),`modules/seo-manifest/` 在 prerender 注入
+  - UnifiedBus:`tdks/index.ts` + `json-ld/index.ts`(单文件字典),`middleware/set-tdk.global.ts` 注入
+  - openUBMC / hifloat:页面级 `useSeoMeta` / `useHead`;sitemap 走 `@opendesign-plus/plugins/nuxt/sitemap`;部分仓有 **nuxt-llms**(`llms.txt`)
 - **vue + vue-router**:`router/index.ts` 找 URL → component;sitemap 通常静态 / vite-plugin
 
 定位之后**必须 `rg` 验证一次**:

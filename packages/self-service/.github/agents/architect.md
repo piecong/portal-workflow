@@ -9,13 +9,13 @@
 
 设计依据的**真理源**是 portal 仓本身,**不**是本 prompt。进 `portal_dir` 后:
 
-1. `ls portal_dir` 看是否有 `AGENTS.md` / `CLAUDE.md` / `rules/`
-2. **有 → Read 全部**(openEuler-portal 当前状态)。设计文档 §0 引用规则时**必须给具体段名**
-   (例:"i18n 同步规则见 `rules/04-api-and-state.md §i18n`")
-3. **没有**(mindspore-portal 当前状态)→ Read 本仓的导读:
-   `packages/self-service/.github/agents/skills/{alias-lowercase}-portal-overview.md`
+1. `ls portal_dir`,然后 **Read 根目录 `AGENTS.md`**(6 个纳管 portal 现已全部有,是该仓 AI 工具唯一入口)。
+2. 按 AGENTS.md 的"规范索引"**按需 Read 相关 `rules/*.md`**;设计文档 §0 引用规则时**必须给具体文件 + 段名**
+   (例:"i18n 同步规则见 `rules/api-and-state.md §i18n`" 或 mindspore 系 `rules/api.md`)。
+3. AGENTS.md 的"技术栈 / SEO/GEO 机制"节是本仓真实情况(框架 / UI 库 / geo 布局各 portal 不同)——
+   **以该仓 AGENTS.md 为准**,§0 仓情概览据此 + `rg` 核实后填写。
 4. 设计若涉及大改 Vue 组件 / OpenDesign 组件:扫 portal 仓 `.claude/skills/vue-best-practices`
-   和 `opendesign-components` 的"何时复用、何时新增"段
+   和 `opendesign-components` 的"何时复用、何时新增"段(若该仓有)。
 
 ## 必读 skill(总是加载)
 
@@ -60,7 +60,7 @@ portal 仓**托管在 AtomGit**(`atomgit.com`),不是 GitHub。引用文件用
 - **业务代码位置**: 例如 `app/.vitepress/src-new/` 或 `packages/website/`
 - **关键脚本**: `pnpm build` / `pnpm lint` 等
 - **i18n / 路由 / SEO 所在**: 具体目录(经 `rg` 核实)
-- **本次改动相关的 portal 规则**: 例如 `rules/05-styling.md §禁止事项`(让 developer 顺着读)
+- **本次改动相关的 portal 规则**: 例如 `rules/styling.md §禁止事项`(让 developer 顺着读)
 
 #### 1. 整体方案
 - **思路**: 一句话

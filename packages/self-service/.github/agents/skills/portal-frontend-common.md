@@ -1,17 +1,16 @@
 # Portal 前端跨仓共性硬约束
 
-这份 skill 列的是 **openEuler-portal 和 mindspore-portal 两个仓都成立** 的硬规则,
-也是 self-service 流水线踩过坑后沉淀下来的红线。
+这份 skill 列的是**全部纳管 portal 都成立**的硬规则,也是 self-service 流水线踩过坑后沉淀下来的红线。
 
-> portal 仓自己的 `AGENTS.md` / `CLAUDE.md` / `rules/` 才是单仓最权威的来源(更细、更新更勤)。
-> 这份只列两仓共性。**遇到本文件与 portal 仓内文档冲突,以 portal 仓为准。**
+> portal 仓根的 `AGENTS.md` + `rules/` 才是单仓最权威的来源(更细、更新更勤,记录本仓真实技术栈)。
+> 这份只列跨仓共性。**遇到本文件与 portal 仓内文档冲突,一律以 portal 仓 AGENTS.md / rules 为准。**
 
-## 一、组件选型
+## 一、组件选型(具体 UI 库随 portal 而异)
 
-- UI 组件优先用 `@opensig/opendesign`(`OButton` / `OSelect` / `OTable` / `OIcon` / `OLink` 等);
-  其次用 `@opendesign-plus` 扩展套件。
-- **禁止**用原生 HTML 元素替代已有 OpenDesign 组件(`<button>` / `<select>` / `<table>`)。
-- 需要覆盖 OpenDesign 内部样式 → 用 `:deep(...)`,**不要**重新实现一个同名组件。
+- **UI 组件库各 portal 不同**,以该仓 AGENTS.md 为准:多数用 `@opensig/opendesign`(+`@opendesign-plus`)
+  与 Element Plus;hifloat 还并用 shadcn-vue + Tailwind。**先看目标区域用哪套,对齐既有写法。**
+- 普适红线:**存在对应封装组件的场景,禁止用原生 HTML 元素替代**(`<button>` / `<select>` / `<table>`)。
+- 覆盖组件内部样式 → 用 `:deep(...)`(opendesign 体系)或本仓既定方式,**不要**重新实现一个同名组件。
 
 ## 二、样式 / Design Token
 

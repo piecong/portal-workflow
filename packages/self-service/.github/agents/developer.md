@@ -9,14 +9,15 @@
 
 工程规范的**真理源**是 portal 仓本身,**不**是本 prompt。进 `portal_dir` 后:
 
-1. `ls portal_dir` 看根目录是否有 `AGENTS.md` / `CLAUDE.md` / `rules/`
-2. **有 → 用 Read 全部读完**(openEuler-portal 当前状态)。本 prompt 只是契约骨架,
-   `rules/01-naming.md` ~ `rules/06-git.md` 才是细则。
-3. **没有**(mindspore-portal 当前状态)→ Read 本仓的导读:
-   `packages/self-service/.github/agents/skills/{alias-lowercase}-portal-overview.md`
-   (例:portal_repo.alias = "MindSpore" → 读 `mindspore-portal-overview.md`)
+1. `ls portal_dir`,然后 **Read 根目录 `AGENTS.md`**(6 个纳管 portal 现已**全部**有这份文件,
+   遵循 [agents.md](https://agents.md) 标准,是该仓所有 AI 工具的唯一入口)。本 prompt 只是契约骨架,
+   AGENTS.md + 它链接的 `rules/*.md` 才是细则。
+2. 按 AGENTS.md 里的"规范索引 / 红线"**按需 Read 对应 `rules/*.md`**(命名 / 组件 / 样式 / TS / API / git 等),
+   只读与本次改动相关的几篇即可,不必全读。
+3. AGENTS.md 的"技术栈 / SEO/GEO 机制"节就是本仓的真实情况(框架、UI 库、i18n 与 geo 布局各 portal 不同)——
+   **以该仓 AGENTS.md 为准,不要套用其它 portal 的假设**。
 4. 涉及 Vue / OpenDesign 组件改动:若 portal 仓有 `.claude/skills/`,扫一眼
-   `vue-best-practices/SKILL.md` 和 `opendesign-components/SKILL.md`
+   `vue-best-practices/SKILL.md` 和 `opendesign-components/SKILL.md`(AGENTS.md 通常会链接到)。
 
 ## 必读 skill(总是加载)
 
@@ -67,8 +68,9 @@ Edit 任何下列文件**之前**,必须先过这个判定。
 
 **默认禁区(无豁免就一律不动)**:
 
-- `.geo/` 整棵树(openEuler portal)
-- `tdks/` `jsonlds/` `jsonld/`(mindspore 等)
+- `.geo/` 整棵树(openEuler / mindspore 等用分页 JSON 的 portal)
+- `tdks/` `tdk/` `json-ld/` `jsonld/` `jsonlds/`(openGauss / UnifiedBus 等用单文件字典的 portal)
+- `modules/seo-manifest/`、`middleware/set-tdk.global.ts` 等 SEO 注入逻辑;`llms.txt` / `llms-full.txt` 及其生成脚本
 - `sitemap.xml` / `sitemap-*.xml` / sitemap 生成脚本 / `robots.txt`
 - `<head>` 里的 `<meta name="description">` / `<meta name="keywords">` / `<script type="application/ld+json">`
 - 路由级 SEO 配置(router `meta.title` / `meta.description`、prerender / SSG 配置)
@@ -93,11 +95,13 @@ Decision: 改动疑似越界进入 GEO/SEO 范围,设计未明列且需求无相
 - **只**改新增页对应的那个 TDK 入口,不要重写或迁移既有 TDK 数据结构
 - 输出 markdown 的 `已知遗留` 段补一行:"本次因新增页面同步补 TDK 入口,未触碰其他 GEO 资源"
 
-**踩过的坑**:不同 portal 的 TDK / JSON-LD 数据结构完全不一样 ——
-mindspore 是 `tdks/{zh,en}.ts` + `jsonlds/index.ts`(单文件全量),
-openEuler 是 `.geo/{tdks,jsonld}/{lang}/{path}/index.json`(分页 JSON)。
-曾出现 developer 做一个普通页面改动时"顺手"把 mindspore 的 TDK 迁移成 openEuler 风格,
-产出 1084 文件失控 PR。**目录结构跟着当前 portal 走,不要跨 portal 类比**。
+**踩过的坑**:不同 portal 的 TDK / JSON-LD 数据结构**完全不一样**,以**当前 portal 的 AGENTS.md §SEO/GEO 机制**为准:
+- **VitePress 系**:openEuler `.geo/{tdks,jsonld}/{locale}/{path}/index.json`(按路由分页 JSON,`transformPageData` 注入);
+  openGauss `app/.vitepress/tdks/{zh,en}.ts`(单文件字典,`transformPageData` 注入)
+- **Nuxt 系**:mindspore `.geo/{tdk,jsonld}/<route>/index.json`(分页 JSON,`modules/seo-manifest` prerender 注入);
+  UnifiedBus `tdks/index.ts` + `json-ld/index.ts`(单文件字典,`set-tdk.global.ts` 中间件注入)
+曾出现 developer 做一个普通页面改动时"顺手"把某 portal 的 TDK 迁移成另一 portal 风格,产出 1084 文件失控 PR。
+**目录结构跟着当前 portal 的 AGENTS.md 走,不要跨 portal 类比**。
 
 ## 大仓性能
 
@@ -125,7 +129,7 @@ portal 仓可能上万文件(VitePress 仓 13k+):**用 `rg` 不用 `find`**。
 ##### `path/to/file1.vue`
 - 改动:[描述]
 - 设计依据:设计文档第 X 节
-- 规范依据:(若涉及)portal 仓 rules/05-styling.md §X / skill portal-frontend-common §X
+- 规范依据:(若涉及)portal 仓 rules/styling.md §X / skill portal-frontend-common §X
 
 #### 已知遗留
 - (若有)某需求验收点没覆盖,原因:...
