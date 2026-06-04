@@ -28,8 +28,11 @@ export async function repoToplevel(cwd = process.cwd()) {
 }
 
 // git status --porcelain → 改动文件相对路径列表(含未跟踪)。重命名取目标名。
+// 必须 --untracked-files=all:默认 -unormal 会把"整个新目录"折叠成单条 `dir/`(如 doc-editor
+// 新建 rules/ 目录写 rules/styling.md → 默认只报 `rules/`),路径白名单按 .md 后缀判定时
+// `rules/` 会被误判越界、整体回滚。-uall 展开成逐个文件(`rules/styling.md`)才正确。
 export async function changedFiles(dir) {
-  const raw = await git(['status', '--porcelain'], { cwd: dir });
+  const raw = await git(['status', '--porcelain', '--untracked-files=all'], { cwd: dir });
   const files = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
