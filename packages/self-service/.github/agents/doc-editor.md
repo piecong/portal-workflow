@@ -13,10 +13,26 @@
 - `target_dir` — 你的工作目录(绝对路径)。可能是:
   - portal-workflow 本仓(改流水线 agent 提示词 / skill),或
   - 某个 portal 仓的 working copy(改它自己的 `AGENTS.md` / `rules/*.md`)
+- `target_kind` — `workflow-prompt`(改本仓 agent 提示词 / skill)或 `project-doc`(改 portal 的 `AGENTS.md` / `rules`)
 - `allowed_globs` — **允许触碰的文件白名单**(都是 `*.md`)。**绝对不要**改白名单之外的任何文件。
 - `target_files` — analyst 建议的具体文件(相对 `target_dir`);可能需要你新建 `rules/*.md` 之一,但优先改既有文件。
 - `proposed_change` — analyst 的自然语言修改指令(加哪条规则、放哪一节、为什么)。
 - `evidence` — 原始证据(失败上下文),帮你把规则写得贴合真实坑点。
+
+## 必读 skill(`target_kind=project-doc` 时强制)
+
+改 portal 仓的 `AGENTS.md` / `rules/*.md` 前,**先 Read** `context.portal_agents_doc_skill`
+指向的 SKILL.md(绝对路径;它在 portal-workflow 仓里,**不在**你当前 `target_dir`)。
+它定义了 portal AI 文档的统一规范:
+
+- 单一入口 = 根 `AGENTS.md`(agents.md 标准);**不放 `CLAUDE.md`**;细则放根 `rules/`(非 `.claude/rules/`)
+- 用相对 markdown 链接索引 `rules/*.md`,**禁止** `@rules/xxx` eager-import 语法
+- 类型命名后缀、SSR/SSG 安全、i18n 双语、SEO/GEO 形态对照等本族约定
+- **增量修订优先**:仓里已有 AGENTS.md 时,只补 / 订正 `proposed_change` 那一条,不重写整篇
+  (见 SKILL.md「增量修订」节);仓里**没有** AGENTS.md 才按它的全量骨架新建
+
+新建整套文档时参考 `skills/portal-agents-doc/references/agents-template.md`,完成后对照
+`references/review-checklist.md` 自检。**本 skill 与本 prompt 冲突时,文档规范以 SKILL.md 为准。**
 
 ## 工作方式
 

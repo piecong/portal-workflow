@@ -20,6 +20,7 @@ import {
   parseEnv,
   agentPromptFile,
   buildPortalAgentContext,
+  projectRoot,
   logStage,
 } from './lib/stage-common.js';
 import { ensureWorkDir } from './lib/work-context.js';
@@ -153,9 +154,10 @@ const branchSuffix = env.portalIssueNumber || env.issueNumber;
 if (category === 'workflow-prompt') {
   // —— 本仓 GitHub 路径 ——
   const repoRoot = await repoToplevel();
-  const allowedGlobs = ['packages/*/.github/agents/**/*.md', 'packages/*/.github/agents/skills/*.md'];
+  // **/*.md 已覆盖 skills/ 下任意深度(含 skills/<name>/SKILL.md + references/*.md)。
+  const allowedGlobs = ['packages/*/.github/agents/**/*.md'];
 
-  await runDocEditor({ targetDir: repoRoot, allowedGlobs });
+  await runDocEditor({ targetDir: repoRoot, allowedGlobs, targetKind: category });
 
   const changed = await gitChangedFiles(repoRoot);
   if (changed.length === 0) {
@@ -201,7 +203,7 @@ if (category === 'workflow-prompt') {
   });
   const allowedGlobs = ['AGENTS.md', 'rules/**/*.md'];
 
-  await runDocEditor({ targetDir: portalDir, allowedGlobs });
+  await runDocEditor({ targetDir: portalDir, allowedGlobs, targetKind: category });
 
   const changed = await gitChangedFiles(portalDir);
   if (changed.length === 0) {
@@ -259,19 +261,29 @@ logStage('retrospect', '✅ done');
 
 // ———— helpers ————
 
-async function runDocEditor({ targetDir, allowedGlobs }) {
-  logStage('retrospect', `run doc-editor → ${targetDir}(allowed: ${allowedGlobs.join(', ')})`);
+async function runDocEditor({ targetDir, allowedGlobs, targetKind }) {
+  logStage('retrospect', `run doc-editor → ${targetDir}(kind=${targetKind} allowed: ${allowedGlobs.join(', ')})`);
   await runOpencode({
     promptFile: agentPromptFile('doc-editor'),
     context: {
       target_dir: targetDir,
+      target_kind: targetKind,
       allowed_globs: allowedGlobs,
       target_files: targetFiles,
       proposed_change: proposal,
       evidence: evidenceMarkdown,
+      // project-doc 时 opencode CWD = portal working copy,读不到 portal-workflow 仓内的
+      // skill 相对路径,故传绝对路径(同 geo-fix 用 AGENT_FILE 绝对路径的做法)。
+      portal_agents_doc_skill:
+        targetKind === 'project-doc'
+          ? path.join(projectRoot(), '.github', 'agents', 'skills', 'portal-agents-doc', 'SKILL.md')
+          : '',
     },
     instruction:
       `按 doc-editor 协议,在 ${targetDir} 内**只改 allowed_globs 范围里的 .md 文档**,落地 proposed_change。` +
+      (targetKind === 'project-doc'
+        ? `改 portal 文档前先 Read context.portal_agents_doc_skill 指向的 SKILL.md(portal AI 文档统一规范)。`
+        : '') +
       `不要 git commit/push。把修订摘要写入 outputFile。`,
     workDir: targetDir,
     logDir: workDir,

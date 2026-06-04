@@ -494,7 +494,8 @@ flowchart TB
 | --- | --- |
 | [`.github/workflows/retrospect.yml`](../.github/workflows/retrospect.yml) | `/retrospect` 派生链路入口 |
 | [`agents/retrospect-analyst.md`](../packages/self-service/.github/agents/retrospect-analyst.md) | 诊断 agent(diagnose / propose 双模式) |
-| [`agents/doc-editor.md`](../packages/self-service/.github/agents/doc-editor.md) | 受限文档编辑 agent(只改 allowed_globs 内 `*.md`) |
+| [`agents/doc-editor.md`](../packages/self-service/.github/agents/doc-editor.md) | 受限文档编辑 agent(只改 allowed_globs 内 `*.md`);改 portal 文档时强制读 `skills/portal-agents-doc` |
+| [`agents/skills/portal-agents-doc/`](../packages/self-service/.github/agents/skills/portal-agents-doc/) | portal AGENTS.md / rules 文档统一规范(agents.md 标准 / 无 CLAUDE.md / SEO 形态对照 / 增量修订);`doc-editor` 走 `project-doc` 路径时的产出契约 |
 | [`scripts/diagnose-run.js`](../packages/self-service/scripts/diagnose-run.js) | 失败后自动诊断评论(best-effort) |
 | [`scripts/retrospect.js`](../packages/self-service/scripts/retrospect.js) | `/retrospect` 主逻辑 + 路径白名单 + 两条 PR 分流 |
 | [`scripts/lib/run-evidence.js`](../packages/self-service/scripts/lib/run-evidence.js) | 证据收集(`workDirOverride` 兼容 geo-work 布局) |
@@ -679,6 +680,7 @@ portal-workflow/
 │   │   └── atomgit-pr-reviews/               atomgit PR 评审抓取 + 过滤 + 格式化(stage 07 / geo 同类命令复用)
 │   ├── self-service/                         portal 主链路(6 stage + 1 follow-up + retrospect)
 │   │   ├── .github/agents/                   agent prompt(含 retrospect-analyst / doc-editor)
+│   │   │   └── skills/                       跨仓 skill:portal-frontend-common(代码红线) + portal-agents-doc(AGENTS/rules 文档规范)
 │   │   ├── scripts/
 │   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / build-smoke / stage-common / run-evidence / self-repo-git ...
 │   │   │   ├── stages/01..06-*.js            6 stage 脚本(含 review loop)

@@ -37,6 +37,10 @@
 判定要点:
 - **跨仓普遍 vs 单仓特有**是 `workflow-prompt` 与 `project-doc` 的分界线。"所有 portal 都该遵守" → workflow-prompt;
   "这个 portal 的目录/技术栈特殊" → project-doc。
+- 判 `project-doc` 时,`Target Files` / `Proposed Change` 要符合 portal AI 文档的统一规范(根 `AGENTS.md` +
+  根 `rules/<topic>.md`,**不是** `.claude/rules/`;颜色→`rules/styling.md`、命名→`rules/naming.md` 等)——
+  具体规范见 `packages/self-service/.github/agents/skills/portal-agents-doc/SKILL.md`,落地由 `doc-editor` 执行,
+  你只需把目标指到正确的文档文件 + 说清要补哪条规则。
 - 拿不准是不是一次性 → 看证据里有没有"同一类问题在多轮评审/多次 retry 反复出现"。反复出现 ⇒ **不是** one-off。
 - `project-doc` 的目标文件路径是 **portal 仓内**的相对路径(如 `AGENTS.md`、`rules/styling.md`);
   `workflow-prompt` 的目标是**本仓**相对路径(如 `packages/self-service/.github/agents/developer.md`)。
