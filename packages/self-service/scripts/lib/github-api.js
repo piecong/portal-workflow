@@ -182,3 +182,43 @@ export async function dispatchEvent({ owner, repo, event_type, client_payload })
     return true;
   }, `dispatchEvent(${owner}/${repo}: ${event_type})`);
 }
+
+// retrospect 闭环的 workflow-prompt PR 用(本仓 GitHub 侧)。head/base 都是同仓分支名。
+// 已存在同 head 的 open PR(GitHub 返回 422)→ 反查并返回既有 PR,调用方据此走 update 路径。
+export async function listPullRequests({ owner, repo, head, state = 'open', per_page = 100 }) {
+  return retry(async () => {
+    // head 过滤要求 `owner:branch` 形式;只传 branch 时 GitHub 会忽略过滤,故客户端再筛一遍。
+    const params = { state, per_page };
+    if (head) params.head = head.includes(':') ? head : `${owner}:${head}`;
+    const res = await client().get(`/repos/${owner}/${repo}/pulls`, { params });
+    reject4xx(res, 'listPullRequests');
+    const list = Array.isArray(res.data) ? res.data : [];
+    const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
+    return branch ? list.filter((pr) => pr.head && pr.head.ref === branch) : list;
+  }, `listPullRequests(${owner}/${repo} head=${head || '-'})`);
+}
+
+export async function createPullRequest({ owner, repo, title, body, head, base }) {
+  return retry(async () => {
+    const res = await client().post(`/repos/${owner}/${repo}/pulls`, { title, body, head, base });
+    // 422 = 同 head 已有 open PR(或 head 无新 commit)。前者反查返回既有 PR,后者抛错。
+    if (res.status === 422) {
+      const existing = await listPullRequests({ owner, repo, head, state: 'open' });
+      if (existing.length) return { ...existing[0], _alreadyExisted: true };
+    }
+    reject4xx(res, 'createPullRequest');
+    return res.data;
+  }, `createPullRequest(${owner}/${repo} ${head}→${base})`);
+}
+
+export async function updatePullRequest({ owner, repo, number, title, body }) {
+  const payload = {};
+  if (title !== undefined) payload.title = title;
+  if (body !== undefined) payload.body = body;
+  if (Object.keys(payload).length === 0) return null;
+  return retry(async () => {
+    const res = await client().patch(`/repos/${owner}/${repo}/pulls/${number}`, payload);
+    reject4xx(res, 'updatePullRequest');
+    return res.data;
+  }, `updatePullRequest(${owner}/${repo}#${number})`);
+}

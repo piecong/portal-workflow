@@ -1,0 +1,97 @@
+name: "[3·派生] Retrospect (回溯自优化)"
+# 前缀 [3·派生] 见 ADR-0023:派生链路,由维护者评论 /retrospect 触发,不在 6/5 stage 主链路内。
+# 作用:回溯一次失败 / 被维护者拒绝的 run,把可固化的修复**自动提一个只改文档的 PR**(人工合并)。
+#   - workflow-prompt 类 → PR 到本仓(GitHub),改 .github/agents/*.md|skills/*.md
+#   - project-doc 类     → PR 到 portal 仓(AtomGit),改 AGENTS.md|rules/*.md
+# 详见 docs/decisions.md ADR-0031 + docs/design.md「自优化回溯闭环」。
+
+run-name: "retrospect · issue #${{ github.event.issue.number }} · ${{ github.event.issue.title }}"
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+defaults:
+  run:
+    working-directory: packages/self-service
+
+env:
+  AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
+  AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+  AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
+  PORTAL_HOST: ${{ vars.PORTAL_HOST || 'atomgit.com' }}
+  PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}
+  # 置信度阈值 / 自动诊断开关等可选 var 透传(未设为空,脚本有默认值)。
+  RETROSPECT_CONFIDENCE_FLOOR: ${{ vars.RETROSPECT_CONFIDENCE_FLOOR }}
+
+jobs:
+  retrospect:
+    # 顶格 /retrospect + 非 PR。不分 kind:self-service / kind:geo —— 证据收集兼容两条链路,
+    # portal 由 mirror marker 反解,与触发它的是哪条主链路无关。
+    if: |
+      github.event_name == 'issue_comment' &&
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/retrospect')
+    runs-on: portal-ci-x86
+    timeout-minutes: 45
+    concurrency:
+      group: retrospect-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
+      GIT_AUTHOR_NAME: ${{ vars.GIT_AUTHOR_NAME || 'portal-workflow-bot' }}
+      GIT_AUTHOR_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
+      GIT_COMMITTER_NAME: ${{ vars.GIT_AUTHOR_NAME || 'portal-workflow-bot' }}
+      GIT_COMMITTER_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      # workflow-prompt 路径要 push 回本仓 → 需要可写 credentials + 完整历史建分支。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Setup (pnpm install)
+        uses: ./.github/actions/setup
+
+      - name: Resolve portal from mirror marker
+        id: resolve
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/resolve-portal.js --issue=$ISSUE_NUMBER
+
+      - name: Ack on issue
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'🔁 **回溯(/retrospect)** 进行中…\n\n- 回溯本次 run → 诊断根因 → 可固化则自动提一个**只改文档**的 PR(人工合并)\n- 实时日志: '"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      - name: Run retrospect
+        shell: bash
+        env:
+          # geo mirror issue 的产物在 geo-work/<community>-<issue>/(布局与 self-service 不同)。
+          # 按 portal 上游 issue 号 glob 定位;命中则 retrospect.js 用 RETROSPECT_WORK_DIR 读证据,
+          # 未命中(self-service issue / 找不到)则为空,retrospect.js 回落到 work/<issue>/。
+          PORTAL_ISSUE_NUMBER: ${{ steps.resolve.outputs.portal_issue_number }}
+        run: |
+          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
+          GEO_DIR=""
+          if [ -n "${PORTAL_ISSUE_NUMBER:-}" ]; then
+            GEO_DIR=$(ls -d "$HOME"/portal-workflow-data/geo-work/*-"${PORTAL_ISSUE_NUMBER}" 2>/dev/null | head -1 || true)
+          fi
+          [ -n "$GEO_DIR" ] && echo "(检测到 geo work dir = $GEO_DIR)"
+          RETROSPECT_WORK_DIR="$GEO_DIR" node scripts/retrospect.js
+
+      - name: Comment failure
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment $ISSUE_NUMBER --repo ${{ github.repository }} --body \
+            $'❌ **回溯(/retrospect)失败** — 详见实时日志: '"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"$'\n\n可稍后再评论 `/retrospect` 重试。'

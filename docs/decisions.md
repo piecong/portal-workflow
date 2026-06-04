@@ -1531,3 +1531,59 @@
   - depth 自动加深(`--deepen`):stage 07 用的 shallow cache 已统一 depth=50,不解决
     "feature 分支与 master fork point 离得超远"的极端场景(那种 issue 应该单独
     `/retry-pr` 重新 build),本 ADR 不引入
+
+## ADR-0031: 失败 / 被拒后的自优化回溯闭环(`/retrospect`),只动文档 + 自动提 PR + 人工合并
+
+- 日期: 2026-06-04
+- 状态: 已采纳
+- 关联:
+  - `.github/workflows/retrospect.yml`(新增派生链路,`/retrospect` 触发)
+  - `packages/self-service/.github/agents/retrospect-analyst.md`(诊断 agent)
+  - `packages/self-service/.github/agents/doc-editor.md`(受限文档编辑 agent)
+  - `packages/self-service/scripts/retrospect.js`(主逻辑) + `scripts/diagnose-run.js`(自动诊断)
+  - `packages/self-service/scripts/lib/run-evidence.js`(证据收集) + `lib/self-repo-git.js`(本仓 git)
+  - `packages/self-service/scripts/lib/github-api.js`(新增 `createPullRequest` / `updatePullRequest` / `listPullRequests`)
+  - `packages/self-service/scripts/lib/agent-output-parser.js`(新增 `parseRetrospect`)
+  - 失败路径 hook:`self-service.yml` / `geo-fix.yml` 的 `Comment failure summary` 后
+  - 延续 ADR-0018(规则真理源在上游 portal 文档,不在流水线里硬编码)
+- 上下文: 流水线有两个反馈信号,但都不让系统变聪明 ——
+  (1) **agent 改不成功**:失败 → `failed` label + 失败评论;恢复靠人工 `/retry-<stage>` 用**同样的
+  prompt** 重跑,无记忆。
+  (2) **维护者觉得改的有问题**:`/incorporate-review`(stage 07)把评审喂给 developer 做**窄改**,
+  只修这一个 PR,流水线本身不进步。
+  ADR-0018 早已确立"怎么改某 portal 的真理源是它自己的 `AGENTS.md` / `rules/*.md`(+ 跨仓 skill),
+  agent 反复踩坑时正确修复是把规则写进上游文档"。缺的是一个把"这次为什么失败 / 被拒"自动沉淀回
+  文档的闭环。
+- 选项:
+  - A. 全自动:失败即自动诊断 + 自动改文档 + 自动合并
+    - 缺点:每次失败都烧 LLM、对一次性抖动也提 PR、绕过 review 风险高
+  - B. 纯手动:只加 `/retrospect` 命令
+    - 缺点:维护者得记得用;失败现场没有引导
+  - C. **手动命令 + 自动诊断建议**:失败/incorporate-review 后自动追加一条**只诊断不改**的根因评论
+    (引导是否 `/retry` vs `/retrospect`);`/retrospect` 才真正回溯并**自动提 PR**(人工合并)
+  - 落地范围:只动文档(`*.md`)两类目标 —— 本仓 agent 提示词/skill(GitHub PR)、portal 的
+    `AGENTS.md`/`rules`(AtomGit PR);**不动**脚本/配置/业务代码
+- 决定: 选 C。
+  - 分类四档(`one-off` / `workflow-prompt` / `project-doc` / `needs-human`),由 `retrospect-analyst`
+    输出 `**Category**` / `**Confidence**` / `**Target Files**` marker(`parseRetrospect` 解析)
+  - 仅 `workflow-prompt` / `project-doc` 且 `confidence ≥ 0.6` 才提 PR;其余只评论诊断
+  - `doc-editor` 给定 `allowed_globs`(只 `*.md`);`retrospect.js` 在 commit 前对 `git diff --name-only`
+    做**路径白名单校验**,任一越界 → 整体回滚改动、不提 PR、评论转人工
+  - 两类 PR 都**只创建不合并**;workflow-prompt 走 `retrospect/issue-<N>` 分支强推 + GitHub PR,
+    project-doc 走 `docs/agents-from-issue-<N>` 分支 + AtomGit PR(复用 portal-clone / atomgit-api)
+  - 这是**唯一被授权改 `AGENTS.md` / `rules/`** 的路径(developer 在正常 stage 硬禁改这些元文件,
+    见 developer.md);两者职责解耦 —— developer 改业务代码,retrospect 改规则文档,各走各的 PR
+- 后果:
+  - 独立 workflow,job-level `if` 守 `/retrospect` 且 startsWith 不与 `/accept` `/retry` 冲突,
+    不分 `kind:self-service` / `kind:geo`(证据收集兼容两条链路,portal 由 mirror marker 反解)
+  - 自动诊断 best-effort:单次 opencode、短超时、`continue-on-error`、脚本自身吞异常 exit 0,
+    绝不阻塞主失败路径;`RETROSPECT_AUTO_DISABLE` var 可整体关
+  - geo-fix 产物在 `geo-work/<community>-<issue>/`(布局与 self-service 的 `work/<issue>/` 不同),
+    `run-evidence.js` 加 `workDirOverride`,workflow 用 glob 按 atomgit issue 号定位后经
+    `RETROSPECT_WORK_DIR` 传入;找不到则按"无证据"友好退出
+  - 新增 vitest 替代品:用 Node 内置 `node --test` 覆盖 `parseRetrospect`(暂不引 vitest,见 TODO #11)
+- 不在范围:
+  - 自动改脚本 / `stages.yml` / verdict 逻辑(那属于 `needs-human`,转人工)
+  - 自动合并 PR(永远人工 review)
+  - 把 `design.md` / `decisions.md` 作为**自动优化目标**(本 ADR 自身是手写沉淀)
+  - 跨多次失败聚合分析 / 趋势统计(单 run 回溯优先,后续可加)

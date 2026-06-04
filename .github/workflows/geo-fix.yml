@@ -500,3 +500,27 @@ jobs:
           GEO_ATOMGIT_REPO: ${{ steps.target.outputs.repo }}
           GEO_ATOMGIT_ISSUE: ${{ steps.target.outputs.issue }}
         run: node scripts/comment-failure-to-upstream.js
+
+      - name: Auto retrospect diagnosis (failure)
+        # 失败后自动追加一条「根因诊断」评论(只诊断不改),跟 self-service.yml 同名 step 对称。
+        # diagnose-run.js 在 packages/self-service 下(geo 默认 working-directory 是 packages/geo-fix,
+        # 故用相对路径 ../self-service);ESM 相对 import 按文件位置解析,bare import 走
+        # self-service/node_modules,不受 cwd 影响。
+        # geo 产物在 geo-work/<community>-<issue>/(布局与 self-service 不同),用 glob 按 atomgit
+        # issue 号定位后用 RETROSPECT_WORK_DIR 显式传入;ISSUE_NUMBER=gh_mirror 是评论目标。
+        # best-effort:脚本自身吞异常 + continue-on-error;RETROSPECT_AUTO_DISABLE=1 可整体关。
+        if: failure() && steps.target.outputs.gh_mirror != '' && !vars.RETROSPECT_AUTO_DISABLE
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          ISSUE_NUMBER: ${{ steps.target.outputs.gh_mirror }}
+          PORTAL_OWNER: ${{ steps.target.outputs.owner }}
+          PORTAL_REPO_NAME: ${{ steps.target.outputs.repo }}
+          PORTAL_ISSUE_NUMBER: ${{ steps.target.outputs.issue }}
+        run: |
+          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
+          GEO_DIR=$(ls -d "$HOME"/portal-workflow-data/geo-work/*-"${{ steps.target.outputs.issue }}" 2>/dev/null | head -1 || true)
+          echo "(geo work dir = ${GEO_DIR:-未找到,将按无证据退出})"
+          RETROSPECT_WORK_DIR="$GEO_DIR" node ../self-service/scripts/diagnose-run.js

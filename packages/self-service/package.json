@@ -5,6 +5,7 @@
   "type": "module",
   "description": "openEuler-portal 需求/缺陷自动化处理工作流协调仓",
   "scripts": {
+    "test": "node --test scripts/lib/*.test.js",
     "stage:requirement": "node scripts/stages/01-analyze-requirement.js",
     "stage:design": "node scripts/stages/02-design-architecture.js",
     "stage:implement": "node scripts/stages/03-implement-feature.js",

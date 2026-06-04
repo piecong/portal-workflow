@@ -115,6 +115,27 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 `poll-pr-status.yml` 4 小时扫一次 `stage:pr-created` 的 issue,检测到 atomgit PR 合并就关 issue。
 两条链路共用同一个 cron。
 
+### 8. 失败 / 被拒后的自优化(`/retrospect`)
+
+如果 agent 改不成功(某 stage 失败),或维护者觉得改得有问题(留了评审 → `/incorporate-review`),
+流水线不只是"重试同一套 prompt",而是能**回溯本次到底哪错了**,并把可固化的修复**自动提 PR**(人工合并):
+
+1. **自动诊断(只读不改)**:每次失败 / `/incorporate-review` 后,会自动在 mirror issue 追加一条
+   **根因诊断**评论 —— 判断这是一次性抖动(建议 `/retry`)、流水线提示词缺约束、还是某个 portal 的
+   项目文档缺一条规则,并给出下一步建议。关掉:仓库 Variables 加 `RETROSPECT_AUTO_DISABLE=1`。
+2. **`/retrospect`(回溯 + 提优化 PR)**:维护者在 mirror issue 顶格评论 `/retrospect`,
+   [`retrospect.yml`](.github/workflows/retrospect.yml) 收集本次 run 的全部产物作为证据,
+   让 `retrospect-analyst` 诊断,并按分类**自动开一个只改文档的 PR**:
+   - 根因在**流水线 agent 提示词 / skill**(跨 portal 普遍)→ PR 到**本仓**(GitHub),
+     改 `packages/*/.github/agents/*.md`
+   - 根因在**某 portal 自己的项目文档**(这个 portal 特有)→ PR 到**该 portal 仓**(AtomGit),
+     改它的 `AGENTS.md` / `rules/*.md`
+   - 一次性抖动 / 超出自动化范围 / 置信度不足 → 只评论诊断,不提 PR
+
+安全边界:**只改文档(`*.md`)、只创建 PR 绝不自动合并、改动越界一律整体回滚**。合并后,后续同类
+需求的 agent 会自动遵循新规则 —— 这正是把"踩过的坑"沉淀回**项目级文档**(ADR-0018 的真理源)的闭环。
+详见 [docs/design.md#自优化回溯闭环](docs/design.md#自优化回溯闭环retrospect) + ADR-0031。
+
 ## 新增 portal
 
 1. 编辑 [`packages/shared/portal-registry/portals.yml`](packages/shared/portal-registry/portals.yml),
@@ -143,7 +164,7 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 ## 想了解更多
 
 - **技术全景 + 流程图 + agent 编排**:[docs/design.md](docs/design.md)
-- **架构决策(26 条 ADR)**:[docs/decisions.md](docs/decisions.md)
+- **架构决策(31 条 ADR)**:[docs/decisions.md](docs/decisions.md)
 - **本地调试 / 仓库结构 / 流水线细节**:见 [docs/design.md](docs/design.md)
 
 ## 反馈

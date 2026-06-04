@@ -503,3 +503,24 @@ jobs:
         continue-on-error: true
         shell: bash
         run: node scripts/comment-failure-to-upstream.js
+
+      - name: Auto retrospect diagnosis (failure)
+        # 失败后自动追加一条「根因诊断」评论(只诊断不改),帮维护者决定 /retry 还是 /retrospect。
+        # best-effort:diagnose-run.js 自身吞异常 exit 0;continue-on-error 再兜一层。
+        # 整体关闭:仓库 Variables 加 RETROSPECT_AUTO_DISABLE=1。FAILED_STAGE_LABEL 由上面
+        # "Comment failure summary" step 写入 $GITHUB_ENV。
+        if: failure() && !vars.RETROSPECT_AUTO_DISABLE
+        continue-on-error: true
+        shell: bash
+        env:
+          PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
+        run: node scripts/diagnose-run.js
+
+      - name: Auto retrospect diagnosis (after incorporate-review)
+        # 「维护者觉得改的有问题」路径:跑完 /incorporate-review(stage 7)后自动诊断一次 —
+        # 维护者评审内容已在证据 bundle(review-feedback-*.md)里,据此判断是否有可固化的文档缺口。
+        # 只在 stage 7 真跑了且成功时触发,避免对失败重复诊断(失败已被上面那步覆盖)。
+        if: success() && steps.decide.outputs.should_run_stage_7 == 'true' && !vars.RETROSPECT_AUTO_DISABLE
+        continue-on-error: true
+        shell: bash
+        run: node scripts/diagnose-run.js

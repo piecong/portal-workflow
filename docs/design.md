@@ -11,6 +11,7 @@
 - [Agent 编排流程](#agent-编排流程)
 - [self-service 链路(6 stage)](#self-service-链路6-stage)
 - [geo-fix 链路(5 stage)](#geo-fix-链路5-stage)
+- [自优化回溯闭环(retrospect)](#自优化回溯闭环retrospect)
 - [共享基础设施](#共享基础设施)
 - [仓库结构](#仓库结构)
 - [配置参考](#配置参考)
@@ -81,7 +82,8 @@ flowchart TB
 ## Agent 编排流程
 
 self-service 6 agent + geo-fix 2 agent,均由 opencode CLI 驱动,共用 state.json 持久化 +
-progress board 进度可视化。
+progress board 进度可视化。另有 2 个跨链路的 retrospect agent(`retrospect-analyst` / `doc-editor`),
+不在主链路 happy path 内,见 [自优化回溯闭环](#自优化回溯闭环retrospect)。
 
 ```mermaid
 flowchart TB
@@ -410,6 +412,98 @@ Body 必须包含 `## 涉及问题` 表格(scan 的唯一候选门槛):
 - issue 评论有成功标记 + 有 PR + PR 评论有 `/retest-geo` + PR 已更新 → 跳过
 - issue 评论有成功标记 + 有 PR + PR 评论有 `/retest-geo` + PR 未更新 → 继续处理
 
+## 自优化回溯闭环(retrospect)
+
+self-service / geo-fix 把"做需求"做完了,但两个失败信号(stage 失败、维护者评审)原本只会触发
+**用同一套 prompt 重跑**(`/retry`)或**只修这一个 PR 的窄改**(`/incorporate-review`)——流水线本身
+不进步。retrospect 闭环补上"从失败 / 被拒里学到东西并固化回文档"的能力(详见 ADR-0031)。
+
+设计前提(ADR-0018):"怎么改某个 portal"的真理源是**项目级文档** —— 每个 portal 仓的 `AGENTS.md` +
+`rules/*.md`(developer / reviewer 上手强制第一读),以及跨仓 skill `portal-frontend-common.md`。
+agent 反复踩同一类坑时,正确修复是把规则写进文档,而不是在流水线里硬编码特例。retrospect 就是把这条
+原则自动化的闭环。
+
+```mermaid
+flowchart TB
+    FAIL[/"stage 失败 / /incorporate-review 跑完"/]
+    DIAG["diagnose-run.js<br/>(自动, best-effort)"]
+    ANALYST{{"retrospect-analyst<br/>诊断: Category + Confidence"}}
+    DIAGCMT[("GH 协调 issue<br/>追加『根因诊断』评论<br/>建议 /retry · /retrospect · 人工")]
+
+    CMD[/"维护者评论 /retrospect"/]
+    RETRO["retrospect.js"]
+    EVID["run-evidence.js<br/>收集 state + 产物 + diff"]
+    PROPOSE{{"retrospect-analyst (propose)<br/>→ Target Files + Proposed Change"}}
+    GATE{"category ∈ {workflow-prompt, project-doc}<br/>且 confidence ≥ 0.6 ?"}
+    EDITOR["doc-editor<br/>只改 allowed_globs 内 *.md"]
+    WL{"路径白名单校验<br/>git diff --name-only"}
+    GHPR[("GitHub PR<br/>本仓 .github/agents/*.md")]
+    AGPR[("AtomGit PR<br/>portal AGENTS.md / rules/*.md")]
+    SKIP[("只评论诊断<br/>不提 PR / 越界整体回滚")]
+
+    FAIL --> DIAG --> ANALYST --> DIAGCMT
+    CMD --> RETRO --> EVID --> PROPOSE --> GATE
+    GATE -- 否 --> SKIP
+    GATE -- 是 --> EDITOR --> WL
+    WL -- 越界 --> SKIP
+    WL -- workflow-prompt --> GHPR
+    WL -- project-doc --> AGPR
+
+    classDef trigger fill:#fef3c7,stroke:#92400e
+    classDef agent fill:#dbeafe,stroke:#1e40af
+    classDef verdict fill:#fef3c7,stroke:#92400e
+    classDef store fill:#e9d5ff,stroke:#6b21a8
+    classDef fail fill:#fecaca,stroke:#991b1b
+    class FAIL,CMD trigger
+    class DIAG,RETRO,EVID,EDITOR agent
+    class ANALYST,PROPOSE,GATE,WL verdict
+    class DIAGCMT,GHPR,AGPR store
+    class SKIP fail
+```
+
+### 触发与分类
+
+| 入口 | 触发 | 行为 |
+| --- | --- | --- |
+| 自动诊断 | 任一 stage `failure()` / `/incorporate-review` 跑完 | `diagnose-run.js` 单次跑 `retrospect-analyst`(diagnose 模式),追加一条**只读诊断**评论。best-effort、`continue-on-error`、`RETROSPECT_AUTO_DISABLE` 可关 |
+| `/retrospect` | 维护者在 mirror issue 顶格评论 | `retrospect.yml` → `retrospect.js`:收集证据 → analyst(propose 模式)→ 按分类自动提**只改文档**的 PR |
+
+分类(`retrospect-analyst` 输出 `**Category**` marker,`parseRetrospect` 解析):
+
+| category | 含义 | 落地 |
+| --- | --- | --- |
+| `one-off` | LLM 超时 / 网络等一次性抖动 | 不提 PR,建议 `/retry` |
+| `workflow-prompt` | 流水线 agent 提示词 / skill 缺约束(跨 portal 普遍) | PR 到**本仓**(GitHub),改 `packages/*/.github/agents/*.md` |
+| `project-doc` | 某 portal 自己的 `AGENTS.md` / `rules` 缺规则(该仓特有) | PR 到**该 portal 仓**(AtomGit),改 `AGENTS.md` / `rules/*.md` |
+| `needs-human` | 真·超范围(需求过大 / 涉及禁改文件) | 不提 PR,转人工 |
+
+### 安全边界
+
+- **只动 `*.md`**:`doc-editor` 给定 `allowed_globs`;`retrospect.js` 在 commit 前对 `git diff --name-only`
+  做白名单校验(`validatePaths`),任一文件越界 → **整体回滚改动 + 不提 PR + 评论转人工**。
+- **置信门槛**:仅 `workflow-prompt` / `project-doc` 且 `confidence ≥ 0.6`(`RETROSPECT_CONFIDENCE_FLOOR`
+  可调)才提 PR。
+- **只创建不合并**:两类 PR 都人工 review;workflow-prompt 走 `retrospect/issue-<N>` 分支(GitHub PR),
+  project-doc 走 `docs/agents-from-issue-<N>` 分支(AtomGit PR,复用 `portal-clone` + `atomgit-api`)。
+- **职责解耦**:developer 在正常 stage **硬禁**改 `AGENTS.md` / `rules/`;retrospect 是**唯一被授权**改
+  这些元文件的路径,与业务代码改动各走各的 PR。
+
+### 核心文件
+
+| 文件 | 作用 |
+| --- | --- |
+| [`.github/workflows/retrospect.yml`](../.github/workflows/retrospect.yml) | `/retrospect` 派生链路入口 |
+| [`agents/retrospect-analyst.md`](../packages/self-service/.github/agents/retrospect-analyst.md) | 诊断 agent(diagnose / propose 双模式) |
+| [`agents/doc-editor.md`](../packages/self-service/.github/agents/doc-editor.md) | 受限文档编辑 agent(只改 allowed_globs 内 `*.md`) |
+| [`scripts/diagnose-run.js`](../packages/self-service/scripts/diagnose-run.js) | 失败后自动诊断评论(best-effort) |
+| [`scripts/retrospect.js`](../packages/self-service/scripts/retrospect.js) | `/retrospect` 主逻辑 + 路径白名单 + 两条 PR 分流 |
+| [`scripts/lib/run-evidence.js`](../packages/self-service/scripts/lib/run-evidence.js) | 证据收集(`workDirOverride` 兼容 geo-work 布局) |
+| [`scripts/lib/self-repo-git.js`](../packages/self-service/scripts/lib/self-repo-git.js) | 本仓 git(建分支 / commit / 强推),给 workflow-prompt PR 用 |
+
+> geo-fix 产物在 `geo-work/<community>-<issue>/`,与 self-service 的 `work/<issue>/` 布局不同;
+> 两个 workflow 用 glob 按 atomgit issue 号定位后经 `RETROSPECT_WORK_DIR` 显式传入,找不到则按
+> "无证据"友好退出。
+
 ## 共享基础设施
 
 ### portal-registry(`packages/shared/portal-registry/`)
@@ -566,7 +660,8 @@ portal-workflow/
 │   │   ├── preview-deploy.yml                k8s 预览 (repository_dispatch / workflow_dispatch)
 │   │   ├── poll-pr-status.yml                cron 4h 轮询 portal PR 合并 + cleanup
 │   │   ├── mirror-issues.yml                 cron 15min mirror + 按 /accept|/accept-geo|/draft 评论分流
-│   │   └── geo-fix.yml                       GEO 5 stage 链路 (geo-fix-requested / /accept-geo)
+│   │   ├── geo-fix.yml                       GEO 5 stage 链路 (geo-fix-requested / /accept-geo)
+│   │   └── retrospect.yml                    回溯自优化派生链路 (/retrospect 触发,只改文档提 PR)
 │   └── actions/
 │       ├── setup/                            checkout + pnpm install(workflow 复用)
 │       ├── run-agent/                        通用 opencode 调用器(scripts 在 packages/self-service/)
@@ -574,7 +669,7 @@ portal-workflow/
 │       └── atomgit-pr/                       AtomGit push + createPR 封装
 ├── docs/                                     项目级文档
 │   ├── design.md                             本文档(技术全景 + 流程图)
-│   └── decisions.md                          ADR 历史(26 条决策记录)
+│   └── decisions.md                          ADR 历史(31 条决策记录)
 ├── packages/
 │   ├── shared/                               跨包共享(workspace 内部 deps)
 │   │   ├── portal-registry/                  纳管 portal 注册表(权威唯一)
@@ -582,12 +677,14 @@ portal-workflow/
 │   │   │   ├── portals.js                    loader + mirror marker 解析(8 个 export)
 │   │   │   └── package.json                  name=portal-registry, deps=js-yaml
 │   │   └── atomgit-pr-reviews/               atomgit PR 评审抓取 + 过滤 + 格式化(stage 07 / geo 同类命令复用)
-│   ├── self-service/                         portal 主链路(6 stage + 1 follow-up)
-│   │   ├── .github/agents/                   6 个 agent prompt
+│   ├── self-service/                         portal 主链路(6 stage + 1 follow-up + retrospect)
+│   │   ├── .github/agents/                   agent prompt(含 retrospect-analyst / doc-editor)
 │   │   ├── scripts/
-│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / build-smoke / stage-common ...
+│   │   │   ├── lib/                          atomgit-api / github-api / portal-clone / opencode-run / build-smoke / stage-common / run-evidence / self-repo-git ...
 │   │   │   ├── stages/01..06-*.js            6 stage 脚本(含 review loop)
 │   │   │   ├── stages/07-incorporate-review.js  follow-up:维护者 PR 评审纳入 + force-push
+│   │   │   ├── retrospect.js                 /retrospect:回溯 + 只改文档自动提 PR
+│   │   │   ├── diagnose-run.js               失败后自动根因诊断评论(best-effort)
 │   │   │   ├── preview-deploy.js             k8s 部署 (deploy/cleanup/status)
 │   │   │   ├── poll-pr-status.js             cron: 查 portal PR + cleanup + close issue
 │   │   │   ├── resolve-portal.js             workflow step: mirror marker → portal-registry
@@ -727,6 +824,6 @@ echo '{
 
 ## 参考
 
-- [架构决策历史(26 条 ADR)](decisions.md)
+- [架构决策历史(31 条 ADR)](decisions.md)
 - [README · 使用说明](../README.md)
 - [TODO · followup 清单](../TODO.md)
