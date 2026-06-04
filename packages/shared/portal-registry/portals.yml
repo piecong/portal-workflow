@@ -144,3 +144,17 @@ portals:
       - gzbang
       - piecong
       - cctvcat
+
+  - alias: HiFloat Docs
+    display_name: HiFloat社区文档
+    atomgit:
+      owner: hifloat
+      repo: docs-website
+      default_branch: main
+    website_url: https://hifloat.gccorg.com/
+    website_hosts:
+      - hifloat.gccorg.com
+    accept_users:
+      - gzbang
+      - piecong
+      - cctvcat
