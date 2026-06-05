@@ -33,6 +33,7 @@ import {
 import { prepareWorkingCopy, commitAll, pushToRemote } from './lib/portal-clone.js';
 import {
   createPullRequest as createAtomgitPR,
+  atomgitPrWebUrl,
   PullRequestAlreadyExistsError,
 } from './lib/atomgit-api.js';
 
@@ -243,7 +244,7 @@ if (category === 'workflow-prompt') {
       repo: env.portalRepo,
       head: featureBranch,
       base: env.portalDefaultBranch,
-      title: `docs: 补充项目文档规则(回溯 #${portalIssue || env.issueNumber})`,
+      title: `docs: 补充项目文档规则${portalIssue ? `(关联 #${portalIssue})` : ''}`,
       body: buildPortalPrBody({ changed, editSummary, portalIssue }),
       issue: portalIssue && /^\d+$/.test(String(portalIssue)) ? portalIssue : undefined,
     });
@@ -310,9 +311,9 @@ function buildSelfPrBody({ changed, editSummary }) {
 }
 
 function buildPortalPrBody({ changed, editSummary, portalIssue }) {
+  const link = portalIssue ? `关联 issue #${portalIssue}` : '关联本仓自动化处理';
   return [
-    `> 🤖 由 portal-workflow 的 \`/retrospect\` 自动生成 — 回溯自动化处理${portalIssue ? ` issue #${portalIssue}` : ''}中暴露的"项目文档缺一条规则"问题,补到 \`AGENTS.md\` / \`rules/\`。`,
-    `> **需维护者 review 后合并。** 仅改文档,不动业务代码。`,
+    `> 🤖 自动生成 — ${link}中暴露的"项目文档缺一条规则"问题,补到 \`AGENTS.md\` / \`rules/\`。仅改文档,不动业务代码。`,
     '',
     '## 改动文件',
     ...changed.map((f) => `- \`${f}\``),
@@ -323,12 +324,11 @@ function buildPortalPrBody({ changed, editSummary, portalIssue }) {
 }
 
 async function commentPrCreated({ pr, changed, target, isGithub }) {
-  const url =
-    pr.html_url ||
-    pr.url ||
-    (isGithub
-      ? `https://github.com/${env.owner}/${env.repo}/pull/${pr.number}`
-      : `https://atomgit.com/${env.portalOwner}/${env.portalRepo}/pulls/${pr.number}`);
+  // AtomGit 的 html_url 偶尔是复数 /pulls/ 或 legacy /merge_requests/,统一走 atomgitPrWebUrl
+  // 归一化成单数 /pull/<N>;GitHub 的 html_url 可信,缺失才兜底拼。
+  const url = isGithub
+    ? pr.html_url || `https://github.com/${env.owner}/${env.repo}/pull/${pr.number}`
+    : atomgitPrWebUrl({ owner: env.portalOwner, repo: env.portalRepo, number: pr.number });
   const existed = pr._alreadyExisted ? '(更新了已存在的 PR)' : '';
   await addIssueComment({
     owner: env.owner,
