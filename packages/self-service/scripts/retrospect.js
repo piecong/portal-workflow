@@ -13,7 +13,11 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runOpencode } from './lib/opencode-run.js';
-import { addIssueComment, createPullRequest as createGithubPR } from './lib/github-api.js';
+import {
+  addIssueComment,
+  createPullRequest as createGithubPR,
+  updatePullRequest as updateGithubPR,
+} from './lib/github-api.js';
 import { parseRetrospect } from './lib/agent-output-parser.js';
 import { collectRunEvidence } from './lib/run-evidence.js';
 import {
@@ -33,6 +37,8 @@ import {
 import { prepareWorkingCopy, commitAll, pushToRemote } from './lib/portal-clone.js';
 import {
   createPullRequest as createAtomgitPR,
+  updatePullRequest as updateAtomgitPR,
+  listPullRequests as listAtomgitPRs,
   atomgitPrWebUrl,
   PullRequestAlreadyExistsError,
 } from './lib/atomgit-api.js';
@@ -183,14 +189,21 @@ if (category === 'workflow-prompt') {
     await commentNoChange();
     process.exit(0);
   }
+  const selfPrTitle = `docs(agents): retrospect from issue #${env.issueNumber}`;
+  const selfPrBody = buildSelfPrBody({ changed, editSummary });
   const pr = await createGithubPR({
     owner: env.owner,
     repo: env.repo,
     head: branch,
     base: process.env.SELF_REPO_DEFAULT_BRANCH || 'main',
-    title: `docs(agents): retrospect from issue #${env.issueNumber}`,
-    body: buildSelfPrBody({ changed, editSummary }),
+    title: selfPrTitle,
+    body: selfPrBody,
   });
+  if (pr._alreadyExisted) {
+    // 同 head 已有 open PR:force-push 已更新代码,title/body 需显式刷新(同 atomgit 路径)。
+    await updateGithubPR({ owner: env.owner, repo: env.repo, number: pr.number, title: selfPrTitle, body: selfPrBody });
+    logStage('retrospect', `✓ 刷新已存在的 GitHub PR #${pr.number} 的 title/body`);
+  }
   await commentPrCreated({ pr, changed, target: '本仓流水线 agent 提示词/skill', isGithub: true });
 } else {
   // —— portal AtomGit 路径 ——
@@ -237,22 +250,52 @@ if (category === 'workflow-prompt') {
     branch: featureBranch,
     force: true,
   });
-  let pr;
-  try {
-    pr = await createAtomgitPR({
+  const portalPrTitle = `docs: 补充项目文档规则${portalIssue ? `(关联 #${portalIssue})` : ''}`;
+  const portalPrBody = buildPortalPrBody({ changed, editSummary, portalIssue });
+  const portalPrIssue = portalIssue && /^\d+$/.test(String(portalIssue)) ? portalIssue : undefined;
+  const updatePortalPr = (number) =>
+    updateAtomgitPR({
       owner: env.portalOwner,
       repo: env.portalRepo,
-      head: featureBranch,
-      base: env.portalDefaultBranch,
-      title: `docs: 补充项目文档规则${portalIssue ? `(关联 #${portalIssue})` : ''}`,
-      body: buildPortalPrBody({ changed, editSummary, portalIssue }),
-      issue: portalIssue && /^\d+$/.test(String(portalIssue)) ? portalIssue : undefined,
+      number,
+      title: portalPrTitle,
+      body: portalPrBody,
+      issue: portalPrIssue,
     });
-  } catch (e) {
-    if (e instanceof PullRequestAlreadyExistsError) {
-      pr = { number: e.existingNumber, _alreadyExisted: true };
-    } else {
-      throw e;
+
+  // 多轮 /retrospect 走同一分支:PR 已存在就 update(刷新 title/body,否则停在首次快照)。
+  // 先 list 后 create,跟 06-push-pr.js 对齐 —— atomgit "已存在" 错误文案不稳定,catch 仅兜竞态。
+  let pr;
+  const existing = await listAtomgitPRs({
+    owner: env.portalOwner,
+    repo: env.portalRepo,
+    head: featureBranch,
+    state: 'open',
+  });
+  if (existing.length > 0) {
+    const num = existing[0].number;
+    await updatePortalPr(num);
+    logStage('retrospect', `✓ PR #${num} 已存在,刷新 title/body`);
+    pr = { number: num, _alreadyExisted: true };
+  } else {
+    try {
+      pr = await createAtomgitPR({
+        owner: env.portalOwner,
+        repo: env.portalRepo,
+        head: featureBranch,
+        base: env.portalDefaultBranch,
+        title: portalPrTitle,
+        body: portalPrBody,
+        issue: portalPrIssue,
+      });
+    } catch (e) {
+      if (e instanceof PullRequestAlreadyExistsError) {
+        await updatePortalPr(e.existingNumber);
+        logStage('retrospect', `✓ PR #${e.existingNumber} 已存在(list 漏/竞态),刷新 title/body`);
+        pr = { number: e.existingNumber, _alreadyExisted: true };
+      } else {
+        throw e;
+      }
     }
   }
   await commentPrCreated({ pr, changed, target: `portal 仓 \`${env.portalOwner}/${env.portalRepo}\` 的 AGENTS.md/rules`, isGithub: false });
