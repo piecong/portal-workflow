@@ -593,7 +593,13 @@ PR 创建后,push-pr stage 自动 `dispatch type=preview-deploy`,触发 `preview
 4. `community-preview.yml` 调用 `preview-deploy.js deploy`(完全复用 self-service preview infra)
 5. 部署成功后切 `stage:preview-deployed` label,**预览 URL 只评到本仓协调 issue**,
    atomgit PR 那边完全不动(预览资源不对外暴露)
-6. atomgit PR merged / closed 后 `poll-pr-status` 走独立分支:派 `preview-cleanup` + 关协调 issue
+6. **部署失败时**:打 `failed` + `stage:preview-failed` label,阻断 mirror cron
+   `needsRedispatch` 无限重派(否则每 15min cron 看到"无 stage:* + 无 failed"会不断重新 dispatch)
+7. atomgit PR merged / closed 后 `poll-pr-status` 走独立分支:派 `preview-cleanup` + 关协调 issue
+
+**重试**:在本仓 GH 协调 issue 上评论 `/retry-preview`(需有 `kind:community-preview` label),
+workflow 会移除 `failed` + `stage:preview-failed` label、从 issue body 的 `mirror-of-pr` marker
+解析 atomgit PR 编号和 portal 信息,重新跑 deploy。
 
 **跟 self-service 的关键差异**:
 
@@ -602,6 +608,8 @@ PR 创建后,push-pr stage 自动 `dispatch type=preview-deploy`,触发 `preview
 - 不回评 atomgit(URL 是内部资源,运营从 GH 协调 issue 取)
 - PR mirror marker 用 `!`(PR)而不是 `#`(issue),`portal-registry.parseMirrorPrMarker`
   / `mirrorPrMarker` 跟 issue marker 完全独立,互不串扰
+- 失败状态管理:`failed` + `stage:preview-failed` label 阻断自愈重派;
+  `/retry-preview` 清除失败 label 后重跑
 
 **clone 模型**(同 preview-deploy 节):始终从 base 仓 fetch `refs/pull/N/head`,
 fork 仓不参与 → 私有 fork 也可预览。
@@ -629,18 +637,20 @@ fork 仓不参与 → 私有 fork 也可预览。
 
 ### stage label 共享语义
 
-| label | self-service | geo-fix |
-| --- | --- | --- |
-| `stage:requirement` | ✅ | — |
-| `stage:design` | ✅ | — |
-| `stage:geo-parse` | — | ✅(geo 专属) |
-| `stage:implement` | ✅ | ✅(共享) |
-| `stage:built` | ✅ | ✅(共享) |
-| `stage:tested` | ✅ | ✅(共享) |
-| `stage:pr-created` | ✅ | ✅(共享) |
-| `stage:pushed-empty` | ✅ | ✅(共享) |
-| `stage:geo-skipped` | — | ✅(geo 专属) |
-| `failed` | ✅ 叠加 | ✅ 叠加 |
+| label | self-service | geo-fix | community-preview |
+| --- | --- | --- | --- |
+| `stage:requirement` | ✅ | — | — |
+| `stage:design` | ✅ | — | — |
+| `stage:geo-parse` | — | ✅(geo 专属) | — |
+| `stage:implement` | ✅ | ✅(共享) | — |
+| `stage:built` | ✅ | ✅(共享) | — |
+| `stage:tested` | ✅ | ✅(共享) | — |
+| `stage:pr-created` | ✅ | ✅(共享) | — |
+| `stage:pushed-empty` | ✅ | ✅(共享) | — |
+| `stage:geo-skipped` | — | ✅(geo 专属) | — |
+| `stage:preview-deployed` | — | — | ✅(preview 专属) |
+| `stage:preview-failed` | — | — | ✅(preview 专属,失败时叠加) |
+| `failed` | ✅ 叠加 | ✅ 叠加 | ✅ 叠加 |
 
 - 共享阶段直接共用,只有 geo 独有阶段加 `geo-` 前缀
 - 失败 label 是 `failed`,**叠加**而非替换原 `stage:*`,保留失败位置信息便于精准 retry

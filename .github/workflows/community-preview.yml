@@ -12,6 +12,8 @@ run-name: "Community preview ← atomgit !${{ github.event.client_payload.atomgi
 on:
   repository_dispatch:
     types: [preview-requested]
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       pr:
@@ -46,6 +48,14 @@ defaults:
 jobs:
   preview:
     runs-on: portal-ci-x86
+    # 三路触发:repository_dispatch(mirror) / issue_comment(/retry-preview) / workflow_dispatch(手动)
+    if: >
+      (github.event_name == 'repository_dispatch') ||
+      (github.event_name == 'issue_comment' &&
+       !github.event.issue.pull_request &&
+       contains(github.event.issue.labels.*.name, 'kind:community-preview') &&
+       (github.event.comment.body | replace(/\s+/g, '') == '/retry-preview')) ||
+      (github.event_name == 'workflow_dispatch')
     timeout-minutes: 20
     env:
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
@@ -73,12 +83,55 @@ jobs:
           if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
             PR="${{ github.event.client_payload.atomgit_pr }}"
             ISSUE="${{ github.event.client_payload.issue_number }}"
+          elif [ "${{ github.event_name }}" = "issue_comment" ]; then
+            ISSUE="${{ github.event.issue.number }}"
+            PR=""
           else
             PR="${{ github.event.inputs.pr }}"
             ISSUE="${{ github.event.inputs.issue }}"
           fi
           echo "pr=$PR" >> $GITHUB_OUTPUT
           echo "issue=$ISSUE" >> $GITHUB_OUTPUT
+
+      # /retry-preview(issue_comment)时从 GH 协调 issue body 的 mirror-of-pr marker 解析
+      # atomgit PR 编号 + portal owner/repo,补到 steps.act.outputs.pr 和 env。
+      - name: Resolve PR marker for /retry-preview
+        if: github.event_name == 'issue_comment'
+        id: resolve
+        shell: bash
+        run: |
+          node -e "
+            import { parseMirrorPrMarker, findByAtomgit } from 'portal-registry';
+            const { getIssue } = await import('./lib/github-api.js');
+            const [o, r] = process.env.GITHUB_REPOSITORY.split('/');
+            const issue = await getIssue({ owner: o, repo: r, issue_number: Number('${{ steps.act.outputs.issue }}') });
+            const ref = parseMirrorPrMarker(issue.body || '');
+            if (!ref) { console.log('No PR marker found, PR remains empty'); process.exit(0); }
+            const portal = findByAtomgit({ owner: ref.owner, repo: ref.repo });
+            const fs = await import('node:fs/promises');
+            const outf = process.env.GITHUB_OUTPUT;
+            if (outf) await fs.appendFile(outf, 'atomgit_pr=' + ref.number + '\nportal_owner=' + ref.owner + '\nportal_repo=' + ref.repo + '\n');
+            console.log('Resolved: atomgit_pr=' + ref.number + ' portal_owner=' + ref.owner + ' portal_repo=' + ref.repo + ' branch=' + (portal?.atomgit?.default_branch || ''));
+          "
+          if [ -n "${{ steps.resolve.outputs.atomgit_pr }}" ]; then
+            echo "pr=${{ steps.resolve.outputs.atomgit_pr }}" >> $GITHUB_OUTPUT
+            echo "PORTAL_OWNER=${{ steps.resolve.outputs.portal_owner }}" >> $GITHUB_ENV
+            echo "PORTAL_REPO_NAME=${{ steps.resolve.outputs.portal_repo }}" >> $GITHUB_ENV
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
+      # /retry-preview 时移除 failed + stage:preview-failed label,否则 needsRedispatch 仍会跳过
+      - name: Clear failed labels for /retry-preview
+        if: github.event_name == 'issue_comment'
+        shell: bash
+        run: |
+          gh issue edit "${{ steps.act.outputs.issue }}" \
+            --repo "${{ github.repository }}" \
+            --remove-label "failed" --remove-label "stage:preview-failed" || echo "(label remove failed, 不阻塞)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prepare kubeconfig
         shell: bash
@@ -111,6 +164,19 @@ jobs:
           gh issue edit "${{ steps.act.outputs.issue }}" \
             --repo "${{ github.repository }}" \
             --add-label "stage:preview-deployed" || echo "(label add failed, 不阻塞)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 失败时打 failed + stage:preview-failed label,阻断 mirror cron 自愈无限重派。
+      # 无这两组 label → needsRedispatch 每 15min 重派 → Actions 里刷屏同一条 "Community preview ← atomgit !N"。
+      # 有了 failed label → needsRedispatch 跳过(用户手动 /retry-preview 或维护者移除 failed label 重跑)。
+      - name: Tag failed on deploy failure
+        if: failure() && steps.act.outputs.issue != ''
+        shell: bash
+        run: |
+          gh issue edit "${{ steps.act.outputs.issue }}" \
+            --repo "${{ github.repository }}" \
+            --add-label "failed" --add-label "stage:preview-failed" || echo "(label add failed, 不阻塞)"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

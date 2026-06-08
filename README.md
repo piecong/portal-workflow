@@ -95,6 +95,7 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 - self-service: `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr`
 - geo-fix: `/retry-geo` / `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr`
+- community-preview: `/retry-preview`(在本仓 GH 协调 issue 上评论,需有 `kind:community-preview` label)
 
 state.json 持久化已有产物,retry 续跑不重头扫。
 
