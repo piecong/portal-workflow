@@ -13,7 +13,6 @@ import {
 import {
   getPullRequest,
   addIssueComment as atomgitAddComment,
-  addIssueCommentAsAdmin as atomgitAddCommentAsAdmin,
 } from './lib/atomgit-api.js';
 import { parseMirrorMarker, parseMirrorPrMarker } from 'portal-registry';
 
@@ -129,12 +128,9 @@ async function processIssue(issue) {
       issue_number: num,
       body: `${POLL_MARKER}\n## ✅ PR 已合并\n\n- AtomGit PR: ${pr.url}\n\n${cleanupSection}\n\n*state=merged*`,
     });
-    // 回评 + 评论 `/close` 让社区机器人关 atomgit 上游 issue。
-    // 关掉是为了防止下一轮 mirror cron 把它当 open 候选重新 mirror(协调 issue close 后,
-    // GH 侧 listOpenIssuesByLabel 漏掉本条 → existingAll 反查不到 → 误判"未 mirror,新建"
-    // → 又跑一遍 6 stage)。
-    // /close 用 admin token 评论 — 社区机器人通常过滤 bot 账号(w-robot 会被忽略)。
-    // 失败 swallow — GH 侧 close + 评论已走完,atomgit 侧只是补足通知 + 去重保护。
+    // 回评 atomgit 上游 issue 通知合并完成。
+    // close_related_issue: true 已在 createPullRequest 里设置,PR merge 时 atomgit 自动关关联 issue,
+    // 不再需要 /close 命令(也不依赖 admin token 对上游仓库的权限)。
     try {
       const coordIssue = await getIssue({ owner, repo, issue_number: num });
       const marker = parseMirrorMarker(coordIssue.body || '');
@@ -146,17 +142,6 @@ async function processIssue(issue) {
           body: `✅ 合并完成:${pr.url}\n\n本 issue 的自动化处理已闭环。`,
         });
         console.log(`  ✓ 回评 atomgit 原 issue ${marker.owner}/${marker.repo}#${marker.number}`);
-        try {
-          await atomgitAddCommentAsAdmin({
-            owner: marker.owner,
-            repo: marker.repo,
-            issue_number: marker.number,
-            body: '/close',
-          });
-          console.log(`  ✓ /close → atomgit 原 issue ${marker.owner}/${marker.repo}#${marker.number}`);
-        } catch (e) {
-          console.log(`  (/close atomgit 原 issue 失败,不影响 GH close: ${e.message})`);
-        }
       }
     } catch (e) {
       console.log(`  (回评 atomgit 原 issue 失败,不影响 close: ${e.message})`);

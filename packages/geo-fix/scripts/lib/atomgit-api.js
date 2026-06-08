@@ -179,7 +179,7 @@ export class PullRequestAlreadyExistsError extends Error {
   }
 }
 
-// close_related_issue: false — 关 issue 归 poll-pr-status 4h cron 独占,不让 atomgit 抢。
+// close_related_issue: true — PR merge 时 atomgit 自动关关联 issue,不需要 admin token 权限。
 // issue: 上游 issue 号会显式关联到 atomgit web 的"关联 Issue"区,比 body markdown 链接更可控。
 export async function createPullRequest({ owner, repo, title, body, head, base, issue }) {
   return retry(
@@ -189,7 +189,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
         body,
         head,
         base,
-        close_related_issue: false,
+        close_related_issue: true,
       };
       if (issue !== undefined && issue !== null) payload.issue = issue;
       const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
@@ -211,8 +211,7 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
   if (body !== undefined) payload.body = body;
   if (issue !== undefined && issue !== null) payload.issue = issue;
   if (Object.keys(payload).length === 0) return null;
-  // 防 PATCH 时 atomgit 重置回默认 true,跟 createPullRequest 对齐。
-  payload.close_related_issue = false;
+  payload.close_related_issue = true;
   return retry(
     async () => {
       const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);
