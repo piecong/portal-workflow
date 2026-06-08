@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "openEuler / MindSpore 等社区官网自助工作流 monorepo(self-service 6 stage + geo-fix 2 agent)",
+  "scripts": {
+    "check:one-shot": "node scripts/check-one-shot.js"
+  },
   "workspaces": [
     "packages/*"
   ],
