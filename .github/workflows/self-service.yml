@@ -110,10 +110,11 @@ jobs:
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
       # ADR-0032:JSON {atomgit_id: token} 映射,pipeline 从中按 acceptedBy 解出 token 写入 ACCEPTER_TOKEN。
       ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
-      # ADR-0032:accepter 的 fork 身份,由 mirror dispatch payload 注入;ACCEPTER_TOKEN 由 resolve-portal 从 USER_TOKENS 解出后写入 $GITHUB_ENV。
+      # ADR-0032:accepter 的 fork 身份,由 mirror dispatch payload 的 accepted_by 注入;
+      # fork_repo 由 resolve-portal 从 atomgit_repo + '-workflow' 推算(不占 dispatch payload 属性)。
+      # ACCEPTER_TOKEN 由 resolve-portal 从 USER_TOKENS 解出后写入 $GITHUB_ENV。
       ATOMGIT_ACCEPTER_TOKEN: ''
-      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.atomgit_fork_owner || '' }}
-      ATOMGIT_FORK_REPO: ${{ github.event.client_payload.atomgit_fork_repo || '' }}
+      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
       # ADR-0032:GH comment author login,resolve-portal uses it to match against ATOMGIT_USER_TOKENS keys
       # when dispatch payload is absent (issue_comment path).
       ACCEPTED_BY_GH: ${{ github.event.comment.author.login || '' }}

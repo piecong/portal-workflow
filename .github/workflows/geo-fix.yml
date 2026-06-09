@@ -96,8 +96,7 @@ jobs:
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
       ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
       ATOMGIT_ACCEPTER_TOKEN: ''
-      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.atomgit_fork_owner || '' }}
-      ATOMGIT_FORK_REPO: ${{ github.event.client_payload.atomgit_fork_repo || '' }}
+      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
       ACCEPTED_BY_GH: ${{ github.event.comment.author.login || '' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GEO_GITHUB_TOKEN: ${{ secrets.GEO_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
@@ -168,9 +167,9 @@ jobs:
           # New format: { "id": { "token": "xxx", "email": "xxx@x.com" } } or old format: { "id": "xxx" }
           # resolve_node helper: outputs fork_owner,fork_repo,accepter_token,git_author_name,git_author_email
           RESOLVE_OUT=$(node -e '
-            const raw=process.argv[1],forkOwner=process.argv[2],forkRepo=process.argv[3],ghLogin=process.argv[4],upstreamRepo=process.argv[5];
+            const raw=process.argv[1],forkOwner=process.argv[2],ghLogin=process.argv[3],upstreamRepo=process.argv[4];
             const parsed=JSON.parse(raw);
-            let owner=forkOwner,repo=forkRepo||"",token="",email="",authorName="",authorEmail="";
+            let owner=forkOwner,repo="",token="",email="",authorName="",authorEmail="";
             // format 2: array [{atomgit_id, atomgit_email, atomgit_token}]
             if(Array.isArray(parsed)){
               let hit=null;
@@ -183,10 +182,9 @@ jobs:
               if(owner){const v=parsed[owner]||parsed[owner.toLowerCase()];if(typeof v==="string"){token=v}else if(v&&v.token){token=v.token;email=v.email||""}}
               if(!owner&&ghLogin){const gl=ghLogin.toLowerCase();for(const[k,v]of Object.entries(parsed)){if(k.toLowerCase()===gl){owner=k;if(typeof v==="string"){token=v}else if(v&&v.token){token=v.token;email=v.email||""};break}}}
             }
-            if(!repo&&owner){repo=upstreamRepo+"-workflow"}
-            if(owner){authorName=owner;authorEmail=email||"827900127@qq.com"}
+            if(owner){repo=upstreamRepo+"-workflow";authorName=owner;authorEmail=email||"827900127@qq.com"}
             process.stdout.write(JSON.stringify({owner,repo,token,email,authorName,authorEmail}));
-          ' "$ATOMGIT_USER_TOKENS" "$ATOMGIT_FORK_OWNER" "$ATOMGIT_FORK_REPO" "$ACCEPTED_BY_GH" "$REPO" || echo '{}')
+          ' "$ATOMGIT_USER_TOKENS" "$ATOMGIT_FORK_OWNER" "$ACCEPTED_BY_GH" "$REPO" || echo '{}')
           FO=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.owner||'')")
           FR=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.repo||'')")
           FT=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.token||'')")

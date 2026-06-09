@@ -91,14 +91,19 @@ async function writeOutputs(portal, source, portalIssueNumber) {
     forkRepo = `${portal.atomgit.repo}-workflow`;
   }
 
-  if (!accepterToken && acceptedBy) {
+  if (!accepterToken && acceptedBy && userTokensRaw) {
     throw new Error(
       `accepter "${acceptedBy}" 在 ATOMGIT_USER_TOKENS 中未找到对应 token — ` +
       `请更新 GitHub Secret ATOMGIT_USER_TOKENS 添加该 accepter 的 token`
     );
   }
-  if (!acceptedBy) {
-    log('⚠ ADR-0032 fork model: no accepter identity derived — ATOMGIT_FORK_OWNER empty + ACCEPTED_BY_GH empty + no ATOMGIT_USER_TOKENS match. Fork/push will fail downstream.');
+  if (!accepterToken && acceptedBy && !userTokensRaw) {
+    log('⚠ ADR-0032 fork model: ATOMGIT_USER_TOKENS not configured. Fork/push will fail. ' +
+        '请配置 GitHub Secret ATOMGIT_USER_TOKENS (格式: [{atomgit_id, atomgit_email, atomgit_token}])');
+  }
+  if (!acceptedBy && !userTokensRaw) {
+    log('⚠ ADR-0032 fork model: no accepter identity + no ATOMGIT_USER_TOKENS. ' +
+        'Fork/push will fail. Configure ATOMGIT_USER_TOKENS Secret to enable fork model.');
   }
 
   // ADR-0032:GIT_AUTHOR_* from accepter identity(fallback to bot if no accepter email).
