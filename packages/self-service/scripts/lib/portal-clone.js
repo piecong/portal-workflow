@@ -179,6 +179,12 @@ export async function prepareWorkingCopy({
     // feature 分支基于 upstream(origin)最新 default,不基于 fork(可能过时)
     await runCmd('git', ['checkout', '-B', featureBranch, `origin/${defaultBranch}`], { cwd: dir });
   }
+  // ADR-0032:覆盖 local git config 的 user.name/email — 自托管 runner 全局 config 可能是 w-robot,
+  // local config 优先级高于 GIT_AUTHOR_* env,developer agent 的 git commit 会用 local config 而非 env。
+  const authorName = process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
+  const authorEmail = process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
+  await runCmd('git', ['config', 'user.name', authorName], { cwd: dir });
+  await runCmd('git', ['config', 'user.email', authorEmail], { cwd: dir });
   return dir;
 }
 

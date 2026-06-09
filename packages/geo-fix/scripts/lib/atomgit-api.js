@@ -198,7 +198,9 @@ export class PullRequestAlreadyExistsError extends Error {
 
 // close_related_issue: true — PR merge 时 atomgit 自动关关联 issue,不需要 admin token 权限。
 // issue: 上游 issue 号会显式关联到 atomgit web 的"关联 Issue"区,比 body markdown 链接更可控。
-export async function createPullRequest({ owner, repo, title, body, head, base, issue }) {
+// ADR-0032:跨 fork PR 必须用 accepter token 创建。
+export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false }) {
+  const c = accepterToken ? accepterClient() : client();
   return retry(
     async () => {
       const payload = {
@@ -209,7 +211,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
         close_related_issue: true,
       };
       if (issue !== undefined && issue !== null) payload.issue = issue;
-      const res = await client().post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
+      const res = await c.post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
       if (res.status >= 300) {
         const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
         const m = raw.match(/already exists[^!]*!(\d+)/);
@@ -218,11 +220,12 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
       }
       return res.data;
     },
-    { label: `createPullRequest(${owner}/${repo})` }
+    { label: `createPullRequest(${owner}/${repo}, head=${head})` }
   );
 }
 
-export async function updatePullRequest({ owner, repo, number, title, body, issue }) {
+export async function updatePullRequest({ owner, repo, number, title, body, issue, accepterToken = false }) {
+  const c = accepterToken ? accepterClient() : client();
   const payload = {};
   if (title !== undefined) payload.title = title;
   if (body !== undefined) payload.body = body;
@@ -264,13 +267,14 @@ export async function getPullRequest({ owner, repo, number }) {
 }
 
 // atomgit 的 head 只认裸 branch 名;服务端过滤偶发失灵 → 客户端再筛一遍。
-export async function listPullRequests({ owner, repo, head, state = 'open' }) {
+export async function listPullRequests({ owner, repo, head, state = 'open', accepterToken = false }) {
+  const c = accepterToken ? accepterClient() : client();
   const params = { state, per_page: 100 };
   const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
   if (branch) params.head = branch;
   const list = await retry(
     async () => {
-      const res = await client().get(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, { params });
+      const res = await c.get(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, { params });
       rejectOn4xx(res, 'listPullRequests');
       return Array.isArray(res.data) ? res.data : [];
     },

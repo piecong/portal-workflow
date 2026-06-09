@@ -153,6 +153,7 @@ const existingList = await listPullRequests({
   repo: env.portalRepo,
   head: prHead,
   state: 'open',
+  accepterToken: true,
 });
 if (existingList.length > 0) {
   const existingNumber = existingList[0].number;
@@ -164,19 +165,21 @@ if (existingList.length > 0) {
     title: prTitle,
     body: prBody,
     issue: portalIssueNumber,
+    accepterToken: true,
   });
   pr = { ...(pr || existingList[0]), number: existingNumber };
 } else {
   try {
-    pr = await createPullRequest({
-      owner: env.portalOwner,
-      repo: env.portalRepo,
-      title: prTitle,
-      body: prBody,
-      head: prHead,
-      base: env.portalDefaultBranch,
-      issue: portalIssueNumber,
-    });
+pr = await createPullRequest({
+    owner: env.portalOwner,
+    repo: env.portalRepo,
+    title: prTitle,
+    body: prBody,
+    head: prHead,
+    base: env.portalDefaultBranch,
+    issue: portalIssueNumber,
+    accepterToken: true,
+  });
   } catch (e) {
     if (e instanceof PullRequestAlreadyExistsError) {
       logStage('push-pr', `PR exists #${e.existingNumber}(list 漏 / 竞态),改 update`);
@@ -187,6 +190,7 @@ if (existingList.length > 0) {
         title: prTitle,
         body: prBody,
         issue: portalIssueNumber,
+        accepterToken: true,
       });
       pr = { ...(pr || {}), number: e.existingNumber };
     } else {

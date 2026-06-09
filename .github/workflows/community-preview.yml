@@ -7,7 +7,7 @@ name: "[3·派生] community-preview PR 预览 (AtomGit)"
 #     而非 preview-deploy.yml 的 pr_number 协议
 #   - 仅 deploy,**不**接 cleanup(cleanup 复用 preview-deploy.yml 的 preview-cleanup 类型)
 #   - 不暴露预览 URL 到 atomgit;只评论到本仓 GH 协调 issue
-run-name: "Community preview ← atomgit !${{ github.event.client_payload.atomgit_pr || github.event.inputs.pr || '?' }}"
+run-name: "Community preview ← ${{ github.event_name == 'push' && 'skip(push)' || format('atomgit !{0}', github.event.client_payload.atomgit_pr || github.event.inputs.pr || '?') }}"
 
 on:
   repository_dispatch:

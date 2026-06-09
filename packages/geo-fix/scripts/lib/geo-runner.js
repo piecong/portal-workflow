@@ -164,6 +164,12 @@ export function clonePortal(run) {
 
   tryRun(`git remote set-url origin ${publicUpstreamUrl}`, { cwd: workDir });
   tryRun(`git remote set-url fork ${publicForkUrl}`, { cwd: workDir });
+  // ADR-0032:覆盖 local git config — 自托管 runner 全局 config 可能是 w-robot,
+  // local config 优先级高于 GIT_AUTHOR_* env,opencode 的 git commit 会用 local config。
+  const authorName = process.env.GIT_AUTHOR_NAME || 'w-robot';
+  const authorEmail = process.env.GIT_AUTHOR_EMAIL || '827900127@qq.com';
+  tryRun(`git config user.name "${authorName}"`, { cwd: workDir });
+  tryRun(`git config user.email "${authorEmail}"`, { cwd: workDir });
   return workDir;
 }
 
@@ -464,6 +470,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
     repo: run.portal_repo,
     head: prHead,
     state: 'open',
+    accepterToken: true,
   });
 
   // issue 字段触发 atomgit "关联 Issue" UI 区域,比 body 里 markdown 链接稳。
@@ -481,6 +488,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
       title: prTitle,
       body: prBody,
       issue: upstreamIssueNumber,
+      accepterToken: true,
     }) || existing[0];
     action = 'updated';
   } else {
@@ -494,6 +502,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
         head: prHead,
         base: run.portal_base_branch,
         issue: upstreamIssueNumber,
+        accepterToken: true,
       });
       action = 'created';
     } catch (err) {
@@ -506,6 +515,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
           title: prTitle,
           body: prBody,
           issue: upstreamIssueNumber,
+          accepterToken: true,
         }) || { number: err.existingNumber };
         action = 'updated';
       } else {
