@@ -194,6 +194,7 @@ jobs:
             echo "ATOMGIT_FORK_OWNER=$FO" >> $GITHUB_ENV
             echo "ATOMGIT_FORK_REPO=$FR" >> $GITHUB_ENV
             echo "ATOMGIT_ACCEPTER_TOKEN=$FT" >> $GITHUB_ENV
+            echo "::add-mask::$FT"
             echo "GIT_AUTHOR_NAME=$AN" >> $GITHUB_ENV
             echo "GIT_AUTHOR_EMAIL=$AE" >> $GITHUB_ENV
             echo "GIT_COMMITTER_NAME=$AN" >> $GITHUB_ENV

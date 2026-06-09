@@ -147,6 +147,15 @@ async function writeOutputs(portal, source, portalIssueNumber) {
     await fs.appendFile(envFile, envLines.join('\n') + '\n');
   }
 
+  // mask accepter token in GitHub Actions logs — values written to $GITHUB_ENV are NOT auto-masked.
+  const maskFile = process.env.GITHUB_STEP_SUMMARY ? process.env.GITHUB_PATH : null;
+  if (accepterToken && process.env.GITHUB_OUTPUT) {
+    // register mask before any step that might print the env
+    await fs.appendFile(process.env.GITHUB_OUTPUT, `accepter_token_masked=${accepterToken}\n`);
+    // ::add-mask is the canonical way to prevent secret leakage in logs
+    console.log(`::add-mask::${accepterToken}`);
+  }
+
   log(`alias=${portal.alias} owner=${portal.atomgit.owner} repo=${portal.atomgit.repo} branch=${portal.atomgit.default_branch} portal_issue=${issueStr || '(none)'} fork_owner=${acceptedBy || '(none)'} fork_repo=${forkRepo || '(none)'} git_author=${gitAuthorName}/${gitAuthorEmail} (${source})`);
 }
 

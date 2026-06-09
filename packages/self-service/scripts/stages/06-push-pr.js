@@ -12,7 +12,6 @@ import {
   PullRequestAlreadyExistsError,
   atomgitPrWebUrl,
   addIssueComment as atomgitAddComment,
-  ensureFork,
 } from '../lib/atomgit-api.js';
 import {
   addIssueComment,
@@ -89,10 +88,9 @@ if (!stat.trim()) {
 
 logStage('push-pr', `commit + push ${branch}`);
 
-// ADR-0032:确保 accepter 的 fork 存在,再 push。
+// ADR-0032:fork ensure 已在 workflow clone-portal 后独立 step 完成,此处仅验证 fork owner 存在。
 const forkOwner = process.env.ATOMGIT_FORK_OWNER;
 if (!forkOwner) throw new Error('ATOMGIT_FORK_OWNER not set — ADR-0032 fork model');
-await ensureFork({ upstreamOwner: env.portalOwner, upstreamRepo: env.portalRepo, accepter: forkOwner });
 
 const issue = await getIssue({
   owner: env.owner,

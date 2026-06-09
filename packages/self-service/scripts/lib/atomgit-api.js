@@ -393,7 +393,8 @@ export async function ensureFork({ upstreamOwner, upstreamRepo, accepter, forkSu
     log(`fork ${accepter}/${forkRepo} 已存在`);
     return { owner: accepter, repo: forkRepo, created: false };
   }
-  if (res.status !== 404) {
+  // AtomGit 对"仓库不存在"可能返回 404 或 400(Project not found),都视为不存在 → 走创建。
+  if (res.status !== 404 && res.status !== 400) {
     rejectOn4xx(res, 'ensureFork-check');
   }
   log(`创建 fork ${accepter}/${forkRepo} ← ${upstreamOwner}/${upstreamRepo}`);

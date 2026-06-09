@@ -296,6 +296,12 @@ jobs:
           # 本仓 GitHub issue 号对 atomgit 那边没意义。marker 缺失时 fallback 到协调号。
           feature_branch: feature/issue-${{ steps.resolve.outputs.portal_issue_number || env.ISSUE_NUMBER }}
 
+      - name: 'ADR-0032: ensure accepter fork exists (background)'
+        if: steps.decide.outputs.should_run_stage_3 == 'true' && env.ATOMGIT_FORK_OWNER != ''
+        shell: bash
+        working-directory: packages/self-service
+        run: node -e "import{ensureFork}from'./scripts/lib/atomgit-api.js';const r=await ensureFork({upstreamOwner:process.env.PORTAL_OWNER,upstreamRepo:process.env.PORTAL_REPO_NAME,accepter:process.env.ATOMGIT_FORK_OWNER});console.log('fork:',JSON.stringify(r))"
+
       - name: '[4/6] 🔄 代码开发 + 评审 — 开始'
         if: steps.decide.outputs.should_run_stage_3 == 'true'
         shell: bash
