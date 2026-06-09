@@ -33,6 +33,24 @@ function client() {
   });
 }
 
+// accepter 专用 client:fork/push/PR 走 /accept 评论者的 token,归属链统一。
+// ATOMGIT_ACCEPTER_TOKEN 由 mirror dispatch 注入(从 ATOMGIT_USER_TOKENS JSON 解出)。
+function accepterClient() {
+  const token = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set — 需在 ATOMGIT_USER_TOKENS 中配置 accepter 的 token');
+  return axios.create({
+    baseURL: BASE,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'portal-workflow',
+    },
+    timeout: 30000,
+    validateStatus: (s) => s < 500,
+  });
+}
+
 // 评论专用 client:署名 w-robot 而不是 admin,跟 commit author 对齐,
 // 避免上游看到 "commit 是 w-robot、评论是 admin" 的割裂感。
 // ROBOT_TOKEN 缺失时 fallback admin(本地脚本 / 老环境兜底)。
@@ -363,4 +381,77 @@ export async function getBranch({ owner, repo, branch }) {
     },
     { label: `getBranch(${owner}/${repo}@${branch})` }
   );
+}
+
+// ADR-0032:accepter 即提交者 — fork 上游仓到 accepter 账号下,fork 名 = repo + '-workflow'。
+// 返回 { owner: forkOwner, repo: forkRepo, created: bool }。
+export async function ensureFork({ upstreamOwner, upstreamRepo, accepter, forkSuffix = '-workflow' }) {
+  const forkRepo = `${upstreamRepo}${forkSuffix}`;
+  const c = accepterClient();
+  const res = await c.get(`${API_PREFIX}/repos/${accepter}/${forkRepo}`);
+  if (res.status < 300) {
+    log(`fork ${accepter}/${forkRepo} 已存在`);
+    return { owner: accepter, repo: forkRepo, created: false };
+  }
+  if (res.status !== 404) {
+    rejectOn4xx(res, 'ensureFork-check');
+  }
+  log(`创建 fork ${accepter}/${forkRepo} ← ${upstreamOwner}/${upstreamRepo}`);
+  const forkRes = await retry(
+    async () => {
+      const r = await c.post(`${API_PREFIX}/repos/${upstreamOwner}/${upstreamRepo}/forks`, { name: forkRepo });
+      rejectOn4xx(r, 'ensureFork-create');
+      return r.data;
+    },
+    { label: `ensureFork-create(${upstreamOwner}/${upstreamRepo} → ${accepter}/${forkRepo})` }
+  );
+  // fork 创建后 AtomGit 可能需数秒就绪,轮询确认。
+  const maxWaitMs = 60_000;
+  const intervalMs = 5_000;
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    const check = await c.get(`${API_PREFIX}/repos/${accepter}/${forkRepo}`);
+    if (check.status < 300) {
+      log(`fork ${accepter}/${forkRepo} 已就绪`);
+      return { owner: accepter, repo: forkRepo, created: true };
+    }
+    log(`fork 未就绪,${intervalMs}ms 后重试...`);
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+  throw new Error(`fork ${accepter}/${forkRepo} 创建后 ${maxWaitMs / 1000}s 仍未就绪`);
+}
+
+// 从 ATOMGIT_USER_TOKENS JSON 中按 accepter atomgit_id 解出 token + email。
+// 格式 1(旧): { "gzbang": "ghp_xxx" }
+// 格式 2(新): [{"atomgit_id":"gzbang","atomgit_email":"gzbang@x.com","atomgit_token":"ghp_xxx"}]
+// 返回 { accepter: atomgit_id, token, email } 或 null。
+export function resolveAccepterToken({ acceptedBy }) {
+  const raw = process.env.ATOMGIT_USER_TOKENS;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    // format 2: array of objects
+    if (Array.isArray(parsed)) {
+      const id = acceptedBy?.toLowerCase();
+      const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === id);
+      if (!hit) return null;
+      return { accepter: hit.atomgit_id, token: hit.atomgit_token, email: hit.atomgit_email || null };
+    }
+    // format 1: plain map
+    if (typeof parsed === 'object') {
+      const id = acceptedBy?.toLowerCase();
+      const originalId = Object.keys(parsed).find(k => k.toLowerCase() === id) || acceptedBy;
+      const val = parsed[originalId] || parsed[id] || parsed[acceptedBy];
+      if (!val) return null;
+      if (typeof val === 'string') {
+        return { accepter: originalId, token: val, email: null };
+      }
+      if (typeof val === 'object' && val.token) {
+        return { accepter: originalId, token: val.token, email: val.email || null };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

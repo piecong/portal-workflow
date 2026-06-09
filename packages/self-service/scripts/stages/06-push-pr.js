@@ -12,6 +12,7 @@ import {
   PullRequestAlreadyExistsError,
   atomgitPrWebUrl,
   addIssueComment as atomgitAddComment,
+  ensureFork,
 } from '../lib/atomgit-api.js';
 import {
   addIssueComment,
@@ -87,6 +88,12 @@ if (!stat.trim()) {
 }
 
 logStage('push-pr', `commit + push ${branch}`);
+
+// ADR-0032:确保 accepter 的 fork 存在,再 push。
+const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+if (!forkOwner) throw new Error('ATOMGIT_FORK_OWNER not set — ADR-0032 fork model');
+await ensureFork({ upstreamOwner: env.portalOwner, upstreamRepo: env.portalRepo, accepter: forkOwner });
+
 const issue = await getIssue({
   owner: env.owner,
   repo: env.repo,
@@ -138,20 +145,20 @@ const prBody = buildPrBody({
   build_ok: state.build_ok,
 });
 
-logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${branch} -> ${env.portalDefaultBranch}`);
+logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${forkOwner}:${branch} -> ${env.portalDefaultBranch}`);
 
-// /retry-pr 路径要兼容"PR 已存在"。先 list 后 create 比 try-catch 稳 — atomgit "已存在"
-// 错误文案格式不稳定,正则曾漏匹配。catch 块仅作为 list→create 之间竞态的兜底。
+// ADR-0032:跨 fork PR,head 格式为 <forkOwner>:<branch>。
+const prHead = `${forkOwner}:${branch}`;
 let pr;
 const existingList = await listPullRequests({
   owner: env.portalOwner,
   repo: env.portalRepo,
-  head: branch,
+  head: prHead,
   state: 'open',
 });
 if (existingList.length > 0) {
   const existingNumber = existingList[0].number;
-  logStage('push-pr', `PR #${existingNumber} 已存在(${branch}),更新而非新建`);
+  logStage('push-pr', `PR #${existingNumber} 已存在(${prHead}),更新而非新建`);
   pr = await updatePullRequest({
     owner: env.portalOwner,
     repo: env.portalRepo,
@@ -160,7 +167,6 @@ if (existingList.length > 0) {
     body: prBody,
     issue: portalIssueNumber,
   });
-  // PATCH 响应缺 number 字段(跟 list 不一致),强制用已知值覆盖。
   pr = { ...(pr || existingList[0]), number: existingNumber };
 } else {
   try {
@@ -169,7 +175,7 @@ if (existingList.length > 0) {
       repo: env.portalRepo,
       title: prTitle,
       body: prBody,
-      head: branch,
+      head: prHead,
       base: env.portalDefaultBranch,
       issue: portalIssueNumber,
     });

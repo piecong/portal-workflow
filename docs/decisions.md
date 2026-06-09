@@ -1587,3 +1587,148 @@
   - 自动合并 PR(永远人工 review)
   - 把 `design.md` / `decisions.md` 作为**自动优化目标**(本 ADR 自身是手写沉淀)
   - 跨多次失败聚合分析 / 趋势统计(单 run 回溯优先,后续可加)
+
+## ADR-0032: fork 仓推送模型 — accepter 账号 fork 上游 portal 仓,feature 分支推到 fork,PR 从 fork 开到上游
+
+- 日期: 2026-06-09
+- 状态: 提议
+- 关联:
+  - `packages/self-service/scripts/lib/portal-clone.js`(clone + remote 管理)
+  - `packages/self-service/scripts/lib/atomgit-api.js`(PR CRUD + fork CRUD + token 分发)
+  - `packages/self-service/scripts/stages/06-push-pr.js`(push 目标改 fork remote)
+  - `packages/self-service/scripts/mirror-accepted-issues.js`(dispatch 时传 acceptedBy + accepter token)
+  - `packages/geo-fix/scripts/lib/geo-runner.js`(clone + push)
+  - `packages/geo-fix/scripts/lib/atomgit-api.js`(同上)
+  - GitHub Secret `ATOMGIT_USER_TOKENS`(JSON `{atomgit_id: token}` 映射)
+  - 取代 ADR-0020 单 token 模型的"直接推上游"子项
+  - 延续 ADR-0024(`/accept` 命令路由 + accept_users 白名单,acceptedBy 已在 dispatch payload 里)
+  - 廍续 ADR-0029(评论归属 ROBOT_TOKEN,与 push/PR 的 accepter token 分离)
+  - 廍续 ADR-0030(rebase 冲突处理,remote 从 origin→upstream)
+- 上下文: 当前推送模型是 **直接在上游 portal 仓库创建 feature 分支并 force-push**(ADR-0020)。
+  工作流用 ATOMGIT_TOKEN(admin 权限)直接往 `openeuler/openEuler-portal` 等 upstream 仓推
+  `feature/issue-42` 分支,再从该分支开 PR 到 master。在纳管自己的测试仓(gzbang/vue-test)时
+  这没问题,但在开源社区真实场景下有根本性障碍:
+  (1) **上游仓库写权限不可假设**:openEuler/openGauss 等社区仓库的 push 权限由社区 PMC 控制,
+  admin token 并非对所有纳管仓库都有写权限。当前"一个 admin token 打所有仓库"的前提
+  (ADR-0020)在扩展新社区时会断裂 — 新社区不一定会给 admin 账号 push 权限。
+  (2) **分支污染**:每次 /accept 都在上游仓库留一个 `feature/issue-N` 分支,PR 合并后分支残留在
+  remote(AtomGit 没有"合并后自动删分支"的设置),长期累积几十个僵尸分支,维护者清理成本高。
+  (3) **不符合开源社区惯例**:在 GitHub/AtomGit 等平台,社区贡献者标准做法是 **fork → 改 → PR**,
+  直接在上游建分支是 maintainer 权限行为。用 maintainer 权限做自动化贡献,与"社区贡献应走
+  fork 模型"的文化不符,也给社区审核带来困惑("为什么有个 bot 在我们仓库建分支?")。
+  (4) **归属混乱**:当前 commit author 是 w-robot(GIT_AUTHOR_NAME),PR 提交者是 admin token 对应账号,
+  评论回评又是另一套 token(ADR-0029 ROBOT_TOKEN)。审核者无法区分"这个 PR 到底代表谁的意图",
+  PR timeline 上三个不同账号轮流出现,归属链断裂。
+  (5) **close_related_issue 替代 /close**(已完成):已改为 `close_related_issue: true`,
+  AtomGit 平台在 PR merge 时自动关关联 issue。fork→上游 的 PR 同样生效,不影响 fork 方案。
+- 选项:
+  - A. 维持现状 — 继续直接推上游(零改动,但权限问题随新社区纳管必暴露)
+  - B. 统一 robot fork — w-robot fork 每个上游 portal 仓,feature 分支推到 w-robot 的 fork,
+    PR 从 fork 开到上游(解决权限和分支污染,但归属仍然是 w-robot,审核者看不出"谁触发的")
+  - C. **accepter 即提交者** — `/accept` 评论者的账号 fork 上游仓,用该账号的 token
+    push + 创建 PR,commit author 也对齐该账号。PR timeline 全链归属统一:谁 accept,
+    整条链路就由谁代表;不同 accepter 在同一上游仓的 fork 各自独立,互不干扰
+- 决定: 选 C。
+  - **Token 分发机制**:
+    - 新增 GitHub Secret `ATOMGIT_USER_TOKENS`,值为 JSON 对象 `{atomgit_id: token}`,
+      例如 `{"gzbang": "ghp_xxx", "persimmonzzz": "ghp_yyy"}`
+    - `mirror-accepted-issues.js` 在 dispatch payload 中已传 `acceptedBy`(ADR-0024);
+      新增:从 `ATOMGIT_USER_TOKENS` 解析出 accepter 的 token,作为
+      `ATOMGIT_ACCEPTER_TOKEN` env 传入 pipeline workflow
+    - Pipeline 各 stage 用 `ATOMGIT_ACCEPTER_TOKEN` 做 fork/push/PR 操作;
+      `ATOMGIT_TOKEN` 仅用于读取上游 issue/PR 列表 + 评论(ADR-0029 ROBOT_TOKEN 评论归属不变)
+    - accepter 不在 `ATOMGIT_USER_TOKENS` 映射中 → 流程报错,评论提示"未配置 accepter token,
+      请联系管理员"
+  - **Fork 命名约定**:
+    - fork 仓库名 = 上游仓库名 + `-workflow` 后缀
+      (例如 openEuler-portal → gzbang/openEuler-portal-workflow;
+      website → gzbang/website-workflow)
+    - 后缀避免与 accepter 可能已有的同名个人 fork 冲突
+  - **Fork 管理**(`atomgit-api.js` 新增 `ensureFork`):
+    - `POST /repos/<owner>/<repo>/forks` 创建 fork,`name` 参数指定 `<repo>-workflow`
+    - `GET /repos/<accepter>/<repo>-workflow` 检查 fork 是否已存在(跳过创建)
+    - fork 创建后轮询就绪(最长 60s)
+    - fork 是持久资源,合入后不删(下次同一 accepter + 同一 portal 直接复用)
+    - 同一上游仓可能存在多个 accepter 的 fork(如 gzbang/openEuler-portal-workflow +
+      persimmonzzz/openEuler-portal-workflow),各自独立,互不干扰
+  - **Clone 模型调整**(`portal-clone.js`):
+    - remote 命名:upstream → 上游 base 仓(fetch/PR base);fork → accepter 的 fork 仓(推送目标)
+    - `prepareWorkingCopy`:
+      1. 确保 fork 存在(`ensureFork`,用 accepter token)
+      2. clone from fork(带 upstream remote)
+      3. `git fetch upstream <default>` + `git checkout -B feature/issue-N upstream/<default>`
+        (基于最新上游,而非 fork 的可能过时的 default branch)
+    - 缓存刷新:`refreshCache` 改为 fetch from upstream,保证缓存基线始终跟上游同步
+    - self-hosted runner 缓存(ADR-0002)需按 `<accepter>/<repo>-workflow` 分目录,
+      不同 accepter 的缓存互不干扰
+  - **Push 模型调整**(`06-push-pr.js` + `portal-clone.js pushToRemote`):
+    - `pushToRemote` push 目标从 `origin HEAD:refs/heads/<branch>` 改为
+      `fork HEAD:refs/heads/<branch>`
+    - force-push 语义不变(`--force`,ADR-0017 squash 模型保留)
+    - URL 内联 token 改为 `ATOMGIT_ACCEPTER_TOKEN`(而非 `ATOMGIT_TOKEN`);
+      `stripTokenFromRemote` 分别 strip fork + upstream 两个 remote
+  - **Commit author 对齐**:
+    - `GIT_AUTHOR_NAME/EMAIL` 不再使用固定的 w-robot(ADR-0020 改);
+      改为从 `ATOMGIT_USER_TOKENS` 映射中推导 accepter 的 atomgit 账号名,
+      或从 mirror dispatch payload 的 `acceptedBy` 直接取
+    - 同一 accepter 的所有 PR:commit author、PR 提交者、评论者(if ROBOT_TOKEN = accepter token)
+      三者对齐,审核者一眼看出"这条链路由谁负责"
+  - **PR 创建调整**(`atomgit-api.js createPullRequest`):
+    - `head` 参数从 `feature/issue-N` 改为 `<accepter>:feature/issue-N`
+      (AtomGit API v5 跨 fork PR 的 head 格式为 `<forkOwner>:<branchRef>`)
+    - `owner/repo`(PR 目标)仍为上游仓(openeuler/openEuler-portal 等)
+    - `close_related_issue: true` 保留(fork→上游的 PR merge 同样自动关关联 issue)
+    - `issue` 字段(关联上游 issue 号)保留
+    - PR 创建用的 token 改为 `ATOMGIT_ACCEPTER_TOKEN`
+  - **Rebase 调整**(`portal-clone.js rebaseOntoDefault`,ADR-0030):
+    - `git fetch origin <default>` 改为 `git fetch upstream <default>`
+    - 其余 rebase 逻辑(冲突→developer 重做)不变
+  - **Geo-fix 同步改动**:
+    - `geo-runner.js clonePortal`: clone from fork,fetch from upstream
+    - `geo-runner.js pushAndPr`: push 到 fork,PR head 改为 `<accepter>:geo/fix-...`
+    - `geo-fix/scripts/lib/atomgit-api.js`: 同 self-service,新增 `ensureFork`
+  - **评论归属(ADR-0029 不变)**:
+    - 回评 atomgit 上游 issue/PR 的评论仍走 ROBOT_TOKEN(w-robot),
+      与 accepter 的 push/PR token 分离;评论是通知性质,不需要归属对齐到 accepter
+  - **预览部署不受影响**:
+    - preview-deploy 通过 `refs/pull/N/head` 从上游仓 fetch,
+      fork 模型下 PR 在上游仓可见,不需要改
+- 后果:
+  - **归属全链统一**:谁 `/accept`,整条链路(commit/PR/timeline)就由谁代表,
+    审核者一眼看出 PR 来源;不同 accepter 的 PR 各自独立,不会混淆
+  - **权限最小化**:accepter 只需自己 fork 仓的 push 权限(自己的 fork 自然有写权限),
+    不再需要上游仓库的任何写权限;`ATOMGIT_TOKEN` 可降级为只读(fetch + 评论)
+  - **分支污染消除**:feature 分支只在 accepter 的 fork 仓,上游仓库不再累积僵尸分支
+  - **符合开源惯例**:PR 从个人 fork 开到上游,社区审核者看到的是标准社区贡献流程
+  - **Token 管理**:一个 Secret(`ATOMGIT_USER_TOKENS`)存所有 accepter 的 token,
+    新增 accepter 只需在 Secret JSON 里加一条 key-value;portals.yml 的 `accept_users`
+    白名单(ADR-0021/0024)与 `ATOMGIT_USER_TOKENS` 的 key 集合应保持一致 —
+    白名单允许的 accepter 必须在 token 映射中有对应 token,否则流程报错
+  - **改动量**:核心改动在 `portal-clone.js`(remote + token 分发)、`atomgit-api.js`(fork CRUD +
+    PR head 格式 + accepter token client)、`06-push-pr.js`(push 目标);
+    `mirror-accepted-issues.js` 需改(dispatch payload 增加 accepter token);
+    geo-fix 同步但逻辑一致;`poll-pr-status.js` 不需改(仍从上游仓查 PR 状态)
+  - **长期 contract**:
+    - `ATOMGIT_USER_TOKENS` 是唯一存放 accepter token 的位置,
+      格式 `{atomgit_id: token}`,key 必须与 `accept_users` 白名单一致
+    - fork 仓库名约定:`<repo>-workflow`,不可更改(改了等于重建所有 fork)
+    - remote 名称约定:upstream(fetch/PR base) vs fork(推送),所有新脚本必须遵守
+    - `createPullRequest` head 格式约定:`<accepter>:<branchRef>`,不再是裸 `<branchRef>`
+    - `GIT_AUTHOR_NAME/EMAIL` 从 accepter 推导,不再固定 w-robot;
+      但 AtomGit server 要求 author email 是注册账号(ADR-0020 的 author 验证规则不变),
+      accepter 必须是 AtomGit 注册账号,否则 push 报 "not allowed to push code"
+  - **风险**:
+    - accepter 未配置 token → 流程报错 → 需管理员更新 `ATOMGIT_USER_TOKENS` Secret;
+      可在 mirror 阶段预检:`acceptedBy` 在白名单但不在 token 映射中 → 评论提示,不触发 pipeline
+    - AtomGit fork API 可能不支持自定义 fork 名(`name` 参数);
+      如不支持 → fork 名为原仓库名,可能与 accepter 已有 fork 冲突 → 需验证 API
+    - 同一上游仓多个 accepter 各有 fork → fork 仓数量 = portal 数 × accepter 数,
+      需定期清理不再活跃的 accepter fork(可选,不急)
+    - 首次 fork 延迟:~30s,后续直接复用
+- 不在范围:
+  - fork 分支自动清理(合入后定期删 fork 上的 feature 分支,可后续加)
+  - fork default_branch 自动同步(可选优化,不影响开发基线)
+  - `ATOMGIT_USER_TOKENS` 与 `accept_users` 白名单的一致性自动校验
+    (可后续在 mirror 阶段加预检,但初期手动保持一致即可)
+  - AtomGit fork API `name` 参数支持的验证(需实测)
+  - 从 fork 模型回退到直接推模型的开关(不建议;如某 accepter token 缺失应报错而非回退)

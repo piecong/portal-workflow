@@ -15,6 +15,35 @@ process.env.GIT_AUTHOR_EMAIL = process.env.GIT_AUTHOR_EMAIL || '827900127@qq.com
 process.env.GIT_COMMITTER_NAME = process.env.GIT_COMMITTER_NAME || process.env.GIT_AUTHOR_NAME;
 process.env.GIT_COMMITTER_EMAIL = process.env.GIT_COMMITTER_EMAIL || process.env.GIT_AUTHOR_EMAIL;
 
+// ADR-0032:if accepter identity available,override GIT_AUTHOR_* with accepter info.
+const _forkOwner = process.env.ATOMGIT_FORK_OWNER;
+const _userTokensRaw = process.env.ATOMGIT_USER_TOKENS;
+if (_forkOwner && _userTokensRaw) {
+  try {
+    const parsed = JSON.parse(_userTokensRaw);
+    let _email = null;
+    if (Array.isArray(parsed)) {
+      const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === _forkOwner.toLowerCase());
+      if (hit) _email = hit.atomgit_email;
+    } else if (typeof parsed === 'object') {
+      const val = parsed[_forkOwner] || parsed[_forkOwner.toLowerCase()];
+      if (typeof val === 'string') { _email = null; }
+      else if (typeof val === 'object') { _email = val.email; }
+    }
+    if (_email) {
+      process.env.GIT_AUTHOR_NAME = _forkOwner;
+      process.env.GIT_AUTHOR_EMAIL = _email;
+      process.env.GIT_COMMITTER_NAME = _forkOwner;
+      process.env.GIT_COMMITTER_EMAIL = _email;
+      log(`ADR-0032: GIT_AUTHOR=${_forkOwner}/${_email}`);
+    } else {
+      process.env.GIT_AUTHOR_NAME = _forkOwner;
+      process.env.GIT_COMMITTER_NAME = _forkOwner;
+      log(`ADR-0032: GIT_AUTHOR_NAME=${_forkOwner} (no email in token map, using default email)`);
+    }
+  } catch { /* ignore */ }
+}
+
 const T0 = Date.now();
 export function log(msg) {
   const t = ((Date.now() - T0) / 1000).toFixed(1);
@@ -87,9 +116,18 @@ export function portalCacheDir(run) {
 }
 
 export function clonePortal(run) {
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN missing');
-  const url = `https://oauth2:${token}@atomgit.com/${run.portal_owner}/${run.portal_repo}.git`;
+  const upstreamToken = process.env.ATOMGIT_TOKEN;
+  if (!upstreamToken) throw new Error('ATOMGIT_TOKEN missing');
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN
+  if (!forkToken) throw new Error('ATOMGIT_ACCEPTER_TOKEN missing — ADR-0032 fork model');
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER
+  const forkRepo = process.env.ATOMGIT_FORK_REPO
+  if (!forkOwner || !forkRepo) throw new Error('ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO missing')
+
+  const upstreamUrl = `https://oauth2:${upstreamToken}@atomgit.com/${run.portal_owner}/${run.portal_repo}.git`;
+  const forkUrl = `https://oauth2:${forkToken}@atomgit.com/${forkOwner}/${forkRepo}.git`;
+  const publicUpstreamUrl = `https://atomgit.com/${run.portal_owner}/${run.portal_repo}.git`;
+  const publicForkUrl = `https://atomgit.com/${forkOwner}/${forkRepo}.git`;
   const workDir = portalCacheDir(run);
   const base = run.portal_base_branch;
 
@@ -99,7 +137,7 @@ export function clonePortal(run) {
   const hasCache = fs.existsSync(path.join(workDir, '.git'));
   if (hasCache) {
     log('  ♻️  cache exists, refreshing...');
-    tryRun(`git remote set-url origin ${url}`, { cwd: workDir });
+    tryRun(`git remote set-url origin ${upstreamUrl}`, { cwd: workDir });
     tryRun(`git fetch --depth=1 origin ${base}`, { cwd: workDir });
     tryRun(`git checkout -B ${base} origin/${base}`, { cwd: workDir });
     tryRun(`git reset --hard origin/${base}`, { cwd: workDir });
@@ -109,14 +147,23 @@ export function clonePortal(run) {
         .split('\n').map(s => s.trim()).filter(b => b && b !== base);
       for (const b of leftovers) tryRun(`git branch -D ${b}`, { cwd: workDir });
     } catch {}
+    try {
+      tryRun(`git remote set-url fork ${forkUrl}`, { cwd: workDir });
+    } catch {
+      tryRun(`git remote add fork ${forkUrl}`, { cwd: workDir });
+    }
   }
 
   if (!fs.existsSync(path.join(workDir, '.git'))) {
-    log(`  📥 fresh clone: --depth=1 --branch=${base}`);
+    log(`  📥 fresh clone upstream + fork remote`);
     const t0 = Date.now();
-    sh(`git clone --depth=1 --branch=${base} ${url} ${workDir}`);
+    sh(`git clone --depth=1 --branch=${base} ${upstreamUrl} ${workDir}`);
     log(`  ✅ cloned in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    tryRun(`git remote add fork ${forkUrl}`, { cwd: workDir });
   }
+
+  tryRun(`git remote set-url origin ${publicUpstreamUrl}`, { cwd: workDir });
+  tryRun(`git remote set-url fork ${publicForkUrl}`, { cwd: workDir });
   return workDir;
 }
 
@@ -371,22 +418,31 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
   const commitInfo = sh('git log -1 --shortstat --format=%h%x09%s', { cwd: workDir }).trim();
   log(`  📍 local HEAD ${localSha.slice(0, 12)}\n${commitInfo.split('\n').map(s => `      ${s}`).join('\n')}`);
 
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  if (!forkToken || !forkOwner || !forkRepo) throw new Error('pushAndPr: ATOMGIT_ACCEPTER_TOKEN / ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO required');
+  const forkUrl = `https://oauth2:${forkToken}@atomgit.com/${forkOwner}/${forkRepo}.git`;
+
   const remoteBeforeRaw = (() => {
-    try { return sh(`git ls-remote origin ${run.branch_name}`, { cwd: workDir }).trim(); }
+    try { return sh(`git ls-remote fork ${run.branch_name}`, { cwd: workDir }).trim(); }
     catch { return ''; }
   })();
   const remoteBeforeSha = remoteBeforeRaw.split(/\s+/)[0] || '(none)';
   log(`  📍 remote ${run.branch_name} before push: ${remoteBeforeSha === '(none)' ? '(分支不存在)' : remoteBeforeSha.slice(0, 12)}`);
 
   try {
+    sh(`git remote set-url fork ${forkUrl}`, { cwd: workDir });
     // stderr inherit 让 push 进度直通 workflow log;stdout pipe 避免污染脚本末尾 JSON。
-    execSync(`git push -f origin HEAD:${run.branch_name}`, { cwd: workDir, stdio: ['ignore', 'pipe', 'inherit'] });
+    execSync(`git push -f fork HEAD:${run.branch_name}`, { cwd: workDir, stdio: ['ignore', 'pipe', 'inherit'] });
+    sh(`git remote set-url fork https://atomgit.com/${forkOwner}/${forkRepo}.git`, { cwd: workDir });
   } catch (err) {
+    sh(`git remote set-url fork https://atomgit.com/${forkOwner}/${forkRepo}.git`, { cwd: workDir });
     log(`  ❌ git push 失败 (exit=${err.status ?? '?'})`);
     throw err;
   }
 
-  const remoteAfterRaw = sh(`git ls-remote origin ${run.branch_name}`, { cwd: workDir }).trim();
+  const remoteAfterRaw = sh(`git ls-remote fork ${run.branch_name}`, { cwd: workDir }).trim();
   const remoteAfterSha = remoteAfterRaw.split(/\s+/)[0] || '';
   log(`  📍 remote ${run.branch_name} after push: ${remoteAfterSha.slice(0, 12)}`);
 
@@ -402,10 +458,11 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
   const prTitle = `[GEO] fix ${run.geo_issue_number}: ${stripIssueRefs(run.geo_issue_title)}`;
   const prBody = buildPrBody(run, verify, critic, buildInfo);
 
+  const prHead = `${forkOwner}:${run.branch_name}`;
   const existing = await listPullRequests({
     owner: run.portal_owner,
     repo: run.portal_repo,
-    head: run.branch_name,
+    head: prHead,
     state: 'open',
   });
 
@@ -434,7 +491,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
         repo: run.portal_repo,
         title: prTitle,
         body: prBody,
-        head: run.branch_name,
+        head: prHead,
         base: run.portal_base_branch,
         issue: upstreamIssueNumber,
       });

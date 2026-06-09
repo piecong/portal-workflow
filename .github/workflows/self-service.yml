@@ -106,17 +106,17 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # 单 token 模型(ADR-0020,参考 geo-fix):全程用 ATOMGIT_TOKEN(管理员账号)。
-      # 早期想做 ROBOT_TOKEN(w-robot 低权)+ ATOMGIT_TOKEN(管理员全权)两段权限,实际:
-      #   - w-robot 在 portal 仓没有写权限,只能拿来读 / list,push commits 反而走不通
-      #   - 给 w-robot 加权限要逐仓手工授权,新增 portal 都得跑一遍,部署摩擦大
-      # 简化为:push 用 ATOMGIT_TOKEN(管理员),commit author 也用管理员账号信息
-      # (GIT_AUTHOR_* 见下;atomgit 服务端会校验 commit author email 是平台注册账号)。
+      # ADR-0032:上游仓读取用 ATOMGIT_TOKEN(管理员);fork/push/PR 用 ATOMGIT_ACCEPTER_TOKEN(accepter)。
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-      # /incorporate-review 在 stage 07 会往 atomgit PR 回评"修改点摘要" — 该评论需要署名
-      # 跟 commit author(w-robot)对齐,07-incorporate-review.js 在调 atomgitAddComment
-      # 时会临时把 ATOMGIT_TOKEN swap 到 ROBOT 跑(scope 仅限该次评论调用,push 保持
-      # 用管理员 ATOMGIT_TOKEN)。缺失时降级到 admin token,不致命。详见 ADR-0029。
+      # ADR-0032:JSON {atomgit_id: token} 映射,pipeline 从中按 acceptedBy 解出 token 写入 ACCEPTER_TOKEN。
+      ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
+      # ADR-0032:accepter 的 fork 身份,由 mirror dispatch payload 注入;ACCEPTER_TOKEN 由 resolve-portal 从 USER_TOKENS 解出后写入 $GITHUB_ENV。
+      ATOMGIT_ACCEPTER_TOKEN: ''
+      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.atomgit_fork_owner || '' }}
+      ATOMGIT_FORK_REPO: ${{ github.event.client_payload.atomgit_fork_repo || '' }}
+      # ADR-0032:GH comment author login,resolve-portal uses it to match against ATOMGIT_USER_TOKENS keys
+      # when dispatch payload is absent (issue_comment path).
+      ACCEPTED_BY_GH: ${{ github.event.comment.author.login || '' }}
       ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       # commit 的 author/committer 信息 — 必须是 atomgit 平台任一注册账号(可以是 w-robot,
       # 不强求等于 ATOMGIT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错

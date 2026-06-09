@@ -94,6 +94,11 @@ jobs:
       AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
       AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
       ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
+      ATOMGIT_ACCEPTER_TOKEN: ''
+      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.atomgit_fork_owner || '' }}
+      ATOMGIT_FORK_REPO: ${{ github.event.client_payload.atomgit_fork_repo || '' }}
+      ACCEPTED_BY_GH: ${{ github.event.comment.author.login || '' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GEO_GITHUB_TOKEN: ${{ secrets.GEO_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
       # geo agent prompt 路径:打到 workspace 绝对路径,因为 02-implement.js 透传给 opencode
@@ -159,6 +164,46 @@ jobs:
           echo "repo=$REPO" >> $GITHUB_OUTPUT
           echo "issue=$ISSUE" >> $GITHUB_OUTPUT
           echo "gh_mirror=$GH_MIRROR" >> $GITHUB_OUTPUT
+          # ADR-0032:derive fork identity + GIT_AUTHOR_* from ATOMGIT_USER_TOKENS + ACCEPTED_BY_GH.
+          # New format: { "id": { "token": "xxx", "email": "xxx@x.com" } } or old format: { "id": "xxx" }
+          # resolve_node helper: outputs fork_owner,fork_repo,accepter_token,git_author_name,git_author_email
+          RESOLVE_OUT=$(node -e '
+            const raw=process.argv[1],forkOwner=process.argv[2],forkRepo=process.argv[3],ghLogin=process.argv[4],upstreamRepo=process.argv[5];
+            const parsed=JSON.parse(raw);
+            let owner=forkOwner,repo=forkRepo||"",token="",email="",authorName="",authorEmail="";
+            // format 2: array [{atomgit_id, atomgit_email, atomgit_token}]
+            if(Array.isArray(parsed)){
+              let hit=null;
+              if(owner){hit=parsed.find(e=>e.atomgit_id?.toLowerCase()===owner.toLowerCase())}
+              if(!hit&&ghLogin){hit=parsed.find(e=>e.atomgit_id?.toLowerCase()===ghLogin.toLowerCase());if(hit)owner=hit.atomgit_id}
+              if(hit){token=hit.atomgit_token||"";email=hit.atomgit_email||""}
+            }
+            // format 1: map {id: token} or {id: {token, email}}
+            else if(typeof parsed==="object"){
+              if(owner){const v=parsed[owner]||parsed[owner.toLowerCase()];if(typeof v==="string"){token=v}else if(v&&v.token){token=v.token;email=v.email||""}}
+              if(!owner&&ghLogin){const gl=ghLogin.toLowerCase();for(const[k,v]of Object.entries(parsed)){if(k.toLowerCase()===gl){owner=k;if(typeof v==="string"){token=v}else if(v&&v.token){token=v.token;email=v.email||""};break}}}
+            }
+            if(!repo&&owner){repo=upstreamRepo+"-workflow"}
+            if(owner){authorName=owner;authorEmail=email||"827900127@qq.com"}
+            process.stdout.write(JSON.stringify({owner,repo,token,email,authorName,authorEmail}));
+          ' "$ATOMGIT_USER_TOKENS" "$ATOMGIT_FORK_OWNER" "$ATOMGIT_FORK_REPO" "$ACCEPTED_BY_GH" "$REPO" || echo '{}')
+          FO=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.owner||'')")
+          FR=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.repo||'')")
+          FT=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.token||'')")
+          AN=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.authorName||'')")
+          AE=$(echo "$RESOLVE_OUT" | node -e "const o=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(o.authorEmail||'')")
+          if [ -n "$FO" ]; then
+            echo "ATOMGIT_FORK_OWNER=$FO" >> $GITHUB_ENV
+            echo "ATOMGIT_FORK_REPO=$FR" >> $GITHUB_ENV
+            echo "ATOMGIT_ACCEPTER_TOKEN=$FT" >> $GITHUB_ENV
+            echo "GIT_AUTHOR_NAME=$AN" >> $GITHUB_ENV
+            echo "GIT_AUTHOR_EMAIL=$AE" >> $GITHUB_ENV
+            echo "GIT_COMMITTER_NAME=$AN" >> $GITHUB_ENV
+            echo "GIT_COMMITTER_EMAIL=$AE" >> $GITHUB_ENV
+            echo "[resolve] fork_owner=$FO fork_repo=$FR git_author=$AN/$AE"
+          else
+            echo "::warning::no accepter identity derived — ATOMGIT_FORK_OWNER empty + ACCEPTED_BY_GH not found in ATOMGIT_USER_TOKENS"
+          fi
           echo "[resolve] event=$EVENT_NAME owner=$OWNER repo=$REPO issue=$ISSUE gh_mirror=$GH_MIRROR"
 
       # Parse + Decide:仿 self-service.yml 同名 step,从 issue_comment / dispatch 算出

@@ -390,19 +390,25 @@ async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acce
 
   // event_type 即 workflow routing key。必须用 repository_dispatch 而非发评论 —
   // GITHUB_TOKEN 产生的事件不会再触发其他 workflow(ADR-0015)。
+  // ADR-0032:dispatch payload 传 accepter 身份 + fork 信息,下游 pipeline 用。
+  // ATOMGIT_USER_TOKENS 已在 workflow env 注入;acceptedBy 是 atomgit_id(小写)。
+  // fork_repo = upstream_repo + '-workflow',fork_owner = acceptedBy(accepter 账号名)。
+  const forkRepo = `${portalRepo}-workflow`;
   await dispatchEvent({
     owner,
     repo,
     event_type: route.eventType,
     client_payload: {
       issue_number: created.number,
-      // issue_title 仅用于 workflow run-name 展示;truncate 80 字符
       issue_title: (created.title || '').slice(0, 80),
       source: 'mirror',
       kind: route.kind,
       atomgit_owner: portalOwner,
       atomgit_repo: portalRepo,
       atomgit_issue: atomgitIssue.number,
+      atomgit_fork_owner: acceptedBy,
+      atomgit_fork_repo: forkRepo,
+      accepted_by: acceptedBy,
       reason,
     },
   });
@@ -461,6 +467,7 @@ async function mirrorPreviewPr({ portal, atomgitPr, reason, route, acceptedBy, a
   });
   console.log(`[mirror][${portal.alias}] ✓ 创建 GH preview-mirror #${created.number} ← atomgit ${key}`);
 
+  const forkRepo = `${portalRepo}-workflow`;
   await dispatchEvent({
     owner,
     repo,
@@ -473,6 +480,9 @@ async function mirrorPreviewPr({ portal, atomgitPr, reason, route, acceptedBy, a
       atomgit_owner: portalOwner,
       atomgit_repo: portalRepo,
       atomgit_pr: atomgitPr.number,
+      atomgit_fork_owner: acceptedBy,
+      atomgit_fork_repo: forkRepo,
+      accepted_by: acceptedBy,
       reason,
     },
   });

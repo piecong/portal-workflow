@@ -33,7 +33,78 @@ function parseRepo() {
 async function writeOutputs(portal, source, portalIssueNumber) {
   const issueStr = portalIssueNumber ? String(portalIssueNumber) : '';
 
-  // $GITHUB_OUTPUT 小写 key,$GITHUB_ENV 大写 key,两个出口同步写。
+  // ADR-0032:derive accepter identity + token + email.
+  // repository_dispatch path: ATOMGIT_FORK_OWNER/ATOMGIT_FORK_REPO already set from dispatch payload.
+  // issue_comment path: no payload → derive from ACCEPTED_BY_GH(GH comment author login) matched against ATOMGIT_USER_TOKENS keys.
+  // The token map keys are AtomGit IDs;ACCEPTED_BY_GH is a GitHub login — we try case-insensitive match.
+  const dispatchForkOwner = process.env.ATOMGIT_FORK_OWNER || '';
+  const dispatchForkRepo = process.env.ATOMGIT_FORK_REPO || '';
+  const acceptedByGh = process.env.ACCEPTED_BY_GH || process.env.ACCEPTED_BY || '';
+  const userTokensRaw = process.env.ATOMGIT_USER_TOKENS;
+
+  let acceptedBy = dispatchForkOwner;
+  let forkRepo = dispatchForkRepo;
+  let accepterToken = '';
+  let accepterEmail = '';
+
+  if (userTokensRaw) {
+    try {
+      const parsed = JSON.parse(userTokensRaw);
+      // format 2: array [{atomgit_id, atomgit_email, atomgit_token}]
+      if (Array.isArray(parsed)) {
+        // dispatch path: fork owner already known,find matching entry
+        if (acceptedBy) {
+          const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === acceptedBy.toLowerCase());
+          if (hit) { accepterToken = hit.atomgit_token; accepterEmail = hit.atomgit_email || ''; }
+        }
+        // issue_comment path: no fork owner → try matching GH login against atomgit_id
+        if (!acceptedBy && acceptedByGh) {
+          const ghLower = acceptedByGh.toLowerCase();
+          const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === ghLower);
+          if (hit) { acceptedBy = hit.atomgit_id; accepterToken = hit.atomgit_token; accepterEmail = hit.atomgit_email || ''; }
+        }
+      }
+      // format 1: plain map {id: token} or {id: {token, email}}
+      else if (typeof parsed === 'object') {
+        if (acceptedBy) {
+          const val = parsed[acceptedBy] || parsed[acceptedBy.toLowerCase()];
+          if (typeof val === 'string') { accepterToken = val; }
+          else if (typeof val === 'object' && val.token) { accepterToken = val.token; accepterEmail = val.email || ''; }
+        }
+        if (!acceptedBy && acceptedByGh) {
+          const ghLower = acceptedByGh.toLowerCase();
+          for (const [key, val] of Object.entries(parsed)) {
+            if (key.toLowerCase() === ghLower) {
+              acceptedBy = key;
+              if (typeof val === 'string') { accepterToken = val; }
+              else if (typeof val === 'object' && val.token) { accepterToken = val.token; accepterEmail = val.email || ''; }
+              break;
+            }
+          }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  // compute fork repo from upstream repo + '-workflow' suffix if not already set
+  if (!forkRepo && acceptedBy) {
+    forkRepo = `${portal.atomgit.repo}-workflow`;
+  }
+
+  if (!accepterToken && acceptedBy) {
+    throw new Error(
+      `accepter "${acceptedBy}" 在 ATOMGIT_USER_TOKENS 中未找到对应 token — ` +
+      `请更新 GitHub Secret ATOMGIT_USER_TOKENS 添加该 accepter 的 token`
+    );
+  }
+  if (!acceptedBy) {
+    log('⚠ ADR-0032 fork model: no accepter identity derived — ATOMGIT_FORK_OWNER empty + ACCEPTED_BY_GH empty + no ATOMGIT_USER_TOKENS match. Fork/push will fail downstream.');
+  }
+
+  // ADR-0032:GIT_AUTHOR_* from accepter identity(fallback to bot if no accepter email).
+  const gitAuthorName = acceptedBy || process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
+  const gitAuthorEmail = accepterEmail || process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
+
   const outputLines = [
     `portal_alias=${portal.alias}`,
     `portal_owner=${portal.atomgit.owner}`,
@@ -57,13 +128,21 @@ async function writeOutputs(portal, source, portalIssueNumber) {
     `PORTAL_DISPLAY_NAME=${portal.display_name || portal.alias}`,
     `PORTAL_WEBSITE_URL=${portal.website_url || ''}`,
     `PORTAL_ISSUE_NUMBER=${issueStr}`,
+    `ATOMGIT_ACCEPTER_TOKEN=${accepterToken}`,
+    `ATOMGIT_FORK_OWNER=${acceptedBy}`,
+    `ATOMGIT_FORK_REPO=${forkRepo}`,
+    `ACCEPTED_BY=${acceptedBy}`,
+    `GIT_AUTHOR_NAME=${gitAuthorName}`,
+    `GIT_AUTHOR_EMAIL=${gitAuthorEmail}`,
+    `GIT_COMMITTER_NAME=${gitAuthorName}`,
+    `GIT_COMMITTER_EMAIL=${gitAuthorEmail}`,
   ];
   const envFile = process.env.GITHUB_ENV;
   if (envFile) {
     await fs.appendFile(envFile, envLines.join('\n') + '\n');
   }
 
-  log(`alias=${portal.alias} owner=${portal.atomgit.owner} repo=${portal.atomgit.repo} branch=${portal.atomgit.default_branch} portal_issue=${issueStr || '(none)'} (${source})`);
+  log(`alias=${portal.alias} owner=${portal.atomgit.owner} repo=${portal.atomgit.repo} branch=${portal.atomgit.default_branch} portal_issue=${issueStr || '(none)'} fork_owner=${acceptedBy || '(none)'} fork_repo=${forkRepo || '(none)'} git_author=${gitAuthorName}/${gitAuthorEmail} (${source})`);
 }
 
 async function main() {

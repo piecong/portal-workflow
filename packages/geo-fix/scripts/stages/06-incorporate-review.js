@@ -126,10 +126,19 @@ async function main() {
   // clonePortal reset 到 base,这里再手动 fetch + checkout 切到 PR 分支(geo 无 recoverFeatureBranch 等价物)。
   log(`[incorporate-review] 恢复 feature 分支 ${branch} 到本地 working copy`);
   const workDir = clonePortal(run);
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  if (!forkToken || !forkOwner || !forkRepo) throw new Error('incorporate-review: ATOMGIT_ACCEPTER_TOKEN / ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO required');
+  const forkUrl = `https://oauth2:${forkToken}@atomgit.com/${forkOwner}/${forkRepo}.git`;
+  const publicForkUrl = `https://atomgit.com/${forkOwner}/${forkRepo}.git`;
   try {
-    sh(`git fetch --depth=1 origin ${branch}`, { cwd: workDir });
-    sh(`git checkout -B ${branch} origin/${branch}`, { cwd: workDir });
+    sh(`git remote set-url fork ${forkUrl}`, { cwd: workDir });
+    sh(`git fetch --depth=1 fork ${branch}`, { cwd: workDir });
+    sh(`git checkout -B ${branch} fork/${branch}`, { cwd: workDir });
+    sh(`git remote set-url fork ${publicForkUrl}`, { cwd: workDir });
   } catch (e) {
+    sh(`git remote set-url fork ${publicForkUrl}`, { cwd: workDir });
     throw new Error(`无法切到 PR 分支 ${branch}: ${e.message.split('\n')[0]}`);
   }
 
@@ -198,11 +207,22 @@ async function main() {
     } else {
       const commitMsg = `fix(review): incorporate maintainer feedback (round ${rounds}) — issue ${run.geo_issue_number} (${run.community})`;
       sh(`git commit -m "${commitMsg.replace(/"/g, '\\"')}"`, { cwd: workDir });
-      // stderr inherit 让 push 进度直通 workflow log;stdout pipe 避免污染脚本末尾输出。
-      execSync(`git push -f origin HEAD:${branch}`, {
-        cwd: workDir,
-        stdio: ['ignore', 'pipe', 'inherit'],
-      });
+      const forkToken2 = process.env.ATOMGIT_ACCEPTER_TOKEN;
+      const forkOwner2 = process.env.ATOMGIT_FORK_OWNER;
+      const forkRepo2 = process.env.ATOMGIT_FORK_REPO;
+      const pushUrl = `https://oauth2:${forkToken2}@atomgit.com/${forkOwner2}/${forkRepo2}.git`;
+      const pushPublic = `https://atomgit.com/${forkOwner2}/${forkRepo2}.git`;
+      sh(`git remote set-url fork ${pushUrl}`, { cwd: workDir });
+      try {
+        execSync(`git push -f fork HEAD:${branch}`, {
+          cwd: workDir,
+          stdio: ['ignore', 'pipe', 'inherit'],
+        });
+        sh(`git remote set-url fork ${pushPublic}`, { cwd: workDir });
+      } catch (pushErr) {
+        sh(`git remote set-url fork ${pushPublic}`, { cwd: workDir });
+        throw pushErr;
+      }
       pushed = true;
       log(`[incorporate-review] ✅ pushed to ${branch}`);
 

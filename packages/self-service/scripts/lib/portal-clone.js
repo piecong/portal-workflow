@@ -1,7 +1,6 @@
 // portal 仓持久缓存 clone(多 portal 通用,详见 ADR-0018)。
-// 大仓 fresh clone 在 CI 上太贵(openEuler-portal ~3min),self-hosted runner 复用
-// $HOME/portal-workflow-data/<repo>/。token 走 URL 内联而非 git config,每次操作
-// 完用 stripTokenFromRemote 把 origin 切回无 token,避免落盘泄漏。
+// ADR-0032:双 remote 模型 — origin=上游(fetch/rebase 基线),fork=accepter 的 fork(推送)。
+// token 走 URL 内联而非 git config,每次操作完 strip 回无 token,避免落盘泄漏。
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -85,48 +84,67 @@ async function migrateLegacyCache() {
   }
 }
 
-async function freshClone({ owner, repo, token, dir, branch, depth = 50 }) {
+// clone 上游仓(origin),然后加 fork remote。
+// 缓存布局按 <upstreamRepo> 分目录(同上游仓不同 accepter 共享 base cache,feature 分支各自 checkout)。
+async function freshClone({ upstreamOwner, upstreamRepo, forkOwner, forkRepo, upstreamToken, forkToken, dir, branch, depth = 50 }) {
   const parent = path.dirname(dir);
   await fs.mkdir(parent, { recursive: true });
   await fs.rm(dir, { recursive: true, force: true });
-  const url = cloneUrl({ owner, repo, token });
-  log(`fresh clone --depth ${depth} --branch ${branch} ${maskedUrl(url)} → ${dir}`);
-  // 显式 --branch:--depth 隐含 --single-branch 只拉远端 HEAD,而仓库 HEAD 跟
-  // portals.yml default_branch 可能不一致,会让下游 checkout origin/<default> exit 128。
+  const upstreamUrl = cloneUrl({ owner: upstreamOwner, repo: upstreamRepo, token: upstreamToken });
+  log(`fresh clone --depth ${depth} --branch ${branch} ${maskedUrl(upstreamUrl)} → ${dir}`);
   if (!branch) throw new Error('freshClone: branch required');
-  await runCmd('git', ['clone', `--depth=${depth}`, '--branch', branch, url, dir], { timeout: 900000 });
-  await stripTokenFromRemote(dir, { owner, repo });
+  await runCmd('git', ['clone', `--depth=${depth}`, '--branch', branch, upstreamUrl, dir], { timeout: 900000 });
+  await stripTokenFromRemote(dir, 'origin', { owner: upstreamOwner, repo: upstreamRepo });
+  // 加 fork remote(accepter 的 fork 仓)
+  const forkUrl = cloneUrl({ owner: forkOwner, repo: forkRepo, token: forkToken });
+  await runCmd('git', ['remote', 'add', 'fork', forkUrl], { cwd: dir });
+  await stripTokenFromRemote(dir, 'fork', { owner: forkOwner, repo: forkRepo });
 }
 
-async function stripTokenFromRemote(dir, { owner, repo }) {
+async function stripTokenFromRemote(dir, remoteName, { owner, repo }) {
   try {
-    await runCmd('git', ['remote', 'set-url', 'origin', publicRemoteUrl({ owner, repo })], { cwd: dir });
+    await runCmd('git', ['remote', 'set-url', remoteName, publicRemoteUrl({ owner, repo })], { cwd: dir });
   } catch (e) {
-    log(`(stripTokenFromRemote 失败,但已 clone 成功: ${e.message})`);
+    log(`(stripTokenFromRemote ${remoteName} 失败: ${e.message})`);
   }
 }
 
-async function refreshCache({ owner, repo, token, dir, defaultBranch }) {
+async function stripAllTokens(dir, { upstreamOwner, upstreamRepo, forkOwner, forkRepo }) {
+  await stripTokenFromRemote(dir, 'origin', { owner: upstreamOwner, repo: upstreamRepo }).catch(() => {});
+  await stripTokenFromRemote(dir, 'fork', { owner: forkOwner, repo: forkRepo }).catch(() => {});
+}
+
+async function refreshCache({ upstreamOwner, upstreamRepo, forkOwner, forkRepo, upstreamToken, forkToken, dir, defaultBranch }) {
   log(`refresh existing cache ${dir} (branch=${defaultBranch})`);
-  const url = cloneUrl({ owner, repo, token });
+  const upstreamUrl = cloneUrl({ owner: upstreamOwner, repo: upstreamRepo, token: upstreamToken });
+  const forkUrl = cloneUrl({ owner: forkOwner, repo: forkRepo, token: forkToken });
   try {
-    await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+    // origin 指上游,fetch base 分支
+    await runCmd('git', ['remote', 'set-url', 'origin', upstreamUrl], { cwd: dir });
     await runCmd('git', ['fetch', '--depth=50', 'origin', defaultBranch], { cwd: dir, timeout: 300000 });
-    // 必须先 detach 再 reset:reset --hard 作用于 HEAD 当前 branch ref,如果 cache 上次
-    // 留在 feature/issue-N,会把该 branch 整个改写到 master sha → recoverFeatureBranch 救不回来。
     await runCmd('git', ['-c', 'advice.detachedHead=false', 'checkout', '-f', '--detach', `origin/${defaultBranch}`], { cwd: dir });
     await runCmd('git', ['reset', '--hard', `origin/${defaultBranch}`], { cwd: dir });
     await runCmd('git', ['clean', '-fdx', '-e', 'node_modules'], { cwd: dir });
-    await stripTokenFromRemote(dir, { owner, repo });
+    // fork remote 也要确保 URL 正确(accepter 可能变了)
+    try {
+      await runCmd('git', ['remote', 'set-url', 'fork', forkUrl], { cwd: dir });
+    } catch {
+      // fork remote 不存在(旧 cache),加一个
+      await runCmd('git', ['remote', 'add', 'fork', forkUrl], { cwd: dir });
+    }
+    await stripAllTokens(dir, { upstreamOwner, upstreamRepo, forkOwner, forkRepo });
     return true;
   } catch (e) {
     log(`refresh failed (${e.message}),退回 fresh clone`);
-    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+    await stripAllTokens(dir, { upstreamOwner, upstreamRepo, forkOwner, forkRepo }).catch(() => {});
     return false;
   }
 }
 
-// 返回 working dir。完成时 .git 健康、HEAD 在 featureBranch 上(若传)、origin 是无 token URL。
+// 返回 working dir。完成时 .git 健康、HEAD 在 featureBranch 上(若传)、origin/fork 是无 token URL。
+// ADR-0032:origin=上游(fetch 基线),fork=accepter 的 fork(推送目标)。
+// ATOMGIT_ACCEPTER_TOKEN 用于 fork 操作;ATOMGIT_TOKEN 用于 upstream fetch。
+// ATOMGIT_FORK_OWNER + ATOMGIT_FORK_REPO 指明 accepter 的 fork 仓位置。
 export async function prepareWorkingCopy({
   owner,
   repo,
@@ -135,71 +153,77 @@ export async function prepareWorkingCopy({
   cacheRoot = PORTAL_CACHE_ROOT,
 } = {}) {
   if (!owner || !repo) throw new Error('prepareWorkingCopy: owner/repo required');
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const upstreamToken = process.env.ATOMGIT_TOKEN;
+  if (!upstreamToken) throw new Error('ATOMGIT_TOKEN not set');
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  if (!forkToken) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set — ADR-0032 fork model requires accepter token');
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  if (!forkOwner || !forkRepo) throw new Error('ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO not set — accepter fork identity required');
 
   await migrateLegacyCache();
 
-  // 目录名只用 <repo>;多 owner 部署用 PORTAL_CACHE_DIR 覆盖 cacheRoot 隔离。
   const dir = cacheRoot === PORTAL_CACHE_ROOT
     ? portalCacheDir({ repo })
     : path.join(cacheRoot, repo);
   const gitDir = path.join(dir, '.git');
 
   if (await dirExists(gitDir)) {
-    const ok = await refreshCache({ owner, repo, token, dir, defaultBranch });
-    if (!ok) await freshClone({ owner, repo, token, dir, branch: defaultBranch });
+    const ok = await refreshCache({ upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo, upstreamToken, forkToken, dir, defaultBranch });
+    if (!ok) await freshClone({ upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo, upstreamToken, forkToken, dir, branch: defaultBranch });
   } else {
-    await freshClone({ owner, repo, token, dir, branch: defaultBranch });
+    await freshClone({ upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo, upstreamToken, forkToken, dir, branch: defaultBranch });
   }
 
   if (featureBranch) {
+    // feature 分支基于 upstream(origin)最新 default,不基于 fork(可能过时)
     await runCmd('git', ['checkout', '-B', featureBranch, `origin/${defaultBranch}`], { cwd: dir });
   }
   return dir;
 }
 
-// /retry-pr 自愈:cache 被清后从远端 fetch feature 分支恢复(上轮失败 push 留下的脏 commit 还在远端)。
+// /retry-pr 自愈:从 fork remote 恢复 feature 分支。
 export async function recoverFeatureBranch({ owner, repo, defaultBranch = 'master', featureBranch, cacheRoot } = {}) {
   if (!featureBranch) throw new Error('recoverFeatureBranch: featureBranch required');
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  if (!forkToken) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set');
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  if (!forkOwner || !forkRepo) throw new Error('ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO not set');
 
   const dir = await prepareWorkingCopy({ owner, repo, defaultBranch, cacheRoot });
-  const url = cloneUrl({ owner, repo, token });
-  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  const forkUrl = cloneUrl({ owner: forkOwner, repo: forkRepo, token: forkToken });
+  await runCmd('git', ['remote', 'set-url', 'fork', forkUrl], { cwd: dir });
   try {
-    // 浅克隆下 fetch 裸分支名只更 FETCH_HEAD,不建 refs/remotes/origin/<branch>,
-    // 下游 checkout exit 128。显式 refspec 强制建立远端跟踪引用。
-    const refspec = `+refs/heads/${featureBranch}:refs/remotes/origin/${featureBranch}`;
+    const refspec = `+refs/heads/${featureBranch}:refs/remotes/fork/${featureBranch}`;
     try {
-      await runCmd('git', ['fetch', '--depth=50', 'origin', refspec], { cwd: dir, timeout: 300000 });
+      await runCmd('git', ['fetch', '--depth=50', 'fork', refspec], { cwd: dir, timeout: 300000 });
     } catch (e) {
-      throw new Error(`远端 ${owner}/${repo} 没有 ${featureBranch} 分支(${e.message}) — cache 已重建但无 feature 分支可恢复,需要 /accept 重头跑`);
+      throw new Error(`fork ${forkOwner}/${forkRepo} 没有 ${featureBranch} 分支(${e.message}) — 需 /accept 重头跑`);
     }
-    await runCmd('git', ['checkout', '-B', featureBranch, `origin/${featureBranch}`], { cwd: dir });
-    log(`✅ 已从远端恢复 ${featureBranch}`);
+    await runCmd('git', ['checkout', '-B', featureBranch, `fork/${featureBranch}`], { cwd: dir });
+    log(`✅ 已从 fork 恢复 ${featureBranch}`);
   } finally {
-    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+    await stripAllTokens(dir, { upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo }).catch(() => {});
   }
   return dir;
 }
 
-// 单 token 模型(ADR-0020):全程 ATOMGIT_TOKEN,远端分支不存在时 atomgit 会自动建,
-// 不需要 ensureRemoteBranch。
+// ADR-0032:push 到 fork remote(accepter 的 fork 仓),不再推上游。
+// ATOMGIT_ACCEPTER_TOKEN 注入 fork URL;ATOMGIT_FORK_OWNER/ATOMGIT_FORK_REPO 指明目标。
 export async function pushToRemote({ dir, owner, repo, branch, force = true } = {}) {
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('pushToRemote: ATOMGIT_TOKEN required');
-  const url = cloneUrl({ owner, repo, token });
-  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
+  if (!forkToken) throw new Error('pushToRemote: ATOMGIT_ACCEPTER_TOKEN required');
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  if (!forkOwner || !forkRepo) throw new Error('pushToRemote: ATOMGIT_FORK_OWNER / ATOMGIT_FORK_REPO required');
+  const forkUrl = cloneUrl({ owner: forkOwner, repo: forkRepo, token: forkToken });
+  await runCmd('git', ['remote', 'set-url', 'fork', forkUrl], { cwd: dir });
   try {
-    // 纯 --force 而非 --force-with-lease:浅克隆 + 显式 refspec fetch 会让 lease 判定 "stale info"
-    // 客户端拒绝,误以为是 token 权限。feature/issue-N 由 bot 独占管理(concurrency 按 issue 串行,
-    // 无手工 push 入口),force 安全。HEAD:refs/heads/<branch> 让 atomgit 按 HEAD 自动建分支。
-    const args = ['push', force ? '--force' : '', 'origin', `HEAD:refs/heads/${branch}`].filter(Boolean);
+    const args = ['push', force ? '--force' : '', 'fork', `HEAD:refs/heads/${branch}`].filter(Boolean);
     await runCmd('git', args, { cwd: dir, timeout: 300000 });
   } finally {
-    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+    await stripAllTokens(dir, { upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo }).catch(() => {});
   }
 }
 
@@ -211,11 +235,14 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true } = 
 export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'master' } = {}) {
   if (!dir) throw new Error('rebaseOntoDefault: dir required');
   if (!owner || !repo) throw new Error('rebaseOntoDefault: owner/repo required');
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('rebaseOntoDefault: ATOMGIT_TOKEN required');
+  const upstreamToken = process.env.ATOMGIT_TOKEN;
+  if (!upstreamToken) throw new Error('rebaseOntoDefault: ATOMGIT_TOKEN required');
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
 
-  const url = cloneUrl({ owner, repo, token });
-  await runCmd('git', ['remote', 'set-url', 'origin', url], { cwd: dir });
+  // fetch 从 upstream(origin),不是 fork
+  const upstreamUrl = cloneUrl({ owner, repo, token: upstreamToken });
+  await runCmd('git', ['remote', 'set-url', 'origin', upstreamUrl], { cwd: dir });
 
   try {
     await runCmd('git', ['fetch', '--depth=50', 'origin', defaultBranch], {
@@ -230,7 +257,6 @@ export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'mas
       await runCmd('git', ['rev-parse', 'HEAD'], { cwd: dir, captureStdout: true })
     ).trim();
 
-    // HEAD^ 取不到(initial commit / 浅克隆裁掉)→ 走一遍 rebase 由 git 自己判定。
     let headParent = '';
     try {
       headParent = (
@@ -300,7 +326,6 @@ export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'mas
       const conflictSet = new Set(conflictPaths);
       const nonConflictFiles = ourFiles.filter((f) => !conflictSet.has(f));
 
-      // reset 到 master-new,非冲突文件 checkout 回我们版本;冲突文件保持 master-new 等 developer 重写。
       await runCmd('git', ['reset', '--hard', `origin/${defaultBranch}`], { cwd: dir });
       for (const f of nonConflictFiles) {
         try {
@@ -324,7 +349,11 @@ export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'mas
       };
     }
   } finally {
-    await stripTokenFromRemote(dir, { owner, repo }).catch(() => {});
+    if (forkOwner && forkRepo) {
+      await stripAllTokens(dir, { upstreamOwner: owner, upstreamRepo: repo, forkOwner, forkRepo }).catch(() => {});
+    } else {
+      await stripTokenFromRemote(dir, 'origin', { owner, repo }).catch(() => {});
+    }
   }
 }
 
