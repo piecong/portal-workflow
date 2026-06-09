@@ -10,10 +10,6 @@ name: "[3·派生] community-preview PR 预览 (AtomGit)"
 run-name: "Community preview ← atomgit !${{ github.event.client_payload.atomgit_pr || github.event.inputs.pr || '?' }}"
 
 on:
-  push:
-    # push trigger 只用于让 GitHub 不在"workflow 文件变更"时误触;
-    # paths 过滤到不可能存在的路径,实际 push 永远不会命中这个 trigger。
-    paths: ['.github/workflows/community-preview.yml-NEVER-TRIGGER']
   repository_dispatch:
     types: [preview-requested]
   issue_comment:
@@ -53,6 +49,7 @@ jobs:
   preview:
     runs-on: portal-ci-x86
     # 三路触发:repository_dispatch(mirror) / issue_comment(/retry-preview) / workflow_dispatch(手动)
+    # GitHub 对 push event 创建的 workflow run(0-job → "failure")是已知行为,无法从 YAML 阻止。
     if: >
       (github.event_name == 'repository_dispatch') ||
       (github.event_name == 'issue_comment' &&
