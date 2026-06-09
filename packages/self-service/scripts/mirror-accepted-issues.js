@@ -39,6 +39,14 @@ const [owner, repo] = ghRepo.split('/');
 const MIRROR_TRACK_LABEL = 'mirror:atomgit';
 const DRY_RUN = process.env.MIRROR_DRY_RUN === '1';
 
+// 仓库名不含社区名时补上前缀,如 openGauss+website → openGauss-website;
+// 已含社区名的如 openEuler-portal 则保持不变。
+function bracketTag(alias, repo) {
+  const community = alias.split(/\s+/)[0].toLowerCase();
+  if (repo.toLowerCase().includes(community)) return repo;
+  return `${alias.split(/\s+/)[0]}-${repo}`;
+}
+
 // `kind:*` label 留在 GH mirror 上让 routeFromExisting / workflow guard 在 retry 路径知道老 mirror 走哪条链。
 // 老 `kind:portal` 标签等价于 `kind:self-service`(guard 只排除 `kind:geo`),不用迁移。
 // `community:<alias>` label 仅用于 GH issue 列表筛选,不参与路由判断。
@@ -345,9 +353,11 @@ async function mirrorOne({ portal, atomgitIssue, reason, route, acceptedBy, acce
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}#${atomgitIssue.number}`;
-  // 用 repo 而非 alias 区分多 portal — 同社区可能纳管多个仓(portal + 文档 + 论坛),alias 粒度不够。
-  // 06-push-pr.js 的 cleanTitle 正则同步认 `[mirror][<repo>]` 整段剥掉。
-  const title = `[mirror][${portalRepo}] ${atomgitIssue.title}`;
+  // 用 bracketTag 而非纯 repo — 仓库名不含社区名时补上前缀(如 openGauss-website),
+// 已含社区名的如 openEuler-portal 保持不变。同社区多仓(portal+文档)可区分。
+  // 06-push-pr.js 的 cleanTitle 正则同步认 `[mirror][<tag>]` 整段剥掉。
+  const tag = bracketTag(portal.alias, portalRepo);
+  const title = `[mirror][${tag}] ${atomgitIssue.title}`;
   const body = buildMirrorBody({ portal, atomgitIssue });
 
   if (DRY_RUN) {
@@ -421,7 +431,8 @@ async function mirrorPreviewPr({ portal, atomgitPr, reason, route, acceptedBy, a
   const portalOwner = portal.atomgit.owner;
   const portalRepo = portal.atomgit.repo;
   const key = `${portalOwner}/${portalRepo}!${atomgitPr.number}`;
-  const title = `[preview][${portalRepo}] PR #${atomgitPr.number}: ${atomgitPr.title || ''}`.slice(0, 200);
+  const tag = bracketTag(portal.alias, portalRepo);
+  const title = `[preview][${tag}] PR #${atomgitPr.number}: ${atomgitPr.title || ''}`.slice(0, 200);
 
   const atomgitPrUrl = `https://atomgit.com/${portalOwner}/${portalRepo}/pull/${atomgitPr.number}`;
   const marker = mirrorPrMarker({ owner: portalOwner, repo: portalRepo, number: atomgitPr.number });
