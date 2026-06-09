@@ -34,15 +34,22 @@ async function writeOutputs(portal, source, portalIssueNumber) {
   const issueStr = portalIssueNumber ? String(portalIssueNumber) : '';
 
   // ADR-0032:derive accepter identity + token + email.
-  // repository_dispatch path: ATOMGIT_FORK_OWNER/ATOMGIT_FORK_REPO already set from dispatch payload.
-  // issue_comment path: no payload → derive from ACCEPTED_BY_GH(GH comment author login) matched against ATOMGIT_USER_TOKENS keys.
-  // The token map keys are AtomGit IDs;ACCEPTED_BY_GH is a GitHub login — we try case-insensitive match.
+  // 核心原则:accepter = 在 AtomGit 原始 issue 上 /accept 的人,不是 GH 协调仓 /retry 的人。
+  // repository_dispatch 路径:payload `accepted_by` 直接给出。
+  // issue_comment(/retry)路径:从 state.json 恢复上次写入的 ACCEPTED_BY — accepter 身份在整个流程中不变。
   const dispatchForkOwner = process.env.ATOMGIT_FORK_OWNER || '';
   const dispatchForkRepo = process.env.ATOMGIT_FORK_REPO || '';
-  const acceptedByGh = process.env.ACCEPTED_BY_GH || process.env.ACCEPTED_BY || '';
   const userTokensRaw = process.env.ATOMGIT_USER_TOKENS;
 
   let acceptedBy = dispatchForkOwner;
+  // /retry 路径:从 state.json 恢复 accepter 身份
+  if (!acceptedBy) {
+    const state = await readState(parseIssueNumber());
+    if (state && state.accepted_by) {
+      acceptedBy = state.accepted_by;
+      log(`从 state.json 恢复 accepter: ${acceptedBy}`);
+    }
+  }
   let forkRepo = dispatchForkRepo;
   let accepterToken = '';
   let accepterEmail = '';
@@ -52,16 +59,9 @@ async function writeOutputs(portal, source, portalIssueNumber) {
       const parsed = JSON.parse(userTokensRaw);
       // format 2: array [{atomgit_id, atomgit_email, atomgit_token}]
       if (Array.isArray(parsed)) {
-        // dispatch path: fork owner already known,find matching entry
         if (acceptedBy) {
           const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === acceptedBy.toLowerCase());
           if (hit) { accepterToken = hit.atomgit_token; accepterEmail = hit.atomgit_email || ''; }
-        }
-        // issue_comment path: no fork owner → try matching GH login against atomgit_id
-        if (!acceptedBy && acceptedByGh) {
-          const ghLower = acceptedByGh.toLowerCase();
-          const hit = parsed.find(e => e.atomgit_id?.toLowerCase() === ghLower);
-          if (hit) { acceptedBy = hit.atomgit_id; accepterToken = hit.atomgit_token; accepterEmail = hit.atomgit_email || ''; }
         }
       }
       // format 1: plain map {id: token} or {id: {token, email}}
@@ -70,17 +70,6 @@ async function writeOutputs(portal, source, portalIssueNumber) {
           const val = parsed[acceptedBy] || parsed[acceptedBy.toLowerCase()];
           if (typeof val === 'string') { accepterToken = val; }
           else if (typeof val === 'object' && val.token) { accepterToken = val.token; accepterEmail = val.email || ''; }
-        }
-        if (!acceptedBy && acceptedByGh) {
-          const ghLower = acceptedByGh.toLowerCase();
-          for (const [key, val] of Object.entries(parsed)) {
-            if (key.toLowerCase() === ghLower) {
-              acceptedBy = key;
-              if (typeof val === 'string') { accepterToken = val; }
-              else if (typeof val === 'object' && val.token) { accepterToken = val.token; accepterEmail = val.email || ''; }
-              break;
-            }
-          }
         }
       }
     } catch { /* ignore */ }

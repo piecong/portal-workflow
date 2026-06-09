@@ -209,6 +209,7 @@ await writeState(env.issueNumber, {
   portal_branch: branch,
   portal_pr_number: prNumber,
   portal_pr_url: prUrl,
+  accepted_by: forkOwner,
 });
 
 // preview-deploy 派发失败不抛 — PR 已建是主里程碑,预览失败让 reviewer 自己 retry。

@@ -115,9 +115,8 @@ jobs:
       # ACCEPTER_TOKEN 由 resolve-portal 从 USER_TOKENS 解出后写入 $GITHUB_ENV。
       ATOMGIT_ACCEPTER_TOKEN: ''
       ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
-      # ADR-0032:GH comment author login,resolve-portal uses it to match against ATOMGIT_USER_TOKENS keys
-      # when dispatch payload is absent (issue_comment path).
-      ACCEPTED_BY_GH: ${{ github.event.comment.author.login || '' }}
+      # ADR-0032:GH comment author login 放在 job env 会被 GitHub 自动 mask(值匹配 secret),
+      # 所以不从 env 注入,改为 resolve-portal.js 直接从 github API 取评论者 login。
       ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       # commit 的 author/committer 信息 — 必须是 atomgit 平台任一注册账号(可以是 w-robot,
       # 不强求等于 ATOMGIT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错
