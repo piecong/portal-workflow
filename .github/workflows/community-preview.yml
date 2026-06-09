@@ -10,6 +10,10 @@ name: "[3·派生] community-preview PR 预览 (AtomGit)"
 run-name: "Community preview ← atomgit !${{ github.event.client_payload.atomgit_pr || github.event.inputs.pr || '?' }}"
 
 on:
+  push:
+    # push trigger 只用于让 GitHub 不在"workflow 文件变更"时误触;
+    # paths 过滤到不可能存在的路径,实际 push 永远不会命中这个 trigger。
+    paths: ['.github/workflows/community-preview.yml-NEVER-TRIGGER']
   repository_dispatch:
     types: [preview-requested]
   issue_comment:
