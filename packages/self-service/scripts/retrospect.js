@@ -253,6 +253,12 @@ if (category === 'workflow-prompt') {
   const portalPrTitle = `docs: 补充项目文档规则${portalIssue ? `(关联 #${portalIssue})` : ''}`;
   const portalPrBody = buildPortalPrBody({ changed, editSummary, portalIssue });
   const portalPrIssue = portalIssue && /^\d+$/.test(String(portalIssue)) ? portalIssue : undefined;
+  const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+  const forkRepo = process.env.ATOMGIT_FORK_REPO;
+  const forkPath = `${forkOwner}/${forkRepo}`;
+  // ADR-0032:跨仓 PR head=username:branch + fork_path=owner/repo
+  const prHead = `${forkOwner}:${featureBranch}`;
+
   const updatePortalPr = (number) =>
     updateAtomgitPR({
       owner: env.portalOwner,
@@ -261,6 +267,7 @@ if (category === 'workflow-prompt') {
       title: portalPrTitle,
       body: portalPrBody,
       issue: portalPrIssue,
+      accepterToken: true,
     });
 
   // 多轮 /retrospect 走同一分支:PR 已存在就 update(刷新 title/body,否则停在首次快照)。
@@ -269,8 +276,10 @@ if (category === 'workflow-prompt') {
   const existing = await listAtomgitPRs({
     owner: env.portalOwner,
     repo: env.portalRepo,
-    head: featureBranch,
+    head: prHead,
     state: 'open',
+    accepterToken: true,
+    forkPath,
   });
   if (existing.length > 0) {
     const num = existing[0].number;
@@ -282,11 +291,13 @@ if (category === 'workflow-prompt') {
       pr = await createAtomgitPR({
         owner: env.portalOwner,
         repo: env.portalRepo,
-        head: featureBranch,
+        head: prHead,
         base: env.portalDefaultBranch,
         title: portalPrTitle,
         body: portalPrBody,
         issue: portalPrIssue,
+        accepterToken: true,
+        forkPath,
       });
     } catch (e) {
       if (e instanceof PullRequestAlreadyExistsError) {
