@@ -103,7 +103,7 @@ const issue = await getIssue({
 const state = (await readState(env.issueNumber)) || {};
 const commitType = inferCommitType({ stat, issue, changeType: state.change_type });
 // 剥掉 `[mirror][<repo>]` 前缀 — 协调侧内部标记,atomgit 那边的 reviewer 看不懂也无意义。
-const cleanTitle = issue.title.replace(/^\s*\[mirror\](?:\[[^\]]+\])?\s*/i, '').trim();
+const cleanTitle = issue.title.replace(/^\s*\[([^\]-]+-mirror|mirror)\]\[[^\]]+\]\s*/i, '').replace(/^\s*\[mirror\](?:\[[^\]]+\])?\s*/i, '').trim();
 const commitMsg = `${commitType}: ${cleanTitle}`;
 
 const committed = await commitAll({ dir: portalDir, message: commitMsg, defaultBranch: env.portalDefaultBranch });
