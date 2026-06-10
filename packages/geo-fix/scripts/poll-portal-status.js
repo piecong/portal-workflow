@@ -4,7 +4,6 @@ import axios from 'axios';
 import {
   getPullRequest,
   listPullRequests,
-  closePullRequest,
   addIssueComment,
 } from './lib/atomgit-api.js';
 import { COMMUNITY_MAP, SUPPORTED_COMMUNITIES } from './lib/community-map.js';
@@ -133,18 +132,15 @@ async function cleanupStalePrs(activeIssueNumbers) {
           repo: cfg.portal_repo,
           issue_number: pr.number,
           body: [
-            `🧹 本 PR 由 geo-fix-workflow 自动关闭`,
+            `🧹 本 PR 对应的 [GEO] issue #${issueNum} 已不在 active 列表,PR 合并后关联 issue 将自动关闭`,
             ``,
-            `**原因**: 对应的 [GEO] issue #${issueNum} 已不在 active 列表`,
-            ``,
-            `<!-- geo-stale-closed v1 issue=${issueNum} at=${new Date().toISOString()} -->`,
+            `<!-- geo-stale-notice v1 issue=${issueNum} at=${new Date().toISOString()} -->`,
           ].join('\n'),
         });
-        await closePullRequest({ owner: cfg.portal_owner, repo: cfg.portal_repo, number: pr.number });
-        log(`    ✅ closed`);
+        log(`    ✅ notice posted`);
         closedList.push({ community, portal: `${cfg.portal_owner}/${cfg.portal_repo}`, pr_number: pr.number, branch: ref, issue_number: issueNum });
       } catch (err) {
-        log(`    ❌ close failed: ${err.message}`);
+        log(`    ❌ notice failed: ${err.message}`);
       }
     }
   }

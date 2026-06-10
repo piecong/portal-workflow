@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs';
 import { getIssue } from './lib/github-api.js';
 import { findByMirrorMarker, defaultPortal, parseMirrorMarker } from 'portal-registry';
+import { readState } from './lib/work-context.js';
 
 function log(msg) {
   console.log(`[resolve-portal] ${msg}`);

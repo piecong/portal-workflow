@@ -164,7 +164,7 @@ async function cmdDeploy(args) {
   ghaNotice(`deploy ${args.portalOwner}/${args.portalRepo}#${args.pr} ref=${prInfo.prRef} (head=${prInfo.branch}@${prInfo.sha.slice(0, 8)}) -> ${name}`);
 
   // 1) 建 per-PR clone-token Secret (AtomGit PAT)
-  const cloneToken = process.env.PREVIEW_CLONE_TOKEN || process.env.ATOMGIT_TOKEN;
+  const cloneToken = process.env.PREVIEW_CLONE_TOKEN || process.env.ATOMGIT_ROBOT_TOKEN;
   const cloneSecret = `${name}-clone`;
   if (cloneToken) {
     const sy =
@@ -174,7 +174,7 @@ async function cmdDeploy(args) {
     const r = await kubectl(['apply', '-f', '-'], { ns: NAMESPACE, input: sy });
     log(r.stdout + r.stderr);
   } else {
-    log('⚠️ 无 PREVIEW_CLONE_TOKEN / ATOMGIT_TOKEN, pod 将匿名 clone (只对 public 仓有效)');
+    log('⚠️ 无 PREVIEW_CLONE_TOKEN / ATOMGIT_ROBOT_TOKEN, pod 将匿名 clone (只对 public 仓有效)');
   }
 
   // 2) 渲染并 apply 主 manifest

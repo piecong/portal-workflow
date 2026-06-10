@@ -8,9 +8,13 @@ function log(msg) {
   console.error(`[${ts}] atomgit-api ${msg}`);
 }
 
+// ADR-0032:三 client 分工(跟 self-service atomgit-api.js 对齐):
+//   client() — 读取 + 评论,走 ATOMGIT_ROBOT_TOKEN(w-robot)。
+//   accepterClient() — fork/push/PR,走 ATOMGIT_ACCEPTER_TOKEN(谁 /accept 就是谁)。
+//   不兜底:缺 token 直接挂。ATOMGIT_TOKEN(admin)已移除。
 function client() {
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const token = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN not set');
   return axios.create({
     baseURL: BASE,
     headers: {
@@ -24,28 +28,9 @@ function client() {
   });
 }
 
-// ADR-0032:accepter 专用 client,fork/push/PR 用。
 function accepterClient() {
   const token = process.env.ATOMGIT_ACCEPTER_TOKEN;
   if (!token) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set');
-  return axios.create({
-    baseURL: BASE,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'geo-fix-workflow',
-    },
-    timeout: 30000,
-    validateStatus: (s) => s < 500,
-  });
-}
-
-// 评论用 ROBOT_TOKEN 署名 w-robot 跟 commit author 对齐,fallback ATOMGIT_TOKEN(老环境)。
-// 跟 self-service 侧 commentClient 对齐,详见 ADR-0029。
-function commentClient() {
-  const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
   return axios.create({
     baseURL: BASE,
     headers: {
@@ -174,7 +159,7 @@ export async function findIssueByTitlePrefix({ owner, repo, prefix, state = 'all
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      const res = await commentClient().post(
+      const res = await client().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
       );
@@ -238,24 +223,11 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
   payload.close_related_issue = true;
   return retry(
     async () => {
-      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);
+      const res = await c.patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);
       rejectOn4xx(res, 'updatePullRequest');
       return res.data;
     },
     { label: `updatePullRequest(${owner}/${repo}#${number})` }
-  );
-}
-
-export async function closePullRequest({ owner, repo, number }) {
-  return retry(
-    async () => {
-      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, {
-        state: 'closed',
-      });
-      rejectOn4xx(res, 'closePullRequest');
-      return res.data;
-    },
-    { label: `closePullRequest(${owner}/${repo}#${number})` }
   );
 }
 

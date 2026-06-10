@@ -16,8 +16,8 @@ function log(msg) {
 }
 
 function client(token) {
-  const t = token || process.env.ATOMGIT_TOKEN;
-  if (!t) throw new Error('ATOMGIT_TOKEN not set');
+  const t = token || process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!t) throw new Error('ATOMGIT_ROBOT_TOKEN not set');
   return axios.create({
     baseURL: BASE,
     headers: {

@@ -93,7 +93,7 @@ jobs:
       AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5' }}
       AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
       AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
-      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
       ATOMGIT_ACCEPTER_TOKEN: ''
       ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
@@ -560,7 +560,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
           ISSUE_NUMBER: ${{ steps.target.outputs.gh_mirror }}
           PORTAL_OWNER: ${{ steps.target.outputs.owner }}
           PORTAL_REPO_NAME: ${{ steps.target.outputs.repo }}

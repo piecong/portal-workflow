@@ -42,7 +42,7 @@ runs:
       id: run
       shell: bash
       env:
-        ATOMGIT_TOKEN: ${{ env.ATOMGIT_TOKEN }}
+        ATOMGIT_ROBOT_TOKEN: ${{ env.ATOMGIT_ROBOT_TOKEN }}
         IN_DIR: ${{ inputs.portal_dir }}
         IN_OWNER: ${{ inputs.owner }}
         IN_REPO: ${{ inputs.repo }}
@@ -52,8 +52,8 @@ runs:
         IN_BODY: ${{ inputs.pr_body }}
       run: |
         set -euo pipefail
-        if [ -z "${ATOMGIT_TOKEN:-}" ]; then
-          echo "❌ env.ATOMGIT_TOKEN 未注入"; exit 1
+        if [ -z "${ATOMGIT_ROBOT_TOKEN:-}" ]; then
+          echo "❌ env.ATOMGIT_ROBOT_TOKEN 未注入"; exit 1
         fi
         node "${{ github.workspace }}/packages/self-service/scripts/lib/atomgit-pr-cli.mjs" \
           --dir="$IN_DIR" \

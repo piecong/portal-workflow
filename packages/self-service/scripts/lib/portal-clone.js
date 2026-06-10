@@ -143,7 +143,7 @@ async function refreshCache({ upstreamOwner, upstreamRepo, forkOwner, forkRepo, 
 
 // 返回 working dir。完成时 .git 健康、HEAD 在 featureBranch 上(若传)、origin/fork 是无 token URL。
 // ADR-0032:origin=上游(fetch 基线),fork=accepter 的 fork(推送目标)。
-// ATOMGIT_ACCEPTER_TOKEN 用于 fork 操作;ATOMGIT_TOKEN 用于 upstream fetch。
+// ATOMGIT_ACCEPTER_TOKEN 用于 fork 操作;ATOMGIT_ROBOT_TOKEN 用于 upstream fetch。
 // ATOMGIT_FORK_OWNER + ATOMGIT_FORK_REPO 指明 accepter 的 fork 仓位置。
 export async function prepareWorkingCopy({
   owner,
@@ -153,8 +153,8 @@ export async function prepareWorkingCopy({
   cacheRoot = PORTAL_CACHE_ROOT,
 } = {}) {
   if (!owner || !repo) throw new Error('prepareWorkingCopy: owner/repo required');
-  const upstreamToken = process.env.ATOMGIT_TOKEN;
-  if (!upstreamToken) throw new Error('ATOMGIT_TOKEN not set');
+  const upstreamToken = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!upstreamToken) throw new Error('ATOMGIT_ROBOT_TOKEN not set');
   const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN;
   if (!forkToken) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set — ADR-0032 fork model requires accepter token');
   const forkOwner = process.env.ATOMGIT_FORK_OWNER;
@@ -241,8 +241,8 @@ export async function pushToRemote({ dir, owner, repo, branch, force = true } = 
 export async function rebaseOntoDefault({ dir, owner, repo, defaultBranch = 'master' } = {}) {
   if (!dir) throw new Error('rebaseOntoDefault: dir required');
   if (!owner || !repo) throw new Error('rebaseOntoDefault: owner/repo required');
-  const upstreamToken = process.env.ATOMGIT_TOKEN;
-  if (!upstreamToken) throw new Error('rebaseOntoDefault: ATOMGIT_TOKEN required');
+  const upstreamToken = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!upstreamToken) throw new Error('rebaseOntoDefault: ATOMGIT_ROBOT_TOKEN required');
   const forkOwner = process.env.ATOMGIT_FORK_OWNER;
   const forkRepo = process.env.ATOMGIT_FORK_REPO;
 

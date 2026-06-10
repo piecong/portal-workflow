@@ -44,7 +44,6 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
       ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       GIT_AUTHOR_NAME: ${{ vars.GIT_AUTHOR_NAME || 'portal-workflow-bot' }}
       GIT_AUTHOR_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local' }}

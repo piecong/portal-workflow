@@ -116,8 +116,8 @@ export function portalCacheDir(run) {
 }
 
 export function clonePortal(run) {
-  const upstreamToken = process.env.ATOMGIT_TOKEN;
-  if (!upstreamToken) throw new Error('ATOMGIT_TOKEN missing');
+  const upstreamToken = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!upstreamToken) throw new Error('ATOMGIT_ROBOT_TOKEN missing');
   const forkToken = process.env.ATOMGIT_ACCEPTER_TOKEN
   if (!forkToken) throw new Error('ATOMGIT_ACCEPTER_TOKEN missing — ADR-0032 fork model');
   const forkOwner = process.env.ATOMGIT_FORK_OWNER

@@ -34,7 +34,10 @@ runs:
       id: run
       shell: bash
       env:
-        ATOMGIT_TOKEN: ${{ env.ATOMGIT_TOKEN }}
+        ATOMGIT_ROBOT_TOKEN: ${{ env.ATOMGIT_ROBOT_TOKEN }}
+        ATOMGIT_ACCEPTER_TOKEN: ${{ env.ATOMGIT_ACCEPTER_TOKEN }}
+        ATOMGIT_FORK_OWNER: ${{ env.ATOMGIT_FORK_OWNER }}
+        ATOMGIT_FORK_REPO: ${{ env.ATOMGIT_FORK_REPO }}
         IN_OWNER: ${{ inputs.owner }}
         IN_REPO: ${{ inputs.repo }}
         IN_DEFAULT_BRANCH: ${{ inputs.default_branch }}
@@ -42,8 +45,8 @@ runs:
         PORTAL_CACHE_DIR: ${{ inputs.cache_dir }}
       run: |
         set -euo pipefail
-        if [ -z "${ATOMGIT_TOKEN:-}" ]; then
-          echo "❌ env.ATOMGIT_TOKEN 未注入,在 workflow 的 env 里配 ATOMGIT_TOKEN=secrets.ATOMGIT_TOKEN"
+        if [ -z "${ATOMGIT_ROBOT_TOKEN:-}" ]; then
+          echo "❌ env.ATOMGIT_ROBOT_TOKEN 未注入,在 workflow 的 env 里配 ATOMGIT_ROBOT_TOKEN=secrets.ATOMGIT_ROBOT_TOKEN"
           exit 1
         fi
         OUT=$(node --input-type=module -e "

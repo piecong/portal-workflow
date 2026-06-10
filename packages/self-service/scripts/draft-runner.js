@@ -45,15 +45,15 @@ function filterNonDraftComments(comments) {
 }
 
 async function main() {
-  // 不再做 process.env.ATOMGIT_TOKEN = ROBOT_TOKEN 整体 swap:
+  // ADR-0032:read + write 全走 ATOMGIT_ROBOT_TOKEN(w-robot);不需要 token swap。
   //   - read(listIssueComments / getIssue)需要 admin 权限 — 新加的 portal w-robot 可能
   //     还没被授权 read,被 swap 后会 401/403 失败
   //   - write(草案回评、响应 marker 回评)— addIssueComment 内部走 commentClient(),
   //     已自动用 ROBOT_TOKEN 署名 w-robot
   if (process.env.ATOMGIT_ROBOT_TOKEN) {
-    log('ATOMGIT_ROBOT_TOKEN set: 草案评论将署名 w-robot;read API 仍走 ATOMGIT_TOKEN (admin)');
+    log('ATOMGIT_ROBOT_TOKEN set: read + write 全走 w-robot');
   } else {
-    log('⚠ ATOMGIT_ROBOT_TOKEN not set, 草案评论署名将降级为 admin');
+    log('⚠ ATOMGIT_ROBOT_TOKEN not set, 无法操作 atomgit');
   }
 
   const atomgitOwner = process.env.ATOMGIT_OWNER;
@@ -179,11 +179,11 @@ async function main() {
 }
 
 // atomgit-api.js 没暴露 getIssue,这里就近一行调 — 不引入新 lib 接口(避免本 PR 范围扩散)。
-// BASE / API_PREFIX / token 复用 atomgit-api.js 同一 env (ATOMGIT_API_BASE / ATOMGIT_TOKEN)
+// BASE / API_PREFIX / token 复用 atomgit-api.js 同一 env (ATOMGIT_API_BASE / ATOMGIT_ROBOT_TOKEN)
 async function fetchAtomgitIssue({ owner, repo, number }) {
   const base = process.env.ATOMGIT_API_BASE || 'https://api.atomgit.com';
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const token = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN not set');
   const url = `${base}/api/v5/repos/${owner}/${repo}/issues/${number}`;
   const { default: axios } = await import('axios');
   const res = await axios.get(url, {

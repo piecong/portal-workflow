@@ -17,9 +17,13 @@ export function atomgitPrWebUrl({ owner, repo, number }) {
   return `https://atomgit.com/${owner}/${repo}/pull/${number}`;
 }
 
+// ADR-0032:三 client 分工:
+//   client() — 读取 + 评论,走 ATOMGIT_ROBOT_TOKEN(w-robot),署名一致。
+//   accepterClient() — fork/push/PR,走 ATOMGIT_ACCEPTER_TOKEN(谁 /accept 就是谁的 token)。
+//   不兜底:缺 token 直接挂。ATOMGIT_TOKEN(admin)已移除,不再使用。
 function client() {
-  const token = process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_TOKEN not set');
+  const token = process.env.ATOMGIT_ROBOT_TOKEN;
+  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN not set');
   return axios.create({
     baseURL: BASE,
     headers: {
@@ -33,32 +37,9 @@ function client() {
   });
 }
 
-// accepter 专用 client:fork/push/PR 走 /accept 评论者的 token,归属链统一。
-// ATOMGIT_ACCEPTER_TOKEN 由 mirror dispatch 注入(从 ATOMGIT_USER_TOKENS JSON 解出)。
 function accepterClient() {
   const token = process.env.ATOMGIT_ACCEPTER_TOKEN;
   if (!token) throw new Error('ATOMGIT_ACCEPTER_TOKEN not set — 需在 ATOMGIT_USER_TOKENS 中配置 accepter 的 token');
-  return axios.create({
-    baseURL: BASE,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'portal-workflow',
-    },
-    timeout: 30000,
-    validateStatus: (s) => s < 500,
-  });
-}
-
-// 评论专用 client:署名 w-robot 而不是 admin,跟 commit author 对齐,
-// 避免上游看到 "commit 是 w-robot、评论是 admin" 的割裂感。
-// ROBOT_TOKEN 缺失时 fallback admin(本地脚本 / 老环境兜底)。
-// 只用于写评论 — 仓库状态变更(createPullRequest / addLabels 等)仍走 admin,
-// 机器人账号通常没权限。详见 ADR-0029。
-function commentClient() {
-  const token = process.env.ATOMGIT_ROBOT_TOKEN || process.env.ATOMGIT_TOKEN;
-  if (!token) throw new Error('ATOMGIT_ROBOT_TOKEN / ATOMGIT_TOKEN not set');
   return axios.create({
     baseURL: BASE,
     headers: {
@@ -207,7 +188,7 @@ export async function listIssueComments({ owner, repo, issue_number, per_page = 
 export async function addIssueComment({ owner, repo, issue_number, body }) {
   return retry(
     async () => {
-      const res = await commentClient().post(
+      const res = await client().post(
         `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
         { body }
       );
@@ -215,21 +196,6 @@ export async function addIssueComment({ owner, repo, issue_number, body }) {
       return res.data;
     },
     { label: `addIssueComment(${owner}/${repo}#${issue_number})` }
-  );
-}
-
-// 用 admin token 评论 — 给斜杠命令(如 /close)用,社区机器人通常过滤 bot 账号。
-export async function addIssueCommentAsAdmin({ owner, repo, issue_number, body }) {
-  return retry(
-    async () => {
-      const res = await client().post(
-        `${API_PREFIX}/repos/${owner}/${repo}/issues/${issue_number}/comments`,
-        { body }
-      );
-      rejectOn4xx(res, 'addIssueCommentAsAdmin');
-      return res.data;
-    },
-    { label: `addIssueCommentAsAdmin(${owner}/${repo}#${issue_number})` }
   );
 }
 
@@ -254,7 +220,7 @@ export async function listPullRequestComments({ owner, repo, pull_number, per_pa
 export async function addPullRequestComment({ owner, repo, pull_number, body }) {
   return retry(
     async () => {
-      const res = await commentClient().post(
+      const res = await client().post(
         `${API_PREFIX}/repos/${owner}/${repo}/pulls/${pull_number}/comments`,
         { body }
       );
@@ -321,19 +287,6 @@ export async function updatePullRequest({ owner, repo, number, title, body, issu
       return res.data;
     },
     { label: `updatePullRequest(${owner}/${repo}#${number})` }
-  );
-}
-
-export async function closePullRequest({ owner, repo, number }) {
-  return retry(
-    async () => {
-      const res = await client().patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, {
-        state: 'closed',
-      });
-      rejectOn4xx(res, 'closePullRequest');
-      return res.data;
-    },
-    { label: `closePullRequest(${owner}/${repo}#${number})` }
   );
 }
 

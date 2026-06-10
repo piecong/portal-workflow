@@ -106,20 +106,17 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # ADR-0032:上游仓读取用 ATOMGIT_TOKEN(管理员);fork/push/PR 用 ATOMGIT_ACCEPTER_TOKEN(accepter)。
-      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-      # ADR-0032:JSON {atomgit_id: token} 映射,pipeline 从中按 acceptedBy 解出 token 写入 ACCEPTER_TOKEN。
+      # ADR-0032:上游仓读取用 ATOMGIT_ROBOT_TOKEN(w-robot);fork/push/PR 用 ATOMGIT_ACCEPTER_TOKEN(accepter)。
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
+      # ADR-0032:JSON [{atomgit_id, atomgit_email, atomgit_token}] 映射,pipeline 从中按 acceptedBy 解出 token 写入 ACCEPTER_TOKEN。
       ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
       # ADR-0032:accepter 的 fork 身份,由 mirror dispatch payload 的 accepted_by 注入;
       # fork_repo 由 resolve-portal 从 atomgit_repo + '-workflow' 推算(不占 dispatch payload 属性)。
       # ACCEPTER_TOKEN 由 resolve-portal 从 USER_TOKENS 解出后写入 $GITHUB_ENV。
       ATOMGIT_ACCEPTER_TOKEN: ''
       ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
-      # ADR-0032:GH comment author login 放在 job env 会被 GitHub 自动 mask(值匹配 secret),
-      # 所以不从 env 注入,改为 resolve-portal.js 直接从 github API 取评论者 login。
-      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       # commit 的 author/committer 信息 — 必须是 atomgit 平台任一注册账号(可以是 w-robot,
-      # 不强求等于 ATOMGIT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错
+      # 不强求等于 ROBOT_TOKEN 所属账号),否则服务端 hook 会 reject 并报错
       # "not allowed to push code"(误导,实际是 author 校验失败)。
       # 推荐用 w-robot 之类的机器人账号,让 PR 时间线显示"自动化提交"而不是某个真人。
       # 用 vars.* 而非 secrets.*:邮箱不算 secret,且仓库管理员能直接在 Variables 里查/改。

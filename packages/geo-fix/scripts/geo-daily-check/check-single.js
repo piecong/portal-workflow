@@ -82,9 +82,9 @@ function parseRepoUrl(repoUrl) {
 }
 
 function getRepoUrl(owner, repo) {
-  const token = process.env.ATOMGIT_TOKEN;
+  const token = process.env.ATOMGIT_ROBOT_TOKEN;
   if (!token) {
-    throw new Error('ATOMGIT_TOKEN 环境变量未设置');
+    throw new Error('ATOMGIT_ROBOT_TOKEN 环境变量未设置');
   }
   return `https://oauth2:${token}@atomgit.com/${owner}/${repo}.git`;
 }
@@ -289,7 +289,7 @@ async function createOrUpdateIssue(owner, repo, pages) {
   const title = `${titlePrefix} ${owner}/${repo}: ${pages.length} 个页面需要 SEO/GEO 配置`;
   const body = buildIssueBody(pages, owner, repo);
   
-  const dryRun = !process.env.ATOMGIT_TOKEN;
+  const dryRun = !process.env.ATOMGIT_ROBOT_TOKEN;
   
   if (dryRun) {
     log(`[dry-run] would create/update issue on ${owner}/${repo}: ${title}`);

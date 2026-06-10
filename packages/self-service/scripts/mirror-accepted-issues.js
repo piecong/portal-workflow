@@ -689,17 +689,12 @@ async function processPortal({ portal, existingAll }) {
 }
 
 async function main() {
-  // 不再做 process.env.ATOMGIT_TOKEN = ROBOT_TOKEN 的整体 swap:
-  //   - read(listIssues / listIssueComments / listPullRequests / listPullRequestComments)
-  //     需要 admin 权限 — w-robot 在新加的 portal(openGauss / openUBMC / UnifiedBus / HiFloat)
-  //     可能还没被授权 read,被 swap 后会 401/403 静默失败 → 候选漏扫
-  //   - write(回评 atomgit 原 issue) — atomgit-api.js 的 addIssueComment 内部已经走
-  //     commentClient(),它会优先用 ROBOT_TOKEN(署名 w-robot),缺失才降级到 admin token
-  // 所以 read 走 admin、write 走 robot 是自动的,不需要在这里 swap。
+  // ADR-0032:read + write 全走 ATOMGIT_ROBOT_TOKEN(w-robot);fork/push/PR 走 ATOMGIT_ACCEPTER_TOKEN。
+  // 不需要 token swap — atomgit-api.js client() 已统一用 ROBOT_TOKEN。
   if (process.env.ATOMGIT_ROBOT_TOKEN) {
-    console.log('[mirror] ATOMGIT_ROBOT_TOKEN set: 回评 atomgit 将署名 w-robot;read API 仍走 ATOMGIT_TOKEN (admin)');
+    console.log('[mirror] ATOMGIT_ROBOT_TOKEN set: 回评 atomgit 署名 w-robot;read API 也走 ROBOT_TOKEN');
   } else {
-    console.log('[mirror] ⚠ ATOMGIT_ROBOT_TOKEN not set, 回评 atomgit 署名将降级为 admin');
+    console.log('[mirror] ⚠ ATOMGIT_ROBOT_TOKEN not set, 将无法操作 atomgit');
   }
 
   const portals = loadPortals();
