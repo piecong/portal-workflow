@@ -277,7 +277,10 @@ export class PullRequestAlreadyExistsError extends Error {
 
 // ADR-0032:跨 fork PR 必须用 accepter token 创建 — admin token 只能从 owner repo 分支提 PR。
 // accepterToken=true 时走 accepterClient(),否则走 admin client()。
-export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false }) {
+// 跨仓 PR 参数(head + fork_path 必填):
+//   head: username:branch(如 piecong:feature/issue-2) — 跨仓时必须是 username:branch 格式,裸分支名 AtomGit 只在上游找返回 404。
+//   forkPath: owner/repo(如 piecong/vue-test-workflow) — 指定 fork 仓库路径,跨仓 PR 必填。
+export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false, forkPath }) {
   const c = accepterToken ? accepterClient() : client();
   return retry(
     async () => {
@@ -289,6 +292,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
         close_related_issue: true,
       };
       if (issue !== undefined && issue !== null) payload.issue = issue;
+      if (forkPath) payload.fork_path = forkPath;
       const res = await c.post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
       if (res.status >= 300) {
         const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
@@ -298,7 +302,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
       }
       return res.data;
     },
-    { label: `createPullRequest(${owner}/${repo}, head=${head})` }
+    { label: `createPullRequest(${owner}/${repo}, head=${head}${forkPath ? `, fork_path=${forkPath}` : ''})` }
   );
 }
 
@@ -344,8 +348,10 @@ export async function getPullRequest({ owner, repo, number }) {
   );
 }
 
-// AtomGit head 过滤偶发失灵,客户端再筛一遍。`owner:branch` 风格只取 branch 部分。
-export async function listPullRequests({ owner, repo, head, state = 'open', accepterToken = false }) {
+// AtomGit head 过滤偶发失灵,客户端再筛一遍。
+// head 参数:username:branch(跨仓 PR)或裸 branch(本仓 PR)。
+// API query 只传裸 branch;客户端按 head.ref 过滤 branch,再按 head.repo.full_name 过滤 fork 仓库。
+export async function listPullRequests({ owner, repo, head, state = 'open', accepterToken = false, forkPath }) {
   const c = accepterToken ? accepterClient() : client();
   const params = { state, per_page: 100 };
   const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
@@ -359,7 +365,13 @@ export async function listPullRequests({ owner, repo, head, state = 'open', acce
     { label: `listPullRequests(${owner}/${repo})` }
   );
   if (!branch) return list;
-  return list.filter((pr) => (pr.head && pr.head.ref) === branch);
+  return list.filter((pr) => {
+    if ((pr.head && pr.head.ref) !== branch) return false;
+    if (forkPath && pr.head && pr.head.repo && pr.head.repo.full_name) {
+      return pr.head.repo.full_name === forkPath;
+    }
+    return true;
+  });
 }
 
 export async function getRef({ owner, repo, ref }) {

@@ -464,13 +464,18 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
   const prTitle = `[GEO] fix ${run.geo_issue_number}: ${stripIssueRefs(run.geo_issue_title)}`;
   const prBody = buildPrBody(run, verify, critic, buildInfo);
 
+  // ADR-0032:AtomGit 跨仓 PR 需要两个必填参数:
+  //   head=username:branch(如 piecong:geo/fix-X) — 跨仓 PR head 格式,裸分支名 AtomGit 只在上游找返回 404
+  //   fork_path=owner/repo(如 piecong/vue-test-workflow) — 指定 fork 仓库,跨仓必填
   const prHead = `${forkOwner}:${run.branch_name}`;
+  const forkPath = `${forkOwner}/${forkRepo}`;
   const existing = await listPullRequests({
     owner: run.portal_owner,
     repo: run.portal_repo,
     head: prHead,
     state: 'open',
     accepterToken: true,
+    forkPath,
   });
 
   // issue 字段触发 atomgit "关联 Issue" UI 区域,比 body 里 markdown 链接稳。
@@ -503,6 +508,7 @@ export async function pushAndPr(run, workDir, verify, critic, buildInfo) {
         base: run.portal_base_branch,
         issue: upstreamIssueNumber,
         accepterToken: true,
+        forkPath,
       });
       action = 'created';
     } catch (err) {

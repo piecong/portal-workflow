@@ -199,7 +199,10 @@ export class PullRequestAlreadyExistsError extends Error {
 // close_related_issue: true — PR merge 时 atomgit 自动关关联 issue,不需要 admin token 权限。
 // issue: 上游 issue 号会显式关联到 atomgit web 的"关联 Issue"区,比 body markdown 链接更可控。
 // ADR-0032:跨 fork PR 必须用 accepter token 创建。
-export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false }) {
+// 跨仓 PR 参数(head + fork_path 必填):
+//   head: username:branch(如 piecong:feature/issue-2) — 跨仓时必须是 username:branch 格式。
+//   forkPath: owner/repo(如 piecong/vue-test-workflow) — 指定 fork 仓库路径,跨仓必填。
+export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false, forkPath }) {
   const c = accepterToken ? accepterClient() : client();
   return retry(
     async () => {
@@ -211,6 +214,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
         close_related_issue: true,
       };
       if (issue !== undefined && issue !== null) payload.issue = issue;
+      if (forkPath) payload.fork_path = forkPath;
       const res = await c.post(`${API_PREFIX}/repos/${owner}/${repo}/pulls`, payload);
       if (res.status >= 300) {
         const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
@@ -220,7 +224,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
       }
       return res.data;
     },
-    { label: `createPullRequest(${owner}/${repo}, head=${head})` }
+    { label: `createPullRequest(${owner}/${repo}, head=${head}${forkPath ? `, fork_path=${forkPath}` : ''})` }
   );
 }
 
@@ -266,8 +270,10 @@ export async function getPullRequest({ owner, repo, number }) {
   );
 }
 
-// atomgit 的 head 只认裸 branch 名;服务端过滤偶发失灵 → 客户端再筛一遍。
-export async function listPullRequests({ owner, repo, head, state = 'open', accepterToken = false }) {
+// atomgit head 过滤偶发失灵 → 客户端再筛一遍。
+// head 参数:username:branch(跨仓 PR)或裸 branch(本仓 PR)。
+// API query 只传裸 branch;客户端按 head.ref 过滤 branch,再按 head.repo.full_name 过滤 fork 仓库。
+export async function listPullRequests({ owner, repo, head, state = 'open', accepterToken = false, forkPath }) {
   const c = accepterToken ? accepterClient() : client();
   const params = { state, per_page: 100 };
   const branch = head && head.includes(':') ? head.split(':').slice(1).join(':') : head;
@@ -281,7 +287,13 @@ export async function listPullRequests({ owner, repo, head, state = 'open', acce
     { label: `listPullRequests(${owner}/${repo})` }
   );
   if (!branch) return list;
-  return list.filter((pr) => (pr.head && pr.head.ref) === branch);
+  return list.filter((pr) => {
+    if ((pr.head && pr.head.ref) !== branch) return false;
+    if (forkPath && pr.head && pr.head.repo && pr.head.repo.full_name) {
+      return pr.head.repo.full_name === forkPath;
+    }
+    return true;
+  });
 }
 
 export async function getRef({ owner, repo, ref }) {

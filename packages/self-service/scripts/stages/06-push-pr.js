@@ -90,7 +90,9 @@ logStage('push-pr', `commit + push ${branch}`);
 
 // ADR-0032:fork ensure 已在 workflow clone-portal 后独立 step 完成,此处仅验证 fork owner 存在。
 const forkOwner = process.env.ATOMGIT_FORK_OWNER;
+const forkRepo = process.env.ATOMGIT_FORK_REPO;
 if (!forkOwner) throw new Error('ATOMGIT_FORK_OWNER not set — ADR-0032 fork model');
+if (!forkRepo) throw new Error('ATOMGIT_FORK_REPO not set — ADR-0032 fork model');
 
 const issue = await getIssue({
   owner: env.owner,
@@ -145,8 +147,11 @@ const prBody = buildPrBody({
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${forkOwner}:${branch} -> ${env.portalDefaultBranch}`);
 
-// ADR-0032:跨 fork PR,head 格式为 <forkOwner>:<branch>。
+// ADR-0032:AtomGit 跨仓 PR 需要两个必填参数:
+//   head=username:branch(如 piecong:feature/issue-2) — 跨仓 PR head 格式,裸分支名 AtomGit 只在上游找返回 404
+//   fork_path=owner/repo(如 piecong/vue-test-workflow) — 指定 fork 仓库,跨仓必填
 const prHead = `${forkOwner}:${branch}`;
+const forkPath = `${forkOwner}/${forkRepo}`;
 let pr;
 const existingList = await listPullRequests({
   owner: env.portalOwner,
@@ -154,6 +159,7 @@ const existingList = await listPullRequests({
   head: prHead,
   state: 'open',
   accepterToken: true,
+  forkPath,
 });
 if (existingList.length > 0) {
   const existingNumber = existingList[0].number;
@@ -171,15 +177,16 @@ if (existingList.length > 0) {
 } else {
   try {
 pr = await createPullRequest({
-    owner: env.portalOwner,
-    repo: env.portalRepo,
-    title: prTitle,
-    body: prBody,
-    head: prHead,
-    base: env.portalDefaultBranch,
-    issue: portalIssueNumber,
-    accepterToken: true,
-  });
+  owner: env.portalOwner,
+  repo: env.portalRepo,
+  title: prTitle,
+  body: prBody,
+  head: prHead,
+  base: env.portalDefaultBranch,
+  issue: portalIssueNumber,
+  accepterToken: true,
+  forkPath,
+});
   } catch (e) {
     if (e instanceof PullRequestAlreadyExistsError) {
       logStage('push-pr', `PR exists #${e.existingNumber}(list 漏 / 竞态),改 update`);
