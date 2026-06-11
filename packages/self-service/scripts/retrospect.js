@@ -269,6 +269,7 @@ if (category === 'workflow-prompt') {
       body: portalPrBody,
       issue: portalPrIssue,
       accepterToken: true,
+      closeRelatedIssue: false,
     });
 
   // 多轮 /retrospect 走同一分支:PR 已存在就 update(刷新 title/body,否则停在首次快照)。
@@ -299,6 +300,7 @@ if (category === 'workflow-prompt') {
         issue: portalPrIssue,
         accepterToken: true,
         forkPath,
+        closeRelatedIssue: false,
       });
     } catch (e) {
       if (e instanceof PullRequestAlreadyExistsError) {

@@ -246,7 +246,7 @@ export class PullRequestAlreadyExistsError extends Error {
 // 跨仓 PR 参数(head + fork_path 必填):
 //   head: username:branch(如 piecong:feature/issue-2) — 跨仓时必须是 username:branch 格式,裸分支名 AtomGit 只在上游找返回 404。
 //   forkPath: owner/repo(如 piecong/vue-test-workflow) — 指定 fork 仓库路径,跨仓 PR 必填。
-export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false, forkPath }) {
+export async function createPullRequest({ owner, repo, title, body, head, base, issue, accepterToken = false, forkPath, closeRelatedIssue = true }) {
   const c = accepterToken ? accepterClient() : client();
   return retry(
     async () => {
@@ -255,7 +255,7 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
         body,
         head,
         base,
-        close_related_issue: true,
+        close_related_issue: closeRelatedIssue,
       };
       if (issue !== undefined && issue !== null) payload.issue = issue;
       if (forkPath) payload.fork_path = forkPath;
@@ -272,14 +272,14 @@ export async function createPullRequest({ owner, repo, title, body, head, base, 
   );
 }
 
-export async function updatePullRequest({ owner, repo, number, title, body, issue, accepterToken = false }) {
+export async function updatePullRequest({ owner, repo, number, title, body, issue, accepterToken = false, closeRelatedIssue = true }) {
   const c = accepterToken ? accepterClient() : client();
   const payload = {};
   if (title !== undefined) payload.title = title;
   if (body !== undefined) payload.body = body;
   if (issue !== undefined && issue !== null) payload.issue = issue;
   if (Object.keys(payload).length === 0) return null;
-  payload.close_related_issue = true;
+  payload.close_related_issue = closeRelatedIssue;
   return retry(
     async () => {
       const res = await c.patch(`${API_PREFIX}/repos/${owner}/${repo}/pulls/${number}`, payload);
