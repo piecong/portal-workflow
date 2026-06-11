@@ -56,7 +56,7 @@ runs:
         WORK_DIR="${{ steps.prepare.outputs.work_dir }}"
         OUTPUT_FILE="$WORK_DIR/${{ inputs.output_filename }}"
         CTX_FILE="$WORK_DIR/.opencode-ctx.json"
-        printf '%s' '${{ inputs.context_json }}' > "$CTX_FILE"
+        printf '%s' "${{ inputs.context_json }}" > "$CTX_FILE"
 
         node "${{ github.workspace }}/packages/self-service/scripts/lib/run-agent-cli.js" \
           --prompt="${{ github.workspace }}/${{ inputs.agent_file }}" \

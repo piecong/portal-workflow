@@ -19,7 +19,7 @@ import {
   getIssue,
   dispatchEvent,
 } from '../lib/github-api.js';
-import { parseEnv, logStage } from '../lib/stage-common.js';
+import { parseEnv, logStage, readAgentRoleDesc } from '../lib/stage-common.js';
 import { readFile, writeState, readState } from '../lib/work-context.js';
 import { buildPrBody } from '../lib/portal-pr-body.js';
 
@@ -137,12 +137,14 @@ if (portalIssueNumber === null) {
 }
 // atomgit CI 只识别 gitcode 域名做 PR↔Issue 自动关联,atomgit.com 不解析。
 const portalIssueUrl = `https://gitcode.com/${env.portalOwner}/${env.portalRepo}/issues/${portalIssueNumber}`;
+const ai_prompt = await readAgentRoleDesc(['developer']);
 const prBody = buildPrBody({
   portalIssueUrl,
   requirements,
   design,
   testResults,
   build_ok: state.build_ok,
+  ai_prompt,
 });
 
 logStage('push-pr', `create/update PR ${env.portalOwner}/${env.portalRepo} ${forkOwner}:${branch} -> ${env.portalDefaultBranch}`);

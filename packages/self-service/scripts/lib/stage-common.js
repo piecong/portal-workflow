@@ -17,6 +17,25 @@ export function agentPromptFile(name) {
   return path.join(PROJECT_ROOT, '.github', 'agents', `${name}.md`);
 }
 
+export async function readAgentRoleDesc(names) {
+  const parts = [];
+  for (const name of names) {
+    try {
+      const raw = await fs.readFile(agentPromptFile(name), 'utf8');
+      const lines = raw.split('\n');
+      const roleLines = [];
+      let inRole = false;
+      for (const line of lines) {
+        if (/^## 角色/.test(line)) { inRole = true; continue; }
+        if (/^## /.test(line) && inRole) break;
+        if (inRole && line.trim()) roleLines.push(line.trim());
+      }
+      if (roleLines.length) parts.push(roleLines.join(' ').replace(/\*+/g, '').replace(/多个开源社区官网仓/g, '开源社区官网仓'));
+    } catch { /* skip missing */ }
+  }
+  return parts.join('; ');
+}
+
 // PORTAL_* env 由 resolve-portal.js 在 workflow Resolve portal step 注入。
 // alias 缺失才 fallback defaultPortal(本地手跑 / 老测试场景)。
 export function parseEnv() {

@@ -484,7 +484,7 @@ async function generateConfig(workDir, mdPath, type, args, buildOutputDir) {
     return { success: true, dryRun: true };
   }
   
-  const model = args.model || 'alibaba-cn/glm-5';
+  const model = args.model || 'alibaba-cn/glm-5.1';
   const agent = args.agent || 'build';
   const extraArgs = args.extraArgs || '--dangerously-skip-permissions';
   
@@ -529,7 +529,7 @@ async function main() {
   const branch = args.branch || null;
   const since = args.since || null;
   const dryRun = args.dryRun || false;
-  const model = args.model || process.env.OPENCODE_MODEL || 'alibaba-cn/glm-5';
+  const model = args.model || process.env.OPENCODE_MODEL || 'alibaba-cn/glm-5.1';
   const agent = args.agent || process.env.OPENCODE_AGENT || 'build';
   const extraArgs = args.extraArgs || process.env.OPENCODE_EXTRA_ARGS || '--dangerously-skip-permissions';
 

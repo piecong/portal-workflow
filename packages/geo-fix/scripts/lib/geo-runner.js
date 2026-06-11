@@ -175,7 +175,7 @@ export function clonePortal(run) {
 
 export function runOpencode(run, workDir, agentFile, contextFile, outputFile, options = {}) {
   const opencode = process.env.OPENCODE_BIN || 'opencode';
-  const model = process.env.AI_MODEL || 'alibaba-cn/glm-5';
+  const model = process.env.AI_MODEL || 'alibaba-cn/glm-5.1';
   const agent = process.env.AI_AGENT || 'build';
   const extra = process.env.AI_EXTRA_ARGS || '--dangerously-skip-permissions';
   const timeoutMs = options.timeoutMs ?? Number(process.env.OPENCODE_TIMEOUT_MS || 25 * 60 * 1000);

@@ -12,6 +12,7 @@ import {
   agentPromptFile,
   buildPortalAgentContext,
   logStage,
+  readAgentRoleDesc,
 } from '../lib/stage-common.js';
 import { ensureWorkDir, writeState, readFile, readState } from '../lib/work-context.js';
 import {
@@ -343,6 +344,7 @@ if (!stat.trim()) {
         build_ok: currentBuildOk,
         upstream_sha: upstreamSha,
         upstream_default_branch: env.portalDefaultBranch,
+        ai_prompt: await readAgentRoleDesc(['developer']),
       });
       try {
         await updatePullRequest({

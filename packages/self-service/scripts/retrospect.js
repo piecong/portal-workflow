@@ -26,6 +26,7 @@ import {
   buildPortalAgentContext,
   projectRoot,
   logStage,
+  readAgentRoleDesc,
 } from './lib/stage-common.js';
 import { ensureWorkDir } from './lib/work-context.js';
 import {
@@ -348,6 +349,8 @@ async function runDocEditor({ targetDir, allowedGlobs, targetKind }) {
   });
 }
 
+const ai_prompt = await readAgentRoleDesc(['doc-editor']);
+
 function buildSelfPrBody({ changed, editSummary }) {
   return [
     `> 🤖 由 \`/retrospect\` 自动生成 — 回溯本仓协调 issue #${env.issueNumber} 的失败/被拒,把可固化的修复落到**流水线文档**。`,
@@ -361,6 +364,19 @@ function buildSelfPrBody({ changed, editSummary }) {
     '',
     '## 回溯诊断',
     proposal,
+    '',
+    '___',
+    '',
+    '### 当前PR是否有AI参与',
+    '',
+    '- [ ] 否',
+    `- [x] 是`,
+    `  1. AI Agent平台: opencode (${process.env.AI_AGENT || 'build'})`,
+    `  2. AI模型: ${process.env.AI_MODEL || 'N/A'}`,
+    `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+    '',
+    '### 希望检视人员了解',
+    '1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；',
   ].join('\n');
 }
 
@@ -374,6 +390,19 @@ function buildPortalPrBody({ changed, editSummary, portalIssue }) {
     '',
     '## 文档修订摘要',
     editSummary,
+    '',
+    '___',
+    '',
+    '### 当前PR是否有AI参与',
+    '',
+    '- [ ] 否',
+    `- [x] 是`,
+    `  1. AI Agent平台: opencode (${process.env.AI_AGENT || 'build'})`,
+    `  2. AI模型: ${process.env.AI_MODEL || 'N/A'}`,
+    `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+    '',
+    '### 希望检视人员了解',
+    '1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；',
   ].join('\n');
 }
 

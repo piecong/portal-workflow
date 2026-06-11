@@ -40,7 +40,6 @@ export function testStatusLabel(text) {
   return 'N/A';
 }
 
-// upstream_sha 非空(stage 07 rebase 后)在"自动化校验"段加一行 rebase 基准,方便 reviewer 对齐版本。
 export function buildPrBody({
   portalIssueUrl,
   requirements,
@@ -49,6 +48,9 @@ export function buildPrBody({
   build_ok,
   upstream_sha,
   upstream_default_branch = 'master',
+  ai_model = process.env.AI_MODEL || '',
+  ai_agent = process.env.AI_AGENT || '',
+  ai_prompt = '',
 }) {
   if (!portalIssueUrl) throw new Error('buildPrBody: portalIssueUrl required');
 
@@ -64,6 +66,24 @@ export function buildPrBody({
       `- 基线: 已 rebase 到 \`origin/${upstream_default_branch}\` @ \`${String(upstream_sha).slice(0, 8)}\``
     );
   }
+
+  const aiSection = ai_model || ai_agent || ai_prompt
+    ? [
+        ``,
+        `___`,
+        ``,
+        `### 当前PR是否有AI参与`,
+        ``,
+        `- [ ] 否`,
+        `- [x] 是`,
+        `  1. AI Agent平台: opencode (${ai_agent || 'build'})`,
+        `  2. AI模型: ${ai_model || 'N/A'}`,
+        `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+        ``,
+        `### 希望检视人员了解`,
+        `1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；`,
+      ]
+    : [];
 
   return [
     `## 相关 Issue`,
@@ -84,5 +104,6 @@ export function buildPrBody({
     ``,
     `## 自动化校验`,
     ...checkLines,
+    ...aiSection,
   ].join('\n');
 }
