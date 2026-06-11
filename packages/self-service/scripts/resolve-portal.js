@@ -3,9 +3,9 @@
 // marker 缺失 → fallback defaultPortal(老手工 issue 兼容)。
 // portal_issue_number = atomgit 上游号(给分支命名 / 回评用),空时下游 fallback 到 ISSUE_NUMBER。
 import { promises as fs } from 'node:fs';
-import { getIssue } from './lib/github-api.js';
+import { getIssue, listIssueComments } from './lib/github-api.js';
 import { findByMirrorMarker, defaultPortal, parseMirrorMarker } from 'portal-registry';
-import { readState } from './lib/work-context.js';
+import { readState, writeState } from './lib/work-context.js';
 
 function log(msg) {
   console.log(`[resolve-portal] ${msg}`);
@@ -50,6 +50,25 @@ async function writeOutputs(portal, source, portalIssueNumber) {
       acceptedBy = state.accepted_by;
       log(`从 state.json 恢复 accepter: ${acceptedBy}`);
     }
+  }
+  // 兜底:从 GH issue 的来源 metadata 评论恢复 accepter atomgit_id
+  if (!acceptedBy) {
+    try {
+      const comments = await listIssueComments({ owner, repo, issue_number: parseIssueNumber() });
+      const srcComment = comments.find(c => (c.body || '').includes('## 📌 Mirror 来源'));
+      if (srcComment) {
+        const m = srcComment.body.match(/\*\*接纳\*\*:\s*评论\s*`[^`]+`\s*by\s*`([^`]+)`/);
+        if (m) {
+          acceptedBy = m[1];
+          log(`从来源 metadata 评论恢复 accepter: ${acceptedBy}`);
+        }
+      }
+    } catch (e) {
+      log(`从 GH 评论恢复 accepter 失败(不阻塞): ${e.message}`);
+    }
+  }
+  if (!acceptedBy) {
+    log('⚠ ADR-0032: accepter 身份无法恢复 — dispatch payload / state.json / 来源评论均无 accepted_by');
   }
   let forkRepo = dispatchForkRepo;
   let accepterToken = '';
@@ -141,11 +160,13 @@ async function writeOutputs(portal, source, portalIssueNumber) {
 
   // mask accepter token in GitHub Actions logs — values written to $GITHUB_ENV are NOT auto-masked.
   const maskFile = process.env.GITHUB_STEP_SUMMARY ? process.env.GITHUB_PATH : null;
-  if (accepterToken && process.env.GITHUB_OUTPUT) {
-    // register mask before any step that might print the env
+if (accepterToken && process.env.GITHUB_OUTPUT) {
     await fs.appendFile(process.env.GITHUB_OUTPUT, `accepter_token_masked=${accepterToken}\n`);
-    // ::add-mask is the canonical way to prevent secret leakage in logs
     console.log(`::add-mask::${accepterToken}`);
+  }
+
+  if (acceptedBy) {
+    await writeState(parseIssueNumber(), { accepted_by: acceptedBy, fork_repo: forkRepo || '' });
   }
 
   log(`alias=${portal.alias} owner=${portal.atomgit.owner} repo=${portal.atomgit.repo} branch=${portal.atomgit.default_branch} portal_issue=${issueStr || '(none)'} fork_owner=${acceptedBy || '(none)'} fork_repo=${forkRepo || '(none)'} git_author=${gitAuthorName}/${gitAuthorEmail} (${source})`);

@@ -36,6 +36,10 @@ on:
       atomgit_issue:
         description: 'AtomGit issue 编号(必填)'
         required: true
+      accepted_by:
+        description: 'AtomGit accepter ID(ADR-0032 fork model)'
+        required: false
+        default: ''
 
 concurrency:
   # 同一 atomgit 仓的 GEO 修复串行,避免并发 push 同分支冲突。
@@ -96,7 +100,7 @@ jobs:
       ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       ATOMGIT_USER_TOKENS: ${{ secrets.ATOMGIT_USER_TOKENS }}
       ATOMGIT_ACCEPTER_TOKEN: ''
-      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || '' }}
+      ATOMGIT_FORK_OWNER: ${{ github.event.client_payload.accepted_by || github.event.inputs.accepted_by || '' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GEO_GITHUB_TOKEN: ${{ secrets.GEO_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
       # geo agent prompt 路径:打到 workspace 绝对路径,因为 02-implement.js 透传给 opencode
@@ -167,7 +171,17 @@ jobs:
           # issue_comment(/retry-geo)路径:从 state.json 恢复上次写入的 accepted_by。
           # 不从 GH 评论者推导 — GH 协调仓是内部工具,谁都能 /retry,但 accepter 不变。
           if [ -z "$ATOMGIT_FORK_OWNER" ]; then
-            STATE_ACCEPTER=$(node -e "try{const s=JSON.parse(require('fs').readFileSync(process.env.PORTAL_WORKFLOW_DATA_ROOT+'/work/'+process.env.ISSUE_NUMBER+'/state.json','utf8'));process.stdout.write(s.accepted_by||'')}catch{process.stdout.write('')}" || echo "")
+            # ADR-0032:从 geo-work state.json 恢复 accepted_by。
+            # geo state 路径:geo-work/<community>-<issue>/state.json
+            # 需要已解析的 OWNER/REPO/ISSUE 才能拼出 community 和 issue 号。
+            STATE_ACCEPTER=$(node -e "
+              const fs=require('fs'),os=require('os'),path=require('path');
+              const owner=process.argv[1],repo=process.argv[2],issue=process.argv[3];
+              const DR=os.homedir()+('/portal-workflow-data');
+              const community=(owner+'-'+repo).toLowerCase().replace(/[._]/g,'-');
+              const f=path.join(DR,'geo-work',community+'-'+issue,'state.json');
+              try{const s=JSON.parse(fs.readFileSync(f,'utf8'));process.stdout.write(s.accepted_by||'')}catch{process.stdout.write('')}
+            " "$OWNER" "$REPO" "$ISSUE" || echo "")
             if [ -n "$STATE_ACCEPTER" ]; then
               ATOMGIT_FORK_OWNER="$STATE_ACCEPTER"
               echo "[resolve] 从 state.json 恢复 accepter: $STATE_ACCEPTER"

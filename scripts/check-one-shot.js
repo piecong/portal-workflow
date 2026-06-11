@@ -12,11 +12,11 @@ function loadEnv() {
     const m = line.match(/^\s*(\w+)\s*=\s*(.+?)\s*$/)
     if (m) map[m[1]] = m[2]
   }
-  if (!map.GITHUB_TOKEN) {
+  if (!map.GITHUB_ADMIN_TOKEN) {
     console.error('GITHUB_TOKEN not found in .env')
     process.exit(1)
   }
-  return map.GITHUB_TOKEN
+  return map.GITHUB_ADMIN_TOKEN
 }
 
 function loadConfig() {

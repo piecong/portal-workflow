@@ -121,9 +121,16 @@ async function recoverAcceptedBy(mirrorIssue) {
   try {
     const comments = await ghListIssueComments({ owner, repo, issue_number: mirrorIssue.number });
     const sourceComment = comments.find(c => (c.body || '').includes('## 📌 Mirror 来源'));
-    if (!sourceComment) return '';
+    if (!sourceComment) {
+      console.error(`[mirror] ⚠ GH #${mirrorIssue.number} 无来源 metadata 评论 → 无法恢复 accepted_by,下游 clone/push 将失败`);
+      return '';
+    }
     const m = sourceComment.body.match(/\*\*接纳\*\*:\s*评论\s*`[^`]+`\s*by\s*`([^`]+)`/);
-    return m ? m[1] : '';
+    if (!m) {
+      console.error(`[mirror] ⚠ GH #${mirrorIssue.number} 来源评论格式不匹配 → 无法恢复 accepted_by`);
+      return '';
+    }
+    return m[1];
   } catch (e) {
     console.error(`[mirror] ⚠ recoverAcceptedBy from comments failed: ${e.message}`);
     return '';

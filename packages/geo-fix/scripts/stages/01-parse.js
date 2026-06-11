@@ -191,6 +191,7 @@ async function main() {
     url_count: (tasks.urls || []).length,
     problem_count: (tasks.problems || []).length,
     sniff_mode: tasks.sniff_mode === true,
+    accepted_by: process.env.ATOMGIT_FORK_OWNER || '',
   });
   console.error(
     `[parse] ✅ parse_result=${tasksFile} urls=${(tasks.urls || []).length} problems=${(tasks.problems || []).length}${tasks.sniff_mode ? ' [sniff]' : ''}`,
