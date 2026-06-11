@@ -20,6 +20,7 @@ import {
 import {
   createIssue,
   listOpenIssuesByLabel,
+  listIssueComments as ghListIssueComments,
   dispatchEvent,
   addIssueComment as ghAddIssueComment,
   addIssueLabels,
@@ -116,19 +117,35 @@ async function dispatchDraft({ portal, atomgitIssue, comment }) {
   console.log(`[mirror][${portal.alias}] ✓ dispatch(draft-requested) ← atomgit ${key} (comment id=${comment.id})`);
 }
 
+async function recoverAcceptedBy(mirrorIssue) {
+  try {
+    const comments = await ghListIssueComments({ owner, repo, issue_number: mirrorIssue.number });
+    const sourceComment = comments.find(c => (c.body || '').includes('## 📌 Mirror 来源'));
+    if (!sourceComment) return '';
+    const m = sourceComment.body.match(/\*\*接纳\*\*:\s*评论\s*`[^`]+`\s*by\s*`([^`]+)`/);
+    return m ? m[1] : '';
+  } catch (e) {
+    console.error(`[mirror] ⚠ recoverAcceptedBy from comments failed: ${e.message}`);
+    return '';
+  }
+}
+
 async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
   const route = routeFromExisting(mirrorIssue);
   const sourceTarget = route.sourceTarget || 'issue';
   const sep = sourceTarget === 'pr' ? '!' : '#';
+  // ADR-0032:self-heal redispatch 需携带 accepted_by,下游 clone-portal 依赖它派生 fork 身份 + token。
+  // 原始 dispatch 由 mirrorOne() 发出,含 accepted_by;但 self-heal redispatch 之前遗漏了它。
+  // 从 mirror issue 的来源 metadata 评论恢复 accepter 的 atomgit_id。
+  const acceptedBy = await recoverAcceptedBy(mirrorIssue);
   if (DRY_RUN) {
     console.log(
-      `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number})`
+      `[mirror][${portal.alias}][DRY] would re-dispatch ${route.eventType} for GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number}) accepted_by=${acceptedBy || '(none)'}`
     );
     return;
   }
   const payload = {
     issue_number: mirrorIssue.number,
-    // issue_title 仅用于 workflow run-name 展示;truncate 80 字符避免过长。
     issue_title: (mirrorIssue.title || '').slice(0, 80),
     source: 'mirror-self-heal',
     kind: route.kind,
@@ -136,11 +153,12 @@ async function redispatchExisting({ portal, mirrorIssue, atomgitRef }) {
     atomgit_repo: portal.atomgit.repo,
     reason: 'no stage label observed, redispatching',
   };
+  if (acceptedBy) payload.accepted_by = acceptedBy;
   if (sourceTarget === 'pr') payload.atomgit_pr = atomgitRef.number;
   else payload.atomgit_issue = atomgitRef.number;
   await dispatchEvent({ owner, repo, event_type: route.eventType, client_payload: payload });
   console.log(
-    `[mirror][${portal.alias}] ↻ redispatch(${route.eventType}) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number})`
+    `[mirror][${portal.alias}] ↻ redispatch(${route.eventType}) → GH #${mirrorIssue.number} (← atomgit ${atomgitRef.owner}/${atomgitRef.repo}${sep}${atomgitRef.number}) accepted_by=${acceptedBy || '(none)'}`
   );
 }
 

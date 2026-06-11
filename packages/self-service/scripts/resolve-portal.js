@@ -109,6 +109,8 @@ async function writeOutputs(portal, source, portalIssueNumber) {
     `portal_website_url=${portal.website_url || ''}`,
     `portal_issue_number=${issueStr}`,
     `portal_source=${source}`,
+    `accepted_by=${acceptedBy}`,
+    `fork_repo=${forkRepo}`,
   ];
   const outFile = process.env.GITHUB_OUTPUT;
   if (outFile) {
