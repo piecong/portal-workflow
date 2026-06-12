@@ -59,11 +59,14 @@ export async function discardChanges(dir) {
 
 // 建分支 + add -A + commit + 强推。返回 false 表示无改动可提。
 export async function commitAndPushBranch({ dir, branch, message }) {
+  const authorName = process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
+  const authorEmail = process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
+  const coAuthoredBy = `\nCo-Authored-By: ${process.env.AI_AGENT || 'OpenCode'}`;
   await git(['checkout', '-B', branch], { cwd: dir });
   await git(['add', '-A'], { cwd: dir });
   const status = await git(['status', '--porcelain'], { cwd: dir });
   if (!status.trim()) return false;
-  await git(['commit', '-m', message], { cwd: dir, captureStdout: false });
+  await git(['-c', `user.name=${authorName}`, '-c', `user.email=${authorEmail}`, 'commit', '-m', message + coAuthoredBy], { cwd: dir, captureStdout: false });
   // 强推:retrospect/issue-N 分支由 bot 独占,重跑覆盖,幂等。
   await git(['push', '--force', 'origin', `HEAD:refs/heads/${branch}`], { cwd: dir, captureStdout: false });
   return true;

@@ -49,7 +49,7 @@ export function buildPrBody({
   upstream_sha,
   upstream_default_branch = 'master',
   ai_model = process.env.AI_MODEL || '',
-  ai_agent = process.env.AI_AGENT || '',
+  ai_agent = process.env.AI_AGENT || 'OpenCode',
   ai_prompt = '',
 }) {
   if (!portalIssueUrl) throw new Error('buildPrBody: portalIssueUrl required');
@@ -76,9 +76,9 @@ export function buildPrBody({
         ``,
         `- [ ] 否`,
         `- [x] 是`,
-        `  1. AI Agent平台: opencode (${ai_agent || 'build'})`,
-        `  2. AI模型: ${ai_model || 'N/A'}`,
-        `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+        `__1. AI Agent平台: ${ai_agent}`,
+        `__2. AI模型: ${ai_model || 'N/A'}`,
+        `__3. Prompt上下文: ${ai_prompt || 'N/A'}`,
         ``,
         `### 希望检视人员了解`,
         `1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；`,

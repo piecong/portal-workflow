@@ -396,8 +396,9 @@ export async function commitAll({ dir, message, defaultBranch = 'master' }) {
     return false;
   }
   // -c user.email 优先级高于 env 和 git config,稳定覆盖共享 cache 里的残留 config。
+  const coAuthoredBy = `\nCo-Authored-By: ${process.env.AI_AGENT || 'OpenCode'}`;
   await runCmd('git', ['-c', `user.name=${authorName}`, '-c', `user.email=${authorEmail}`,
-    'commit', '-m', message], { cwd: dir });
+    'commit', '-m', message + coAuthoredBy], { cwd: dir });
   return true;
 }
 
