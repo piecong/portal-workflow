@@ -68,3 +68,7 @@ runs:
         cd "$OUT"
         git log -1 --oneline
         echo "当前分支:$(git branch --show-current)"
+        if command -v codegraph >/dev/null 2>&1; then
+          echo "⚙ codegraph init — 为 agent 构建代码索引"
+          codegraph init "$OUT" || echo "(codegraph init 失败,不阻塞流程)"
+        fi

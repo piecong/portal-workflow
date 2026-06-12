@@ -2,16 +2,23 @@ name: 'Setup portal-workflow'
 description: 'pnpm install,所有 workflow 共用'
 
 # 注意:不在这里 checkout 协调仓 —— composite action 自身要被发现,
-# 必须先 checkout 把 action.yml 落到 runner 磁盘上。把 actions/checkout
+# 必须先 checkout 把 action.yml 拉到 runner 磁盘上。把 actions/checkout
 # 放进 composite 里是先有鸡还是先有蛋(GHA runner 报
 # "Can't find action.yml under .../setup. Did you forget to run
-# actions/checkout before running your local action?")。
+# actions/checkout before running this local action?")。
 # 每个 workflow 都要在 `uses: ./.github/actions/setup` 之前显式跑一遍
 # actions/checkout@v4。
 
 runs:
   using: 'composite'
   steps:
+    - name: Ensure codegraph MCP for opencode
+      shell: bash
+      run: |
+        if command -v codegraph >/dev/null 2>&1; then
+          codegraph install --target opencode --location global --yes || echo "(codegraph install 失败,不阻塞流程)"
+        fi
+
     - name: Install deps
       shell: bash
       # --frozen-lockfile 失败时降级到普通 install,允许 lockfile 略有漂移
