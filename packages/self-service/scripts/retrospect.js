@@ -353,7 +353,7 @@ async function runDocEditor({ targetDir, allowedGlobs, targetKind }) {
 
 const ai_prompt = await readAgentRoleDesc(['doc-editor']);
 
-function buildSelfPrBody({ changed, editSummary }) {
+function buildSelfPrBody({ changed, editSummary, ai_prompt: prAiPrompt = ai_prompt }) {
   return [
     `> 🤖 由 \`/retrospect\` 自动生成 — 回溯本仓协调 issue #${env.issueNumber} 的失败/被拒,把可固化的修复落到**流水线文档**。`,
     `> **需人工 review 后合并。**`,
@@ -375,14 +375,14 @@ function buildSelfPrBody({ changed, editSummary }) {
     `- [x] 是`,
     `  1. AI Agent平台: opencode (${process.env.AI_AGENT || 'build'})`,
     `  2. AI模型: ${process.env.AI_MODEL || 'N/A'}`,
-    `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+    `  3. Prompt上下文: ${prAiPrompt || 'N/A'}`,
     '',
     '### 希望检视人员了解',
     '1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；',
   ].join('\n');
 }
 
-function buildPortalPrBody({ changed, editSummary, portalIssue }) {
+function buildPortalPrBody({ changed, editSummary, portalIssue, ai_prompt: prAiPrompt = ai_prompt }) {
   const link = portalIssue ? `关联 issue #${portalIssue}` : '关联本仓自动化处理';
   return [
     `> 🤖 自动生成 — ${link}中暴露的"项目文档缺一条规则"问题,补到 \`AGENTS.md\` / \`rules/\`。仅改文档,不动业务代码。`,
@@ -401,7 +401,7 @@ function buildPortalPrBody({ changed, editSummary, portalIssue }) {
     `- [x] 是`,
     `  1. AI Agent平台: opencode (${process.env.AI_AGENT || 'build'})`,
     `  2. AI模型: ${process.env.AI_MODEL || 'N/A'}`,
-    `  3. Prompt上下文: ${ai_prompt || 'N/A'}`,
+    `  3. Prompt上下文: ${prAiPrompt || 'N/A'}`,
     '',
     '### 希望检视人员了解',
     '1. 代码由AI辅助编写，已人工逐行核对逻辑、校验功能正确性，确保与预期一致；',
