@@ -157,7 +157,9 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 | `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` | variable | ✅ | commit author(必须是 atomgit 平台已注册账号) |
 | `PREVIEW_KUBECONFIG_B64` | secret | ✅(self-service 用) | k8s 预览部署 |
 | `GEO_GITHUB_TOKEN` | secret | ✅(geo-fix 用) | 拉 geo-workflow 仓的 questions.json |
-| `AI_MODEL` / `AI_AGENT` | variable | - | opencode 配置,有默认值 |
+| `AI_MODEL` | variable | - | AI 模型名(如 `alibaba-cn/glm-5.1`),opencode `--model` 参数,有默认值 |
+| `AI_AGENT` | variable | - | AI Agent 平台名(如 `OpenCode`),用于 commit `Co-Authored-By` + PR AI 参与段,有默认值 |
+| `ATOMGIT_USER_TOKENS` | secret | ✅(ADR-0032) | accepter token 映射(JSON),用于 fork model 下的 clone/push/PR |
 
 完整列表(含可选环境变量、self-hosted runner 依赖)见
 [docs/design.md#配置参考](docs/design.md#配置参考)。

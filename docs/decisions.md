@@ -1591,14 +1591,17 @@
 ## ADR-0032: fork 仓推送模型 — accepter 账号 fork 上游 portal 仓,feature 分支推到 fork,PR 从 fork 开到上游
 
 - 日期: 2026-06-09
-- 状态: 提议
+- 状态: 已采纳
 - 关联:
   - `packages/self-service/scripts/lib/portal-clone.js`(clone + remote 管理)
-  - `packages/self-service/scripts/lib/atomgit-api.js`(PR CRUD + fork CRUD + token 分发)
+  - `packages/self-service/scripts/lib/atomgit-api.js`(PR CRUD + fork CRUD + token 分发 + closeRelatedIssue 参数)
   - `packages/self-service/scripts/stages/06-push-pr.js`(push 目标改 fork remote)
-  - `packages/self-service/scripts/mirror-accepted-issues.js`(dispatch 时传 acceptedBy + accepter token)
+  - `packages/self-service/scripts/mirror-accepted-issues.js`(dispatch 时传 acceptedBy + accepter token + 自愈 redispatch 携带 accepted_by)
+  - `packages/self-service/scripts/resolve-portal.js`(3 层 accepted_by 恢复: dispatch payload → state.json → GH 来源评论)
   - `packages/geo-fix/scripts/lib/geo-runner.js`(clone + push)
   - `packages/geo-fix/scripts/lib/atomgit-api.js`(同上)
+  - `packages/geo-fix/scripts/stages/01-parse.js`(写入 accepted_by 到 geo state.json)
+  - `.github/workflows/geo-fix.yml`(workflow_dispatch accepted_by 输入 + state.json 恢复修复)
   - GitHub Secret `ATOMGIT_USER_TOKENS`(JSON `{atomgit_id: token}` 映射)
   - 取代 ADR-0020 单 token 模型的"直接推上游"子项
   - 延续 ADR-0024(`/accept` 命令路由 + accept_users 白名单,acceptedBy 已在 dispatch payload 里)
