@@ -352,6 +352,7 @@ if (!stat.trim()) {
           repo: env.portalRepo,
           number: state.portal_pr_number,
           body: refreshedBody,
+          accepterToken: true,
         });
         logStage('incorporate-review', `✓ refreshed PR #${state.portal_pr_number} body (build_ok=${currentBuildOk} upstream=${upstreamSha?.slice(0, 8)})`);
       } catch (e) {

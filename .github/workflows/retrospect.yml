@@ -22,7 +22,7 @@ defaults:
 
 env:
   AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
-  AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+  AI_AGENT: ${{ vars.AI_AGENT || 'OpenCode' }}
   AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
   PORTAL_HOST: ${{ vars.PORTAL_HOST || 'atomgit.com' }}
   PORTAL_OVERRIDES_JSON: ${{ vars.PORTAL_OVERRIDES_JSON }}

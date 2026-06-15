@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 15
     env:
       AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
-      AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+      AI_AGENT: ${{ vars.AI_AGENT || 'OpenCode' }}
       AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
       # /draft 评论回评要跟 committer 署名(w-robot)保持一致 —— draft-runner.js 直接
       # 使用 ATOMGIT_ROBOT_TOKEN。缺失时脚本报错退出。详见 ADR-0029。

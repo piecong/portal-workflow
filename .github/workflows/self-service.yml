@@ -48,7 +48,7 @@ defaults:
 
 env:
   AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}
-  AI_AGENT: ${{ vars.AI_AGENT || 'build' }}
+  AI_AGENT: ${{ vars.AI_AGENT || 'OpenCode' }}
   # opencode 在 CI 无 TTY,任何读写都会触发交互确认 → 永久 hang
   # 必须 --dangerously-skip-permissions(沿用 openEuler-portal-mirror / geo-fix 约定)
   AI_EXTRA_ARGS: ${{ vars.AI_EXTRA_ARGS || '--dangerously-skip-permissions' }}
