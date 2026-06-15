@@ -61,7 +61,7 @@ export async function discardChanges(dir) {
 export async function commitAndPushBranch({ dir, branch, message }) {
   const authorName = process.env.GIT_AUTHOR_NAME || 'portal-workflow-bot';
   const authorEmail = process.env.GIT_AUTHOR_EMAIL || 'bot@portal-workflow.local';
-  const coAuthoredBy = `\nCo-Authored-By: ${process.env.AI_AGENT || 'OpenCode'}`;
+  const coAuthoredBy = `\nCo-Authored-By: ${process.env.AI_MODEL || 'glm-5.1'}`;
   await git(['checkout', '-B', branch], { cwd: dir });
   await git(['add', '-A'], { cwd: dir });
   const status = await git(['status', '--porcelain'], { cwd: dir });
