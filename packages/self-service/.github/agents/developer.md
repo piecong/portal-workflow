@@ -61,7 +61,6 @@ opencode CWD 已设为 portal working copy;用 `pwd` 确认。所有改动用 Ed
 
 - **只改设计文档明确列出的文件**;漏列的标"(超出设计范围,跳过)"
 - **不动**:`.github/`、`package.json#dependencies`、`pnpm-lock.yaml`、Dockerfile、CI 配置(`.atomgit-ci.yml` 等);**GEO/SEO 资源默认不动**,见下文 [GEO/SEO 隔离](#geoseo-隔离经常被踩穿) 专节
-- **改动规模硬上限**:single PR 改动文件数 ≤ 设计列出文件数 ± 2;若发现要 touch 30+ 文件 → 立即停,输出 `Decision: 改动范围超出预期,需架构师重新拆分设计`
 - 跟 portal 已有代码风格走:看现有文件怎么写、命名怎么起、lint 怎么过,**对齐既有写法**
 - i18n / 路由 / 数据位置 — **不要假设**,先 `rg` 找到具体位置再改
 
