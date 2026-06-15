@@ -53,6 +53,7 @@ portals:
       - openeuler.openatom.cn
     accept_users:
       - gzbang
+      - jwzmiao
       - persimmonzzz
       - sky-winter
 
@@ -68,6 +69,7 @@ portals:
       - mindspore.cn
     accept_users:
       - gzbang
+      - jwzmiao
       - piecong
       - cctvcat
 
@@ -83,6 +85,7 @@ portals:
       - opengauss.org
     accept_users:
       - gzbang
+      - jwzmiao
       - persimmonzzz
       - jwzmiao
 
@@ -98,6 +101,7 @@ portals:
       - openubmc.cn
     accept_users:
       - gzbang
+      - jwzmiao
       - persimmonzzz
       - liuyong2000139
 
@@ -113,6 +117,7 @@ portals:
       - unifiedbus.com
     accept_users:
       - gzbang
+      - jwzmiao
       - liuyong2000139
       - piecong
 
@@ -128,6 +133,7 @@ portals:
       - unifiedbus.com
     accept_users:
       - gzbang
+      - jwzmiao
       - liuyong2000139
       - piecong
 
@@ -142,6 +148,7 @@ portals:
       - hifloat.gccorg.com
     accept_users:
       - gzbang
+      - jwzmiao
       - piecong
       - cctvcat
 
