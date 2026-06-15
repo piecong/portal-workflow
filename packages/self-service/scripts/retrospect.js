@@ -191,7 +191,7 @@ if (category === 'workflow-prompt') {
     process.exit(0);
   }
   const selfPrTitle = `docs(agents): retrospect from issue #${env.issueNumber}`;
-  const selfPrBody = buildSelfPrBody({ changed, editSummary });
+  const selfPrBody = buildSelfPrBody({ changed, editSummary, ai_prompt });
   const pr = await createGithubPR({
     owner: env.owner,
     repo: env.repo,
@@ -252,7 +252,7 @@ if (category === 'workflow-prompt') {
     force: true,
   });
   const portalPrTitle = `docs: 补充项目文档规则${portalIssue ? `(关联 #${portalIssue})` : ''}`;
-  const portalPrBody = buildPortalPrBody({ changed, editSummary, portalIssue });
+  const portalPrBody = buildPortalPrBody({ changed, editSummary, portalIssue, ai_prompt });
   const portalPrIssue = portalIssue && /^\d+$/.test(String(portalIssue)) ? portalIssue : undefined;
   const forkOwner = process.env.ATOMGIT_FORK_OWNER;
   const forkRepo = process.env.ATOMGIT_FORK_REPO;
@@ -353,7 +353,7 @@ async function runDocEditor({ targetDir, allowedGlobs, targetKind }) {
 
 const ai_prompt = await readAgentRoleDesc(['doc-editor']);
 
-function buildSelfPrBody({ changed, editSummary, ai_prompt: prAiPrompt = ai_prompt }) {
+function buildSelfPrBody({ changed, editSummary, ai_prompt: prAiPrompt }) {
   return [
     `> 🤖 由 \`/retrospect\` 自动生成 — 回溯本仓协调 issue #${env.issueNumber} 的失败/被拒,把可固化的修复落到**流水线文档**。`,
     `> **需人工 review 后合并。**`,
@@ -382,7 +382,7 @@ function buildSelfPrBody({ changed, editSummary, ai_prompt: prAiPrompt = ai_prom
   ].join('\n');
 }
 
-function buildPortalPrBody({ changed, editSummary, portalIssue, ai_prompt: prAiPrompt = ai_prompt }) {
+function buildPortalPrBody({ changed, editSummary, portalIssue, ai_prompt: prAiPrompt }) {
   const link = portalIssue ? `关联 issue #${portalIssue}` : '关联本仓自动化处理';
   return [
     `> 🤖 自动生成 — ${link}中暴露的"项目文档缺一条规则"问题,补到 \`AGENTS.md\` / \`rules/\`。仅改文档,不动业务代码。`,
