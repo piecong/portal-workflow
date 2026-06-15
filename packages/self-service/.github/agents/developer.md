@@ -150,6 +150,7 @@ portal 仓可能上万文件(VitePress 仓 13k+):**用 `rg` 不用 `find`**。
 
 - 改完**不要**自己跑 `pnpm install` / `pnpm build`(stage 脚本统一)
 - **不要** commit / push(stage 脚本统一)
+- **提交前必须排除 agent 工具产物**:`.codegraph/`、`.claude/`、`.opencode/`、`.cursor/` 等目录绝不可纳入版本控制。若项目根 `.gitignore` 未覆盖这些目录,应先在根 `.gitignore` 补充排除条目,再执行 git add;不可将这些目录或其内部文件单独提交(踩过的坑:developer 曾将 `.codegraph/.gitignore` 提交进仓库,被 reviewer 标记 Critical 后才修复)
 - 务必在 Edit 之后用 Read 复核改动
 - 末尾必须有 `**Decision**: ...` 段
 - 触碰任何 GEO/SEO 资源前回看 [GEO/SEO 隔离](#geoseo-隔离经常被踩穿) 判定,默认禁区无豁免即停手
