@@ -158,6 +158,7 @@ if (!fixable || confidence == null || confidence < CONFIDENCE_FLOOR) {
 const editFile = path.join(workDir, 'retrospect-edit-summary.md');
 const portalIssue = Number(env.portalIssueNumber);
 const branchSuffix = env.portalIssueNumber || env.issueNumber;
+const ai_prompt = await readAgentRoleDesc(['doc-editor']);
 
 if (category === 'workflow-prompt') {
   // —— 本仓 GitHub 路径 ——
@@ -350,8 +351,6 @@ async function runDocEditor({ targetDir, allowedGlobs, targetKind }) {
     label: 'retrospect-doc-editor',
   });
 }
-
-const ai_prompt = await readAgentRoleDesc(['doc-editor']);
 
 function buildSelfPrBody({ changed, editSummary, ai_prompt: prAiPrompt }) {
   return [
