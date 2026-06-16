@@ -61,14 +61,14 @@ function previewSelector(key) { return `app=preview,instance=${key}`; }
 function resourceName(key) { return `preview-${key}`; }
 function ingressHost(key) { return `${key}.${DOMAIN}`; }
 
-// 始终从 base 仓 fetch PR ref(refs/pull/N/head),fork 仓不再参与。私有 fork 也可用,
+// 始终从 base 仓 fetch PR ref(refs/merge-requests/N/head),fork 仓不再参与。私有 fork 也可用,
 // bot token 只需要 base 仓的读权限。branch/sha 仅作注解,checkout 走 PR ref。
 async function resolvePortalPr({ owner, repo, prNumber }) {
   const info = await atomgitGetPullRequest({ owner, repo, number: prNumber });
   const branch = info.head?.ref || info.head?.name || info.source_branch || '';
   const sha = info.head?.sha || info.head?.id || '';
   const baseCloneUrl = `https://atomgit.com/${owner}/${repo}.git`;
-  const prRef = `refs/pull/${prNumber}/head`;
+  const prRef = `refs/merge-requests/${prNumber}/head`;
   return { branch, sha, baseCloneUrl, prRef };
 }
 

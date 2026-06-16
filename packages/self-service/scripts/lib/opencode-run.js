@@ -43,10 +43,46 @@ export async function runOpencode({
   extraArgsRaw = DEFAULT_EXTRA_RAW,
   label = 'opencode',
   captureStdoutToOutput = false,
+  maxRetries = 1,
 }) {
   if (!promptFile) throw new Error('runOpencode: promptFile required');
   if (!workDir) throw new Error('runOpencode: workDir required');
   if (!outputFile) throw new Error('runOpencode: outputFile required');
+
+  for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    try {
+      return await _runOnce({
+        promptFile, context, instruction, workDir, logDir, outputFile, logFile,
+        timeoutMs, model, agent, extraArgsRaw, label, captureStdoutToOutput, attempt,
+      });
+    } catch (err) {
+      const isMissingOutput = /未生成 outputFile/.test(err.message);
+      if (isMissingOutput && attempt <= maxRetries) {
+        log(`⚠ [${label}] attempt ${attempt}/${maxRetries + 1} — exit=0 但 outputFile 缺失,${attempt}s 后重试`);
+        await new Promise((r) => setTimeout(r, attempt * 1000));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function _runOnce({
+  promptFile,
+  context,
+  instruction,
+  workDir,
+  logDir,
+  outputFile,
+  logFile,
+  timeoutMs = DEFAULT_TIMEOUT,
+  model = DEFAULT_MODEL,
+  agent = DEFAULT_AGENT,
+  extraArgsRaw = DEFAULT_EXTRA_RAW,
+  label = 'opencode',
+  captureStdoutToOutput = false,
+  attempt = 1,
+}) {
 
   await fs.mkdir(workDir, { recursive: true });
   const artifactDir = logDir || workDir;

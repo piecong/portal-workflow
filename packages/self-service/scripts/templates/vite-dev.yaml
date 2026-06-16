@@ -6,7 +6,7 @@
 #     后缀、selector label `instance` 的值;一个 key 三处用,方便 kubectl -l instance=<key>
 #   - 信息标签 portal-owner / portal-repo / pr 用于多 portal 时的 batch 查询(不参与 selector)
 #
-# 始终从 base 仓 clone + fetch atomgit PR ref(refs/pull/N/head),fork 仓不参与 —
+# 始终从 base 仓 clone + fetch atomgit PR ref(refs/merge-requests/N/head),fork 仓不参与 —
 # 私有 fork 也能预览,bot token 只需 base 仓读权限。
 # git clone 用 `oauth2:TOKEN` (AtomGit 风格, GitHub 是 `x-access-token:TOKEN`)。
 apiVersion: apps/v1
