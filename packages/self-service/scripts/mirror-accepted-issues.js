@@ -236,6 +236,7 @@ async function collectAccepted(portal) {
       }
       const route = classifyComment(c.body);
       if (!route) continue;
+      if (route.sourceTarget !== 'issue') continue;
       if (!c.user || typeof c.user.login !== 'string') continue;
       if (!acceptUsers.has(c.user.login.toLowerCase())) continue;
 
