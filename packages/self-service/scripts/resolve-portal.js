@@ -54,6 +54,7 @@ async function writeOutputs(portal, source, portalIssueNumber) {
   // 兜底:从 GH issue 的来源 metadata 评论恢复 accepter atomgit_id
   if (!acceptedBy) {
     try {
+      const { owner, repo } = parseRepo();
       const comments = await listIssueComments({ owner, repo, issue_number: parseIssueNumber() });
       const srcComment = comments.find(c => (c.body || '').includes('## 📌 Mirror 来源'));
       if (srcComment) {
