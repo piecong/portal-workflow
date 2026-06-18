@@ -61,7 +61,7 @@ jobs:
     runs-on: portal-ci-x86
     timeout-minutes: 20
     env:
-      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ADMIN_TOKEN || secrets.ATOMGIT_ROBOT_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_ADMIN_TOKEN }}
       PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'ai.test.osinfra.cn' }}
