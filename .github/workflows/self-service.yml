@@ -553,6 +553,14 @@ jobs:
       - name: Setup (pnpm install)
         uses: ./.github/actions/setup
 
+      - name: Resolve portal
+        id: resolve
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/resolve-portal.js --issue=$ISSUE_NUMBER
+
       - name: Read state and dispatch preview
         shell: bash
         env:
@@ -561,7 +569,6 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          node scripts/resolve-portal.js --issue=$ISSUE_NUMBER
           : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
           DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
           STATE_FILE="${DATA_ROOT}/${PORTAL_REPO_NAME}/state.json"
