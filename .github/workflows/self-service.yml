@@ -531,7 +531,7 @@ jobs:
         run: node scripts/diagnose-run.js
 
   # /retry-preview:只重跑 preview-deploy,不重跑 self-service 主链路。
-  # 从 state.json 读 pr_number + portal owner/repo,dispatch preview-deploy workflow。
+  # 从 issue body mirror marker 解析 portal owner/repo,从 stage 6 评论提取 PR 号。
   retry-preview:
     if: |
       github.event_name == 'issue_comment' &&
@@ -553,35 +553,40 @@ jobs:
       - name: Setup (pnpm install)
         uses: ./.github/actions/setup
 
-      - name: Resolve portal
-        id: resolve
+      - name: Extract portal and PR info, then dispatch preview
         shell: bash
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/resolve-portal.js --issue=$ISSUE_NUMBER
-
-      - name: Read state and dispatch preview
-        shell: bash
-        env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          ATOMGIT_ADMIN_TOKEN: ${{ secrets.ATOMGIT_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
-          : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
-          DATA_ROOT="${PORTAL_WORKFLOW_DATA_ROOT:-$HOME/portal-workflow-data}"
-          STATE_FILE="${DATA_ROOT}/${PORTAL_REPO_NAME}/state.json"
-          if [ ! -f "$STATE_FILE" ]; then
-            echo "::error::state.json 不存在,先跑 /accept 或 /retry 完成主链路再 /retry-preview"
+          # 从 issue body 的 mirror-of marker 解析 portal owner/repo
+          # 格式: <!-- mirror-of: owner/repo#N --> 或 <!-- mirror-of: owner/repo!N -->
+          PORTAL_REF=$(echo "$ISSUE_BODY" | grep -oP 'mirror-of:\s*\K[^>]+')
+          if [ -z "$PORTAL_REF" ]; then
+            echo "::error::issue body 中无 mirror-of marker,无法确定 portal"
             exit 1
           fi
-          PR_NUMBER=$(node -e "const s=JSON.parse(require('fs').readFileSync('$STATE_FILE','utf8'));console.log(s.portal_pr_number||'')")
-          if [ -z "$PR_NUMBER" ]; then
-            echo "::error::state.json 中 portal_pr_number 为空,先跑 stage 6 提 PR 再 /retry-preview"
+          PORTAL_OWNER=$(echo "$PORTAL_REF" | cut -d/ -f1)
+          PORTAL_REPO=$(echo "$PORTAL_REF" | cut -d/ -f2 | cut -d'#' -f1 | cut -d'!' -f1)
+          echo "portal=$PORTAL_OWNER/$PORTAL_REPO (from marker: $PORTAL_REF)"
+
+          # 从 issue comments 找 stage 6 提 PR 的评论,提取 PR 号
+          # 评论格式: "openEuler社区官网 PR: https://atomgit.com/openeuler/openEuler-portal/pull/3153"
+          COMMENTS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" --paginate -q '.[].body')
+          PR_URL=$(echo "$COMMENTS_JSON" | grep -oP 'https://atomgit\.com/[^/]+/[^/]+/pull/\K[0-9]+' | tail -1 || true)
+          if [ -z "$PR_URL" ]; then
+            echo "::error::issue 评论中未找到 AtomGit PR URL,先跑 stage 6 提 PR 再 /retry-preview"
             exit 1
           fi
-          echo "dispatching preview-deploy: pr=$PR_NUMBER portal=$PORTAL_OWNER/$PORTAL_REPO_NAME issue=$ISSUE_NUMBER"
+          PR_NUMBER="$PR_URL"
+          echo "pr_number=$PR_NUMBER"
+
+          # dispatch preview-deploy
+          echo "dispatching preview-deploy: pr=$PR_NUMBER portal=$PORTAL_OWNER/$PORTAL_REPO issue=$ISSUE_NUMBER"
           node -e "
             import { dispatchEvent } from './lib/github-api.js';
             const [o, r] = process.env.GITHUB_REPOSITORY.split('/');
@@ -589,10 +594,10 @@ jobs:
               pr_number: '$PR_NUMBER',
               issue_number: '$ISSUE_NUMBER',
               portal_owner: '$PORTAL_OWNER',
-              portal_repo: '$PORTAL_REPO_NAME',
+              portal_repo: '$PORTAL_REPO',
               source: '/retry-preview',
             }});
             console.log('✓ dispatched preview-deploy');
           "
           gh issue comment "$ISSUE_NUMBER" --repo "${{ github.repository }}" --body \
-            $'🔄 `/retry-preview` 已重新派发 preview-deploy workflow。\n\n- PR: #'"$PR_NUMBER"$'\n- portal: '"$PORTAL_OWNER"/"$PORTAL_REPO_NAME"$'\n\n预览 URL 会在部署完成后追加到此 issue。'
+            $'🔄 `/retry-preview` 已重新派发 preview-deploy workflow。\n\n- PR: #'"$PR_NUMBER"$'\n- portal: '"$PORTAL_OWNER"/"$PORTAL_REPO"$'\n\n预览 URL 会在部署完成后追加到此 issue。'
