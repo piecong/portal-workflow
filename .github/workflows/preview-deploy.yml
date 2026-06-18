@@ -63,7 +63,7 @@ jobs:
     env:
       ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ROBOT_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_ROBOT_TOKEN }}
+      PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_ADMIN_TOKEN }}
       PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'ai.test.osinfra.cn' }}
       PREVIEW_NAMESPACE: ${{ vars.PREVIEW_NAMESPACE || 'portal-preview' }}
       PREVIEW_INGRESS_CLASS: ${{ vars.PREVIEW_INGRESS_CLASS || 'nginx' }}
