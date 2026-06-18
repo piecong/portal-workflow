@@ -530,8 +530,10 @@ jobs:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: node scripts/diagnose-run.js
 
-  # /retry-preview:只重跑 preview-deploy,不重跑 self-service 主链路。
-  # 从 issue body mirror marker 解析 portal owner/repo,从 stage 6 评论提取 PR 号。
+  # /retry-preview:从 issue body mirror marker 解析 portal,从评论提取 PR 号,
+  # 直接 dispatch preview-deploy 给 preview-deploy.yml 处理。
+  # 跟 community-preview 走同一条 preview-deploy.js deploy 链路,但 self-service issue
+  # body 的 mirror-of marker 是 #N(issue ref)不是 !N(PR ref),PR 号从 stage 6 评论提取。
   retry-preview:
     if: |
       github.event_name == 'issue_comment' &&
@@ -539,65 +541,41 @@ jobs:
       !contains(github.event.issue.labels.*.name, 'kind:geo') &&
       startsWith(github.event.comment.body, '/retry-preview')
     runs-on: portal-ci-x86
-    timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: packages/self-service
+    timeout-minutes: 2
     permissions:
-      contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Setup (pnpm install)
-        uses: ./.github/actions/setup
-
-      - name: Extract portal and PR info, then dispatch preview
+      - name: Dispatch preview-deploy
         shell: bash
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          ATOMGIT_ADMIN_TOKEN: ${{ secrets.ATOMGIT_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
           # 从 issue body 的 mirror-of marker 解析 portal owner/repo
-          # 格式: <!-- mirror-of: owner/repo#N --> 或 <!-- mirror-of: owner/repo!N -->
           PORTAL_REF=$(echo "$ISSUE_BODY" | grep -oP 'mirror-of:\s*\K[^>]+')
           if [ -z "$PORTAL_REF" ]; then
-            echo "::error::issue body 中无 mirror-of marker,无法确定 portal"
+            echo "::error::issue body 中无 mirror-of marker"
             exit 1
           fi
           PORTAL_OWNER=$(echo "$PORTAL_REF" | cut -d/ -f1)
           PORTAL_REPO=$(echo "$PORTAL_REF" | cut -d/ -f2 | cut -d'#' -f1 | cut -d'!' -f1)
-          echo "portal=$PORTAL_OWNER/$PORTAL_REPO (from marker: $PORTAL_REF)"
-
-          # 从 issue comments 找 stage 6 提 PR 的评论,提取 PR 号
-          # 评论格式: "openEuler社区官网 PR: https://atomgit.com/openeuler/openEuler-portal/pull/3153"
-          COMMENTS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" --paginate -q '.[].body')
-          PR_URL=$(echo "$COMMENTS_JSON" | grep -oP 'https://atomgit\.com/[^/]+/[^/]+/pull/\K[0-9]+' | tail -1 || true)
-          if [ -z "$PR_URL" ]; then
-            echo "::error::issue 评论中未找到 AtomGit PR URL,先跑 stage 6 提 PR 再 /retry-preview"
+          # 从 issue comments 找 stage 6 的 AtomGit PR URL,提取 PR 号
+          PR_NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" --paginate -q '.[].body' | grep -oP 'https://atomgit\.com/[^/]+/[^/]+/pull/\K[0-9]+' | tail -1 || true)
+          if [ -z "$PR_NUMBER" ]; then
+            echo "::error::评论中未找到 AtomGit PR URL,先跑 stage 6 提 PR 再 /retry-preview"
             exit 1
           fi
-          PR_NUMBER="$PR_URL"
-          echo "pr_number=$PR_NUMBER"
-
-          # dispatch preview-deploy
           echo "dispatching preview-deploy: pr=$PR_NUMBER portal=$PORTAL_OWNER/$PORTAL_REPO issue=$ISSUE_NUMBER"
-          node -e "
-            import { dispatchEvent } from './lib/github-api.js';
-            const [o, r] = process.env.GITHUB_REPOSITORY.split('/');
-            await dispatchEvent({ owner: o, repo: r, event_type: 'preview-deploy', client_payload: {
-              pr_number: '$PR_NUMBER',
-              issue_number: '$ISSUE_NUMBER',
-              portal_owner: '$PORTAL_OWNER',
-              portal_repo: '$PORTAL_REPO',
-              source: '/retry-preview',
-            }});
-            console.log('✓ dispatched preview-deploy');
-          "
-          gh issue comment "$ISSUE_NUMBER" --repo "${{ github.repository }}" --body \
-            $'🔄 `/retry-preview` 已重新派发 preview-deploy workflow。\n\n- PR: #'"$PR_NUMBER"$'\n- portal: '"$PORTAL_OWNER"/"$PORTAL_REPO"$'\n\n预览 URL 会在部署完成后追加到此 issue。'
+          curl -sf -X POST \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/dispatches" \
+            -d "{\"event_type\":\"preview-deploy\",\"client_payload\":{\"pr_number\":\"$PR_NUMBER\",\"issue_number\":\"$ISSUE_NUMBER\",\"portal_owner\":\"$PORTAL_OWNER\",\"portal_repo\":\"$PORTAL_REPO\",\"source\":\"/retry-preview\"}}"
+          # 清除 failed label
+          gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --remove-label "failed" --remove-label "stage:preview-failed" || true
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body \
+            "🔄 \`/retry-preview\` 已重新派发预览部署。PR: #$PR_NUMBER, portal: $PORTAL_OWNER/$PORTAL_REPO. 预览 URL 会在部署完成后追加到此 issue。"
