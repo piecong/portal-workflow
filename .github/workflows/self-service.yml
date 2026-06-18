@@ -551,6 +551,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_TOKEN: ${{ secrets.GITHUB_ADMIN_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -570,7 +571,7 @@ jobs:
           fi
           echo "dispatching preview-deploy: pr=$PR_NUMBER portal=$PORTAL_OWNER/$PORTAL_REPO issue=$ISSUE_NUMBER"
           curl -sf -X POST \
-            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Authorization: token $DISPATCH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/dispatches" \
             -d "{\"event_type\":\"preview-deploy\",\"client_payload\":{\"pr_number\":\"$PR_NUMBER\",\"issue_number\":\"$ISSUE_NUMBER\",\"portal_owner\":\"$PORTAL_OWNER\",\"portal_repo\":\"$PORTAL_REPO\",\"source\":\"/retry-preview\"}}"
