@@ -76,5 +76,13 @@
 
 PR diff 里**绝对不应该出现**:
 
-- `.claude/` `.opencode/` `.cursor/` 等 agent 痕迹
+- `.codegraph/` `.claude/` `.opencode/` `.cursor/` `.aider/` 等 agent 工具痕迹
 - `*.log` `.DS_Store` `node_modules/` 等环境文件
+
+遇到上述 agent 工具目录时,必须:
+
+1. 在项目根 `.gitignore` 中添加对应条目(如 `.codegraph`),再执行 git add
+2. 如已被 git 追踪,先用 `git rm --cached -r <目录>` 移除,再更新根 `.gitignore`
+3. **绝不在这些目录内部创建 `.gitignore` 来"屏蔽"**——嵌套 `.gitignore` 本身仍是提交到仓库的文件,等于把 agent 痕迹换了形态提交进去
+
+(踩过的坑:developer 曾将 `.codegraph/.gitignore` 当普通文件提交进仓库,被 reviewer 标记 Critical 后才修复)
