@@ -3,10 +3,9 @@
 开源社区官网的自动化运维协调仓。接 atomgit 上游 issue,自动跑
 **需求 → 设计 → 实现 → 自检 → 提 PR** 链路,合并后自动关 issue。
 
-集成两条独立的链路:
+集成一条链路:
 
 - **self-service**(6 stage):普通前端需求/缺陷,跑 requirement → design → implement → built → tested → push-pr
-- **geo-fix**(5 stage):SEO/GEO 可发现性优化,跑 parse → implement → built → tested → push-pr
 
 技术全景 + 流程图 + agent 编排见 [docs/design.md](docs/design.md)。
 
@@ -28,9 +27,6 @@
 ### 1. 在 atomgit 提 issue
 
 社区贡献者直接到对应 portal 的 atomgit 仓提 issue,标题 + 正文写清楚要改什么 + 验收标准。
-
-geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
-[docs/design.md#geo-fix-链路5-stage](docs/design.md#geo-fix-链路5-stage));标题无前缀要求。
 
 > 如果原始 issue 描述比较松散(口语化、需求/缺陷混在一起、缺验收标准),维护者或提交者
 > 可以先评一条 `/draft` 让流水线**自动整理出结构化草案**,见下一步。
@@ -59,7 +55,6 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 维护者在 atomgit 那条 issue **顶格评论**以下命令之一:
 
 - `/accept`     → 走 **self-service**(6 stage)
-- `/accept-geo` → 走 **geo-fix**(5 stage)
 
 命令必须精确单词匹配(strip 空白后等值比较),评论人 atomgit 账号必须在 portals.yml 的
 `accept_users` 白名单。
@@ -93,8 +88,7 @@ geo-fix 链路要求正文含 `## 涉及问题` 表格(详见
 
 按失败评论提示在 mirror issue 评论对应 `/retry-<stage>`:
 
-- self-service: `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr`
-- geo-fix: `/retry-geo` / `/retry-develop` / `/retry-build` / `/retry-test` / `/retry-pr`
+- self-service: `/retry` / `/retry-design` / `/retry-develop` / `/retry-test` / `/retry-pr` / `/retry-preview`
 - community-preview: `/retry-preview`(在本仓 GH 协调 issue 上评论,需有 `kind:community-preview` label)
 
 state.json 持久化已有产物,retry 续跑不重头扫。
@@ -114,7 +108,6 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 ### 7. PR 合并 → 自动关 issue
 
 `poll-pr-status.yml` 4 小时扫一次 `stage:pr-created` 的 issue,检测到 atomgit PR 合并就关 issue。
-两条链路共用同一个 cron。
 
 ### 8. 失败 / 被拒后的自优化(`/retrospect`)
 
@@ -156,7 +149,6 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 | `ATOMGIT_TOKEN` | secret | ✅ | atomgit clone / push / PR / 评论(所有 portal 共用) |
 | `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` | variable | ✅ | commit author(必须是 atomgit 平台已注册账号) |
 | `PREVIEW_KUBECONFIG_B64` | secret | ✅(self-service 用) | k8s 预览部署 |
-| `GEO_GITHUB_TOKEN` | secret | ✅(geo-fix 用) | 拉 geo-workflow 仓的 questions.json |
 | `AI_MODEL` | variable | - | AI 模型名(如 `alibaba-cn/glm-5.1`),opencode `--model` 参数,有默认值 |
 | `AI_AGENT` | variable | - | AI Agent 平台名(如 `OpenCode`),用于 commit `Co-Authored-By` + PR AI 参与段,有默认值 |
 | `ATOMGIT_USER_TOKENS` | secret | ✅(ADR-0032) | accepter token 映射(JSON),用于 fork model 下的 clone/push/PR |
@@ -167,7 +159,7 @@ PR 建好后,维护者在 atomgit PR 上留行内/一般评审 → 在本仓 mir
 ## 想了解更多
 
 - **技术全景 + 流程图 + agent 编排**:[docs/design.md](docs/design.md)
-- **架构决策(31 条 ADR)**:[docs/decisions.md](docs/decisions.md)
+- **架构决策(ADR)**:[docs/decisions.md](docs/decisions.md)
 - **本地调试 / 仓库结构 / 流水线细节**:见 [docs/design.md](docs/design.md)
 
 ## 反馈

@@ -3,7 +3,7 @@
 本文档介绍 portal-workflow monorepo 的整体技术架构、主链路(self-service)的内部
 流程、agent 编排细节、以及共享基础设施(mirror / preview / poll / portal-registry)。
 
-> 想要快速跑通 → 看 [根 README](../README.md)。想看为什么这么设计(架构决策历史)→ 看 [decisions.md](decisions.md)。
+> 想要快速跑通 → 看 [README](../README.md)。想看为什么这么设计(架构决策历史)→ 看 [decisions.md](decisions.md)。
 
 ## 目录
 
