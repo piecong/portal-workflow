@@ -530,10 +530,9 @@ jobs:
           PORTAL_DIR: ${{ steps.clone.outputs.portal_dir }}
         run: node scripts/diagnose-run.js
 
-  # /retry-preview:从 issue body mirror marker 解析 portal,从评论提取 PR 号,
-  # 直接 dispatch preview-deploy 给 preview-deploy.yml 处理。
-  # 跟 community-preview 走同一条 preview-deploy.js deploy 链路,但 self-service issue
-  # body 的 mirror-of marker 是 #N(issue ref)不是 !N(PR ref),PR 号从 stage 6 评论提取。
+  # /retry-preview:直接在当前 job 里跑 preview-deploy.js deploy,
+  # 不 dispatch(避免 mirror cron 重复创建 preview issue)。
+  # 从 issue body mirror marker 解析 portal,从评论提取 PR 号。
   retry-preview:
     if: |
       github.event_name == 'issue_comment' &&
@@ -541,17 +540,36 @@ jobs:
       !contains(github.event.issue.labels.*.name, 'kind:geo') &&
       startsWith(github.event.comment.body, '/retry-preview')
     runs-on: portal-ci-x86
-    timeout-minutes: 2
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/self-service
     permissions:
+      contents: read
       issues: write
+    env:
+      ATOMGIT_ROBOT_TOKEN: ${{ secrets.ATOMGIT_ADMIN_TOKEN || secrets.ATOMGIT_ROBOT_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PREVIEW_CLONE_TOKEN: ${{ secrets.PREVIEW_CLONE_TOKEN || secrets.ATOMGIT_ADMIN_TOKEN }}
+      PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'ai.test.osinfra.cn' }}
+      PREVIEW_NAMESPACE: ${{ vars.PREVIEW_NAMESPACE || 'portal-preview' }}
+      PREVIEW_INGRESS_CLASS: ${{ vars.PREVIEW_INGRESS_CLASS || 'nginx' }}
+      PREVIEW_TLS_SECRET: ${{ vars.PREVIEW_TLS_SECRET || '' }}
+      PREVIEW_IMAGE: ${{ vars.PREVIEW_IMAGE || 'ghcr.io/opensourceways-test/opencode-dev:latest' }}
     steps:
-      - name: Dispatch preview-deploy
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Setup (pnpm install)
+        uses: ./.github/actions/setup
+
+      - name: Extract portal and PR info
+        id: extract
         shell: bash
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_BODY: ${{ github.event.issue.body }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DISPATCH_TOKEN: ${{ secrets.GH_ADMIN_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -563,20 +581,53 @@ jobs:
           fi
           PORTAL_OWNER=$(echo "$PORTAL_REF" | cut -d/ -f1)
           PORTAL_REPO=$(echo "$PORTAL_REF" | cut -d/ -f2 | cut -d'#' -f1 | cut -d'!' -f1)
-          # 从 issue comments 找 stage 6 的 AtomGit PR URL,提取 PR 号
+          # 从 issue comments 找 AtomGit PR URL,提取 PR 号
           PR_NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" --paginate -q '.[].body' | grep -oP 'https://atomgit\.com/[^/]+/[^/]+/pull/\K[0-9]+' | tail -1 || true)
           if [ -z "$PR_NUMBER" ]; then
             echo "::error::评论中未找到 AtomGit PR URL,先跑 stage 6 提 PR 再 /retry-preview"
             exit 1
           fi
-          echo "dispatching preview-deploy: pr=$PR_NUMBER portal=$PORTAL_OWNER/$PORTAL_REPO issue=$ISSUE_NUMBER"
-          curl -sf -X POST \
-            -H "Authorization: token $DISPATCH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/dispatches" \
-            -d "{\"event_type\":\"preview-deploy\",\"client_payload\":{\"pr_number\":\"$PR_NUMBER\",\"issue_number\":\"$ISSUE_NUMBER\",\"portal_owner\":\"$PORTAL_OWNER\",\"portal_repo\":\"$PORTAL_REPO\",\"source\":\"/retry-preview\"}}"
-          # 清除 failed label
-          gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+          echo "portal_owner=$PORTAL_OWNER" >> $GITHUB_OUTPUT
+          echo "portal_repo=$PORTAL_REPO" >> $GITHUB_OUTPUT
+          echo "pr_number=$PR_NUMBER" >> $GITHUB_OUTPUT
+          echo "issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
+      - name: Prepare kubeconfig
+        shell: bash
+        env:
+          KCFG_B64: ${{ secrets.PREVIEW_KUBECONFIG_B64 }}
+        run: |
+          if [ -z "$KCFG_B64" ]; then
+            echo "::error::缺少 secret PREVIEW_KUBECONFIG_B64"; exit 1
+          fi
+          echo "$KCFG_B64" | base64 -d > /tmp/kubeconfig
+          chmod 600 /tmp/kubeconfig
+
+      - name: Run preview deploy
+        shell: bash
+        env:
+          KUBECONFIG: /tmp/kubeconfig
+          PORTAL_OWNER: ${{ steps.extract.outputs.portal_owner }}
+          PORTAL_REPO_NAME: ${{ steps.extract.outputs.portal_repo }}
+        run: |
+          node scripts/preview-deploy.js deploy \
+            --pr=${{ steps.extract.outputs.pr_number }} \
+            --portal-owner=$PORTAL_OWNER \
+            --portal-repo=$PORTAL_REPO_NAME \
+            --issue=${{ steps.extract.outputs.issue_number }} \
+            --result-file=/tmp/dr.json
+
+      # 清除 failed label
+      - name: Clear failed labels
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue edit "${{ steps.extract.outputs.issue_number }}" --repo "${{ github.repository }}" \
             --remove-label "failed" --remove-label "stage:preview-failed" || true
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body \
-            "🔄 \`/retry-preview\` 已重新派发预览部署。PR: #$PR_NUMBER, portal: $PORTAL_OWNER/$PORTAL_REPO. 预览 URL 会在部署完成后追加到此 issue。"
+
+      - name: Cleanup kubeconfig
+        if: always()
+        shell: bash
+        run: rm -f /tmp/kubeconfig
