@@ -33,7 +33,9 @@ defaults:
 
 jobs:
   poll:
-    runs-on: portal-ci-x86
+    runs-on: ai-dev-runner-linux-amd64-cpu-4
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/opensourceway/ai-dev-runner:latest
     timeout-minutes: 10
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

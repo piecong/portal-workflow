@@ -47,7 +47,9 @@ defaults:
 
 jobs:
   preview:
-    runs-on: portal-ci-x86
+    runs-on: ai-dev-runner-linux-amd64-cpu-4
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/opensourceway/ai-dev-runner:latest
     # 三路触发:repository_dispatch(mirror) / issue_comment(/retry-preview) / workflow_dispatch(手动)
     # GitHub 对 push event 创建的 workflow run(0-job → "failure")是已知行为,无法从 YAML 阻止。
     if: >

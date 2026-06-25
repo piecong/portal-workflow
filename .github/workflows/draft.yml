@@ -50,7 +50,9 @@ defaults:
 
 jobs:
   draft:
-    runs-on: portal-ci-x86
+    runs-on: ai-dev-runner-linux-amd64-cpu-4
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/opensourceway/ai-dev-runner:latest
     timeout-minutes: 15
     env:
       AI_MODEL: ${{ vars.AI_MODEL || 'alibaba-cn/glm-5.1' }}

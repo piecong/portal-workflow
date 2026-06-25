@@ -98,7 +98,9 @@ jobs:
           startsWith(github.event.comment.body, '/incorporate-review')
         )
       )
-    runs-on: portal-ci-x86
+    runs-on: ai-dev-runner-linux-amd64-cpu-4
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/opensourceway/ai-dev-runner:latest
     timeout-minutes: 60
     concurrency:
       # 同 issue 的多次评论 / dispatch 串行,避免并发改 state
@@ -539,7 +541,9 @@ jobs:
       !github.event.issue.pull_request &&
       !contains(github.event.issue.labels.*.name, 'kind:geo') &&
       startsWith(github.event.comment.body, '/retry-preview')
-    runs-on: portal-ci-x86
+    runs-on: ai-dev-runner-linux-amd64-cpu-4
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/opensourceway/ai-dev-runner:latest
     timeout-minutes: 20
     defaults:
       run:
